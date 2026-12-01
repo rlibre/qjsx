@@ -50,6 +50,19 @@ timed() {
     check "$@"
 }
 
+# windowsOnly <name> <command...>: a check of what only Windows does, such as
+# turning the '\' of a path into '/'. On POSIX a '\' is an ordinary character
+# of a file name: there is nothing to convert, and nothing to check.
+# ($EXE_SUFFIX is set further down, before the first call.)
+windowsOnly() {
+    if [ -z "$EXE_SUFFIX" ]; then
+        echo "skip  $1 (Windows only)"
+        return
+    fi
+
+    check "$@"
+}
+
 check "binding library" "$BIN/qjsx-tests" run -A tests/jsbind.test.js
 check "typings: the names of every module and global match the runtime" "$BIN/qjsx-tests" run -A tests/types.test.js
 check "bytecode reader: a truncated opcode is refused" "$BIN/qjsx-tests" run tests/bytecode.test.js
@@ -313,11 +326,17 @@ check "device: process.versions has qjsx, quickjs and the build of the package" 
     bash -c "grep '^versions ' build/deviceprocess-out.txt | grep -q '\"qjsx\":\"[0-9.]*\".*\"quickjs\":\".*\"build\":\"$(basename "$DEVICE_PROCESS" .qjspkg | sed 's/^deviceprocess-//')'"
 check "device: fs is relative to cwd, the data directory" bash -c "grep -qF 'read back: written by the program' build/deviceprocess-out.txt && grep -qF 'found from cwd: true' build/deviceprocess-out.txt && test -f build/test-agent/data/note.txt"
 check "desktop agent: no file outside the data directory" bash -c "grep -qF 'escape: EACCES' build/deviceprocess-out.txt && ! test -e build/test-agent/escaped.txt"
-# run on the PC with a path written with '\' (Windows style): argv[1] must
-# still come out with '/'
-"$BIN/qjsx" run "${DEVICE_PROCESS//\//\\}" > build/deviceprocess-pc.txt 2>&1
+# run on the PC. On Windows the path is written with '\' (Windows style), and
+# argv[1] must still come out with '/'; on POSIX a '\' belongs to the name, so
+# the path goes as it is.
+if [ -n "$EXE_SUFFIX" ]; then
+    "$BIN/qjsx" run "${DEVICE_PROCESS//\//\\}" > build/deviceprocess-pc.txt 2>&1
+else
+    "$BIN/qjsx" run "$DEVICE_PROCESS" > build/deviceprocess-pc.txt 2>&1
+fi
+
 check "PC: a package keeps the real argv and env" bash -c "grep -q '^argv .*qjspkg' build/deviceprocess-pc.txt && ! grep -qF 'env {\"GREETING\"' build/deviceprocess-pc.txt"
-check "PC: process.argv[0] and argv[1] have '/' separators" bash -c "grep '^argv ' build/deviceprocess-pc.txt | grep -q 'qjsx.*/deviceprocess-' && ! grep '^argv ' build/deviceprocess-pc.txt | grep -qF '\\'"
+windowsOnly "PC: process.argv[0] and argv[1] have '/' separators" bash -c "grep '^argv ' build/deviceprocess-pc.txt | grep -q 'qjsx.*/deviceprocess-' && ! grep '^argv ' build/deviceprocess-pc.txt | grep -qF '\\'"
 
 # --- a package loaded in RAM (deploy --ram): runs instead of the installed
 # one, lost at a restart; deploy --reset restarts the device after installing

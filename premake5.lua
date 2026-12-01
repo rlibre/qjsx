@@ -75,11 +75,22 @@ newoption {
     trigger = "cross",
     value = "TARGET",
     description = "Build the tool for another system",
-    allowed = { { "linux-arm", "32-bit Arm Linux (armhf), static: arm-none-linux-gnueabihf of C:/tools/arm-linux" } },
+    allowed = {
+        { "linux-arm", "32-bit Arm Linux (armhf), static: arm-none-linux-gnueabihf of C:/tools/arm-linux" },
+        { "linux-arm64", "64-bit Arm Linux (aarch64): aarch64-linux-gnu of the build machine" },
+    },
 }
 local CROSS = _OPTIONS["cross"]
+
+-- 'static' links the C library in as well: a board whose C library is older
+-- than the build machine's then runs the executable anyway. The 64-bit Linux
+-- systems aimed at are recent enough for the C library of the machine that
+-- builds (the release flow builds them in an Ubuntu 22.04 container), and a
+-- static C library would cost the name resolution of the system (getaddrinfo
+-- reads no NSS when it is linked in).
 local CROSS_COMPILERS = {
-    ["linux-arm"] = { system = "linux", prefix = "C:/tools/arm-linux/bin/arm-none-linux-gnueabihf-" },
+    ["linux-arm"] = { system = "linux", prefix = "C:/tools/arm-linux/bin/arm-none-linux-gnueabihf-", static = true },
+    ["linux-arm64"] = { system = "linux", prefix = "aarch64-linux-gnu-" },
 }
 
 -- Another compiler than the one of this machine: QJSX_CROSS_PREFIX holds the
@@ -96,14 +107,17 @@ workspace "qjsx"
         targetdir "bin/%{cfg.buildcfg}"
         objdir "build/obj/%{prj.name}/%{cfg.buildcfg}"
     else
-        -- folders of their own, the system and the compiler of the target,
-        -- a static executable (no dependence on the board's C library)
+        -- folders of their own, and the system and the compiler of the target
         location("build-" .. CROSS)
         targetdir("bin/" .. CROSS .. "/%{cfg.buildcfg}")
         objdir("build-" .. CROSS .. "/obj/%{prj.name}/%{cfg.buildcfg}")
         system(CROSS_COMPILERS[CROSS].system)
         gccprefix(CROSS_COMPILERS[CROSS].prefix)
-        linkoptions { "-static" }
+
+        -- the whole C library in, for a target that has an older one
+        if CROSS_COMPILERS[CROSS].static then
+            linkoptions { "-static" }
+        end
     end
 
     -- On Windows the executables are static too: MinGW's runtime (libgcc,
@@ -111,6 +125,13 @@ workspace "qjsx"
     -- DLLs, which a PC without MinGW does not have.
     filter "system:windows"
         linkoptions { "-static" }
+
+    -- On Linux the C++ runtime is linked in: a machine without the same gcc
+    -- has neither libstdc++ nor libgcc_s of that version. Its C library stays
+    -- dynamic, so that the name resolution of the system keeps working; a
+    -- build with 'static' above links that one in too.
+    filter "system:linux"
+        linkoptions { "-static-libstdc++", "-static-libgcc" }
 
     filter "configurations:Debug"
         defines { "DEBUG" }

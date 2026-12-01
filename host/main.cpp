@@ -12,6 +12,7 @@
 //   qjsx --version
 //   qjsx <command> ...   other commands, written in JS (host/js/cli.js)
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "files.h"
@@ -149,7 +150,17 @@ int main(int argc, char **argv) {
     // agent: the desktop device agent runs JS runtimes itself
     bool isAgent = argc >= 2 && strcmp(argv[1], "agent") == 0;
     if (isAgent) {
-        return runAgentCommand(argc, argv);
+        // The agent, and the twin of a board, leave service threads behind
+        // them: the page of the twin, the UARTs wired to PC ports, the TCP
+        // links. Returning from main would run the destructors of the static
+        // objects those threads still use, and destroying a Signal one of
+        // them waits on never returns (on POSIX pthread_cond_destroy blocks
+        // while a thread waits on the condition, and the state it frees is
+        // the one that thread reads): the process would never end. So the
+        // process ends here, its output written, nothing taken apart.
+        int code = runAgentCommand(argc, argv);
+        fflush(nullptr);
+        _Exit(code);
     }
 
     // every other command (build, help...) is handled by the JS part of the

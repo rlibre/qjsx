@@ -9,6 +9,35 @@ or a firmware to be flashed again; `Z` for fixes only.
 
 ## 0.3.1
 
+### Added
+
+- The ESP32-C6 (one core, no PSRAM): the firmware builds for a board with this chip and
+  `qjsx flash` writes it (tried on a custom board with an ESP32-C6FH4; there is no board
+  of the repository for it yet).
+- Twin: the description of a board gives the number of its I2C buses (`"i2c": { "buses"
+  }`) and of its RMT channels (`"rmt": { "channels" }`), as its chip has them; without
+  them, 2 buses and 8 channels as before. The boards of the repository now give their
+  chip's: the twin of an ESP32-S3 or ESP32-P4 board refuses a fifth RMT channel, as the
+  board does.
+- The tool for Linux on x86-64 and on 64-bit Arm: a release now carries those two archives
+  beside the Windows one and the 32-bit Arm one. Each Linux executable asks the machine
+  for nothing but its C library (Ubuntu 22.04, Debian 12 or newer). The test suite runs on
+  Linux x86-64 too, in the release flow.
+
+### Changed
+
+- Twin: the TCP port of a USB serial function, or of a UART, is listening the instant the
+  program starts its device or opens the UART (and stops the instant it closes it). A
+  client that connects as soon as the program says it is ready is no longer refused.
+
+### Fixed
+
+- On Linux, `qjsx agent` never gave the command line back when it stopped on an error
+  (a bad part of a twin, for instance): it printed the error and stayed alive for good.
+- Reading a directory as if it were a file (`fs.readFileSync("some/folder")`, or a folder
+  given to `qjsx deploy`) killed the program with "out of memory" on Linux instead of
+  failing with `EISDIR`.
+
 ## 0.3.0 - 2026-11-19
 
 A program that uses what is new here needs the firmware of this version on its board.

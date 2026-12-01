@@ -89,9 +89,12 @@ equal(memoryReport.psramFree, null, "... psramFree null");
 check("jsHeapSize" in memoryReport && "ramLargest" in memoryReport && "ramLowest" in memoryReport, "... every field there");
 
 // --- load(): 200 ms of work and 300 ms of wait since the start (less than
-// a second: the share of that time)
+// a second: the share of that time). The program stops working on Date.now(),
+// the wall clock, while the meter counts whole milliseconds of the monotonic
+// one: 'busy' lands a millisecond under 200 now and then (it does on Linux),
+// so the bound leaves that much room.
 const loadReport = JSON.parse(answers("load")[0] ?? "{}");
-check(loadReport.busy >= 200 && loadReport.elapsed >= 500, `load(): busy and elapsed in ms (${loadReport.busy}, ${loadReport.elapsed})`);
+check(loadReport.busy >= 190 && loadReport.elapsed >= 500, `load(): busy and elapsed in ms (${loadReport.busy}, ${loadReport.elapsed})`);
 check(loadReport.js > 0.25 && loadReport.js < 0.9, `... js is the share of the time worked (${loadReport.js})`);
 equal(loadReport.jsPeak, 0, "... no full second yet: no peak");
 

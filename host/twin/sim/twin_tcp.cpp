@@ -128,11 +128,15 @@ void TcpLink::request(int port, bool listen) {
 }
 
 /**
- * Active or not; the thread opens or closes the listener.
+ * Active or not, its listener opened or closed at once: a program that
+ * started its USB device, or opened its UART, can be reached the instant it
+ * says so, and a stopped one is unreachable the instant it stops. Left to the
+ * thread, the change would take up to one of its turns to show.
  */
 void TcpLink::setActive(bool active) {
     _lock.lock();
     _active = active;
+    reconcile(listenHost);
     _lock.unlock();
 }
 

@@ -282,8 +282,9 @@ kernel's (DRM) and the touch panel is read as an input device.
 link of the agent). On the PC and on a Linux board it opens the serial ports of the system
 (`COM3`, `/dev/ttyUSB0`); its POSIX side is built but was not tried.
 
-The tool is built for Windows, and cross-built for 32-bit Arm Linux (that is what runs on the
-Linux board); a Linux x64 build and a macOS build have not been made yet.
+The tool is built for Windows and for Linux — x86-64, 64-bit Arm, and the 32-bit Arm of the
+Linux board, which is cross built. Its test suite passes on Windows and on Linux x86-64. A
+macOS build has not been made yet.
 
 In short: programs run and are debugged from VS Code on the original ESP32, the ESP32-S3, the
 ESP32-P4, the RP2350, the Teensy 4.0 and a Linux board. Pins, PWM, I2C, SPI, a color display
@@ -327,8 +328,11 @@ An ESP32 board is flashed by the tool itself (`qjsx flash --board <name> --port 
 Teensy running qjsx is flashed again without its button: the tool asks it for its loader
 through its USB serial port.
 
-A board running Linux needs no firmware: the tool itself, cross-built for the board
-(`premake5 gmake --cc=gcc --shell=posix --cross=linux-arm`), runs there as `qjsx agent`.
+A board running Linux needs no firmware: the tool itself, built for the board, runs there as
+`qjsx agent`. For another system than the one building, `--cross` names it:
+`--cross=linux-arm` (32-bit Arm, static) or `--cross=linux-arm64` (64-bit Arm), each with
+its own `build-<target>/` and `bin/<target>/` folders. On a 64-bit Linux the ordinary build
+is already the one for that system.
 
 ## Going further
 

@@ -22,6 +22,8 @@ const TARGET = process.argv[2];
 const USB_PORT = Number(process.argv[3]);
 const PROJECT = "tests/fixtures/twinusb";
 const WAIT_TIMEOUT = 5000;
+const CONNECT_TRIES = 50;    // tries to reach the port of a serial function
+const CONNECT_WAIT = 20;     // ms between two tries
 
 // --- the program's output, line by line
 const lines = [];
@@ -59,6 +61,28 @@ function printed(line, times = 1) {
     });
 }
 
+/**
+ * Connects to the TCP port of the serial function, with a few tries.
+ * start() of the device only asks for the port: the twin's own thread opens
+ * the listener at its next turn, so connecting the instant the program says
+ * it is ready can come too early (it does on Linux).
+ */
+async function connectToFunction() {
+    for (let left = CONNECT_TRIES; ; left--) {
+        try {
+            return await netConnect({ port: USB_PORT });
+        } catch (error) {
+            // not there yet: wait for the listener, any other failure is real
+            const again = left > 1 && error.code === "ECONNREFUSED";
+            if (!again) {
+                throw error;
+            }
+
+            await new Promise(resolve => setTimeout(resolve, CONNECT_WAIT));
+        }
+    }
+}
+
 // --- the host side: a TCP client on the serial function
 class Host {
     constructor(connection) {
@@ -77,7 +101,7 @@ class Host {
     }
 
     static async open() {
-        return new Host(await netConnect({ port: USB_PORT }));
+        return new Host(await connectToFunction());
     }
 
     wake() {
@@ -161,13 +185,19 @@ equal(await host.exchange("close\n", "bye\n"), "bye\n", "the program answers bef
 check(await host.until(() => host.closed), "close() stops the device: the host is disconnected");
 check(await printed("closed"), "the program closed its device");
 
+// the twin's own thread closes the listener at its next turn, so a connection
+// can still be taken for a moment after close()
 let refused = false;
-try {
-    const late = await netConnect({ port: USB_PORT });
-    late.close();
-} catch {
-    refused = true;
+for (let left = CONNECT_TRIES; left > 0 && !refused; left--) {
+    try {
+        const late = await netConnect({ port: USB_PORT });
+        late.close();
+        await new Promise(resolve => setTimeout(resolve, CONNECT_WAIT));
+    } catch {
+        refused = true;
+    }
 }
+
 check(refused, "a stopped device has no port any more");
 
 await device.request(KIND.STOP);

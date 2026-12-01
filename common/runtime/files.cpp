@@ -511,24 +511,30 @@ FILE *openFile(const char *path, const char *mode) {
 }
 
 /**
- * Size in bytes of an open file, read by seeking to its end, and back to its
- * start; -1 with errno set on failure. fseeko / ftello take an off_t, wider
- * than long on 32-bit systems built with 64-bit file offsets.
+ * Size in bytes of an open file, left at its start; -1 with errno set on
+ * failure (EISDIR for a directory, as Node). Only an ordinary file has a size
+ * to read: fopen() opens a directory on POSIX, where ftello() then reports
+ * LONG_MAX, and a caller asking for that many bytes dies of "out of memory".
  */
 int64_t measureFile(FILE *file) {
-    // to the end, read the position
-    if (fseeko(file, 0, SEEK_END) != 0) {
+    // what the system knows of the open file
+    struct ::stat info;
+    if (fstat(fileno(file), &info) != 0) {
         return -1;
     }
 
-    int64_t length = (int64_t)ftello(file);
+    // a directory, a device or a pipe has no size to read
+    if (!S_ISREG(info.st_mode)) {
+        errno = S_ISDIR(info.st_mode) ? EISDIR : EINVAL;
+        return -1;
+    }
 
-    // back to the start for the reads
+    // at its start for the reads
     if (fseeko(file, 0, SEEK_SET) != 0) {
         return -1;
     }
 
-    return length;
+    return (int64_t)info.st_size;
 }
 
 } // namespace

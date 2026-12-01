@@ -26,8 +26,10 @@ by severity. There is no open "serious" defect any more. The fixed defects are i
   when a new host replaces the old one; otherwise the old thread waits for its host to
   disconnect.
 - **`Signal`** is recursive on Windows (CRITICAL_SECTION), not on POSIX.
-- **`fseeko` / `ftello`** used on everything that is not Windows: to be checked in the
-  newlib of ESP-IDF.
+- ~~**`fseeko` / `ftello`** used on everything that is not Windows: to be checked in the
+  newlib of ESP-IDF.~~ Settled on 2026-12-01: the size of a file now comes from `fstat`
+  (`measureFile`, see the entry of that day below), and the firmwares of the ESP32, the
+  RP2350 and the Teensy 4.0 were built and linked with it.
 - **jsbind**:
   - `makeError` (used by `Resolver::reject`) throws then takes the exception back: an
     exception already pending is lost;
@@ -248,6 +250,18 @@ Seen by the agents that applied `doc/coding-rules.md`; they changed no behaviour
   them.
 - **Section 7 of `doc/coding-rules.md`**: its one-line check (perl) takes a `/*` inside a
   `//` comment for the start of a block (it hid 20 lines of `board_esp32.cpp`).
+
+### `_fstat` of the Teensy, when that board gets its files (2026-12-01)
+
+Reading a file goes through `fstat` since that day (`measureFile`, `common/runtime/files.cpp`:
+it is how the size is read, and how a directory is refused with `EISDIR` instead of killing
+the process). `_fstat` of the Teensy 4.0
+(`ports/imxrt1062/main/syscalls_imxrt1062.cpp`) only answers for the three console
+descriptors and returns `EBADF` for anything else. Nothing is wrong today, because that
+board has no file system; but when it gets its `/data` in LittleFS, `_fstat` must fill
+`st_mode` (`S_IFREG`) and `st_size` for a real file, or every read of a file will fail with
+`EBADF`. The RP2350 takes its `_fstat` from the pico-sdk (the firmware links), and has the
+same thing to check when it gets its files.
 
 ## Minor and differences with Node or the web
 

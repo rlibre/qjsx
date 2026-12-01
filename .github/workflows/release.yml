@@ -4,8 +4,9 @@
 # \__, | _/ | /__/ /_\_\    Copyright (c) 2026 R-LIBRE INGENIERIE
 #    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
 
-# Builds a release and publishes it: the tool for Windows and for Linux Arm,
-# the firmware of every board, each system's archive, all from ONE commit.
+# Builds a release and publishes it: the tool for Windows and for Linux (x86-64,
+# 64-bit Arm, 32-bit Arm), the firmware of every board, each system's archive,
+# all from ONE commit.
 #
 # Started by a pushed tag "v<version>", which tools/release.sh makes (never
 # at each push to main). Started by hand from the Actions tab, it builds and
@@ -139,6 +140,94 @@ jobs:
           path: bin/linux-arm/Release/qjsx
           if-no-files-found: error
 
+  # The tool for a 64-bit x86 Linux, built in an Ubuntu 22.04 container: its C
+  # library (2.35) is old enough for the systems the tool must run on, while a
+  # binary built on the runner itself (24.04, 2.39) would refuse to start on
+  # Ubuntu 22.04 or Debian 12. The C++ runtime is linked in (premake5.lua), so
+  # the machine that runs it needs no libstdc++ of its own; its C library stays
+  # dynamic, which keeps the name resolution of the system.
+  # This is the only Linux job whose binary runs on the machine that built it:
+  # it is the one that runs the test suite.
+  tool-linux-x64:
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04
+    steps:
+      # the container holds nothing: the compiler, and git for the checkout
+      - name: Get what the build needs
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends build-essential ca-certificates curl git unzip
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # git inside the container does not own the checked out folder.
+      - name: Let git read the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # premake5 built for a glibc 2.35, the one of this container
+      - name: Get premake5
+        run: |
+          curl -fsSL -o premake.tar.gz "https://github.com/premake/premake-core/releases/download/v$PREMAKE_VERSION/premake-$PREMAKE_VERSION-linux-glibc-2.35.tar.gz"
+          tar -xzf premake.tar.gz -C /usr/local/bin premake5
+          chmod +x /usr/local/bin/premake5
+
+      - name: Build
+        run: |
+          premake5 gmake --cc=gcc --shell=posix
+          make -C build config=release -j4
+
+      # QJSX_SKIP_TIMING: see the Windows job.
+      - name: Test
+        env:
+          QJSX_SKIP_TIMING: 1
+        run: bash tests/run-tests.sh Release
+
+      - name: Keep the tool
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tool-linux-x64
+          path: bin/Release/qjsx
+          if-no-files-found: error
+
+  # The tool for a 64-bit Arm Linux (a Raspberry Pi 4 under a 64-bit system,
+  # for instance), cross built in the same Ubuntu 22.04 container, whose cross
+  # compiler brings the C library of that version for aarch64. stdlib.qjslib is
+  # not made here (the binary does not run on this machine): the archive takes
+  # the one of the Windows job, the same file for every system.
+  tool-linux-arm64:
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04
+    steps:
+      - name: Get what the build needs
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends build-essential ca-certificates curl git unzip g++-aarch64-linux-gnu
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Let git read the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Get premake5
+        run: |
+          curl -fsSL -o premake.tar.gz "https://github.com/premake/premake-core/releases/download/v$PREMAKE_VERSION/premake-$PREMAKE_VERSION-linux-glibc-2.35.tar.gz"
+          tar -xzf premake.tar.gz -C /usr/local/bin premake5
+          chmod +x /usr/local/bin/premake5
+
+      - name: Build
+        run: |
+          premake5 gmake --cc=gcc --shell=posix --cross=linux-arm64
+          make -C build-linux-arm64 config=release qjsx -j4
+
+      - name: Keep the tool
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tool-linux-arm64
+          path: bin/linux-arm64/Release/qjsx
+          if-no-files-found: error
+
   # One firmware per board, in Espressif's own image: ESP-IDF is already
   # there, nothing is installed. The client's board is never in a release.
   firmware:
@@ -216,7 +305,7 @@ jobs:
   # The archives, one per system, from everything the jobs above made; and,
   # when a tag started this, the release itself.
   release:
-    needs: [tool-windows, tool-linux-arm, firmware, idf-notices]
+    needs: [tool-windows, tool-linux-x64, tool-linux-arm64, tool-linux-arm, firmware, idf-notices]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -243,15 +332,18 @@ jobs:
               node tools/release/firmware.mjs "$folder" "$board" "dist/firmware/$board"
           done
 
+      # One archive per system: "<system>:<the tool built for it>". An
+      # artifact does not keep the permissions, so the Linux binaries are made
+      # executable again (assemble.mjs then writes that permission in the zip).
       - name: Make the archives
         run: |
-          chmod +x built/tool-linux-arm/qjsx
-          for system in windows-x64 linux-arm; do
-              if [ "$system" = "windows-x64" ]; then
-                  tool=built/tool-windows-x64/qjsx.exe
-              else
-                  tool=built/tool-linux-arm/qjsx
-              fi
+          chmod +x built/tool-linux-x64/qjsx built/tool-linux-arm64/qjsx built/tool-linux-arm/qjsx
+          for pair in "windows-x64:built/tool-windows-x64/qjsx.exe" \
+                      "linux-x64:built/tool-linux-x64/qjsx" \
+                      "linux-arm64:built/tool-linux-arm64/qjsx" \
+                      "linux-arm:built/tool-linux-arm/qjsx"; do
+              system="${pair%%:*}"
+              tool="${pair#*:}"
               node tools/release/assemble.mjs \
                   --system "$system" \
                   --tool "$tool" \
