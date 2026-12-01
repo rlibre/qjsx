@@ -46,7 +46,8 @@ void jsTask(void *) {
 
 /**
  * Called by ESP-IDF once the system is up: starts the JS task with its large
- * stack, on core 1, then returns (the main task ends).
+ * stack, on its core (board::JS_TASK_CORE: core 1 of a chip with two cores),
+ * then returns (the main task ends).
  */
 extern "C" void app_main(void) {
     // the random generator, seeded while nothing uses the ADC yet

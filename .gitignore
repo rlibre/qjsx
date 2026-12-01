@@ -46,6 +46,10 @@ node_modules/
 # The old program, kept on disk only (no longer built)
 /legacy/
 
+# The articles and the announcements written about qjsx (a personal
+# working folder, kept on disk only)
+/articles/
+
 # Local settings of Claude Code, and the prompt used to resume a work
 # session (a personal working note, kept on disk only)
 /.claude/settings.local.json

@@ -30,7 +30,7 @@ $ninja = "$tools\ninja\ninja.exe"
 $picotool = "$tools\picotool\picotool\picotool.exe"
 $picotoolDir = "$tools\picotool\picotool"
 
-Set-Location 'C:\Sandbox\espjs\ports\rp2350'
+Set-Location 'C:\dev\rlibre\qjsx\ports\rp2350'
 Remove-Item 'C:\temp\pico-status.txt' -ErrorAction SilentlyContinue
 $env:PATH = "$toolchain\bin;$tools\ninja;$env:PATH"
 

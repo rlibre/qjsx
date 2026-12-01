@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include "board_config.h"
+#include "sdkconfig.h"
 
 namespace board {
 
@@ -24,7 +25,16 @@ namespace board {
 const size_t JS_NATIVE_STACK_MARGIN = 8 * 1024;                         // kept for the C code called under JS (file system, drivers)
 const size_t JS_STACK_LIMIT = JS_TASK_STACK - JS_NATIVE_STACK_MARGIN;   // QuickJS's limit
 const int    JS_TASK_PRIORITY = 5;                                      // like the other application tasks
-const int    JS_TASK_CORE = 1;                                          // core 0 keeps the IDF tasks (WiFi later)
+
+// The core of the JS task: on a chip with two cores, core 1, so that core 0
+// keeps the IDF tasks and our I/O tasks (WiFi later, platform_esp32.cpp
+// IO_TASK_CORE); a chip with one core (ESP32-C3, C6...) has only core 0,
+// which they all share.
+#if CONFIG_FREERTOS_UNICORE
+const int JS_TASK_CORE = 0;
+#else
+const int JS_TASK_CORE = 1;
+#endif
 
 /**
  * Mounts the "data" partition (LittleFS) on /data, formatting it the first

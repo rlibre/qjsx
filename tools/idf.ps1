@@ -18,7 +18,7 @@
 # "Your environment is not configured to handle Unicode characters"
 $env:PYTHONUTF8 = '1'
 . 'C:\Espressif\tools\Microsoft.v6.1.PowerShell_profile.ps1'
-Set-Location 'C:\Sandbox\espjs\ports\esp32'
+Set-Location 'C:\dev\rlibre\qjsx\ports\esp32'
 Remove-Item 'C:\temp\idf-status.txt' -ErrorAction SilentlyContinue
 
 # the board, then the tool and its arguments

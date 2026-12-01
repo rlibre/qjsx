@@ -30,7 +30,7 @@ const uint32_t    DEFAULT_TASK_STACK = 4096;   // bytes (ESP-IDF counts stacks i
 const UBaseType_t DEFAULT_TASK_PRIORITY = 5;   // above the idle task, like the IDF examples
 
 // The core of a task that does not ask for one (ANY_CORE): every task but
-// the JS one (pinned to board::JS_TASK_CORE, 1) waits for I/O, the agent's
+// the JS one (pinned to board::JS_TASK_CORE) waits for I/O, the agent's
 // link, I2C, UARTs, RMT ends. On a chip with two cores they go to core 0, so
 // that core 1 runs the program only (user, 2026-11-16); one core: no choice.
 #if CONFIG_FREERTOS_UNICORE

@@ -6,8 +6,8 @@ and ESP32 with PSRAM. Current work: a QuickJS debugger usable from VS Code.
 Name (user, 2026-11-11): the project, the tool and its command are called `qjsx` (formerly
 `espjs`): `qjsx build`, `qjsx.json`, embedded modules `qjsx:name`, engine comments marked
 `qjsx:`, defines `QJSX_*`. The engine keeps its folder `engine/qjsx`; its libraries are the
-premake projects `qjsx-engine` and `qjsx-engine-target`. Only the working folder on the disk
-keeps the old name: `C:\Sandbox\espjs`.
+premake projects `qjsx-engine` and `qjsx-engine-target`. The working folder on the disk is
+`C:\dev\rlibre\qjsx` (moved there on 2026-11-19, from `C:\Sandbox\espjs`).
 
 ## Decisions taken (do not reopen without the user)
 
@@ -1381,7 +1381,7 @@ in the include path (no two headers share a name; keep it so).
 - ESP-IDF v6.1 (ports/esp32): idf.py only works inside the ESP-IDF PowerShell environment,
   never from the PowerShell or Bash tools. Claude runs it in a new Terminal panel tab with
   run_in_terminal: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File
-  C:\Sandbox\espjs\tools\idf.ps1 build` (or `... ninja -k 0` for every error at once); the
+  C:\dev\rlibre\qjsx\tools\idf.ps1 build` (or `... ninja -k 0` for every error at once); the
   script loads the user's IDF profile, logs to C:\temp\idf-build.log (UTF-16: iconv before
   grep) and writes the exit code to C:\temp\idf-status.txt last (wait for that file in a
   background Bash loop rather than reading the terminal, whose output is huge). Flashing
@@ -1701,6 +1701,42 @@ in the include path (no two headers share a name; keep it so).
   panel no longer glows during its set-up); lighting it at the first `show()` in
   `stdlib/display`: REFUSED by the user. The demo `temp/wsp4/ui` (installed in flash)
   draws its first page in the dark then fades the light in.
+- Eighth board, first ESP32-C6 and first chip with ONE core (user, 2026-11-20, DONE the
+  same day; `doc/architecture.md` 5.5 "ESP32-C6"): a custom board of the user, its folder
+  in `ports/esp32/boards/` kept out of git by `.git/info/exclude` (its name is there;
+  never name it in a published file). ESP32-C6FH4 revision v0.2, 4 MB of flash in the
+  package, no PSRAM, MAC cc:8d:a2:f7:56:e0, COM8 (`serial:COM8`, the chip's USB
+  Serial/JTAG, no bridge); 160 MHz. Only code change: `JS_TASK_CORE` (board_esp32.h)
+  is 0 when `CONFIG_FREERTOS_UNICORE` (core 1 asserted in xTaskCreatePinnedToCore).
+  Firmware 1.13 MB (4MB.csv); `qjsx flash` (chip id 13) 7 s; debugger 72/72, proxy
+  33/33, cdp 53/53. Measured: JS region 344 KB, firmware 34.7 KB free; JS stack 32 KB =
+  82 nested calls; `await null` 3.3 us; temp/allocfull-c6.log. Flash in QIO (user,
+  2026-11-20, in its sdkconfig.board; the build's sdkconfig had to be deleted for it to
+  apply): json -29 %, properties -8 %, the rest unchanged (temp/allocfull-c6-qio.log).
+  Flashing it: MAC check, then ask (no standing permission yet). TWIN (user, same day):
+  `boards/<its name>.json`, also in `.git/info/exclude`; suites 72 / 33 / 53 against
+  it; `temp/c6twin` probe identical on twin and board. I2C buses and RMT channels of
+  the twin made board settings (user: "ça dépend du C6, corrige"): `"i2c": { "buses"
+  }` (1-4, default 2) and `"rmt": { "channels" }` (1-8, default 8) of the board JSON
+  (twin_i2c.cpp / twin_rmt.cpp `i2cRead` / `rmtRead`, `twin::readInteger`, page
+  boardview.ts); every board JSON gives its chip's (ESP32 2 / 8, S3 and P4 2 / 4, C6
+  1 / 2). Schematic given by the user (module ESP32-C6-MINI-1U-H4): every pin is listed
+  in the board folder's NOTES.md; the twin has BOOT (GPIO9), RESET and a WS2812 on
+  GPIO8 (demo temp/c6led: colors, BOOT changes the brightness); the rest (I2C on 1 / 7,
+  RS-485, rain sensor, 3.0 V reference on GPIO6, external SPI flash, sub-board UART on
+  19 / 20) comes later (user). RAM (user: "trouver une idée pour libérer encore plus de
+  ram"): IRAM code 57.7 KB, options listed with their measured gain in architecture.md
+  5.5 "ESP32-C6"; option (a) `CONFIG_SPI_FLASH_ROM_IMPL=y` TRIED and kept in its
+  sdkconfig.board: JS region 344 -> 352 KB, firmware free 17.6 -> 30.2 KB with the LED
+  demo, speed unchanged. The user worried about (a) ("ça m'inquiète un peu"): ESP-IDF's
+  sources read, findings in architecture.md; his decision on keeping it is pending. (b)
+  SPI master interrupt out of IRAM: DONE, +8 KB more (JS region 360 KB); (c) RTC
+  functions: impossible (forced by ESP_HW_SUPPORT_FUNC_IN_IRAM). Still open: which RAM
+  matters (JS heap or firmware margin), C6 only or every board without PSRAM, options
+  (d)-(h). The external flash of the board is a Winbond SPI NAND (W25N, NOTES.md).
+  Changing an option of sdkconfig.board needs the build's sdkconfig deleted first.
+  Not done: radio. A first board
+  given as a C3 (CH343 on COM37) never answered, not even the ROM: hardware, set aside.
 - Bytecode reader (engine change Z, 2026-11-18, reported by the user): a truncated last
   opcode of a function read 4 bytes past the buffer (JS_ReadFunctionBytecode, and
   bc_byte_swap); now a SyntaxError "truncated opcode"; tests/bytecode.test.js (qjsx-tests

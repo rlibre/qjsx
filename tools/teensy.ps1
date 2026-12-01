@@ -34,7 +34,7 @@ $loader = 'C:\tools\teensy\teensy_loader_cli-2.3\teensy_loader_cli.exe'
 $serialIds = 'USB\VID_16C0&PID_0483*'
 $loaderBaudRate = 134
 
-Set-Location 'C:\Sandbox\espjs\ports\imxrt1062'
+Set-Location 'C:\dev\rlibre\qjsx\ports\imxrt1062'
 Remove-Item 'C:\temp\teensy-status.txt' -ErrorAction SilentlyContinue
 $env:PATH = "$toolchain\bin;C:\tools\pico\ninja;$env:PATH"
 

@@ -1971,6 +1971,8 @@ led.close();
 > Linux board (STM32MP157-DK2): on 2026-11-18 the tool cross-built for Arm Linux runs
 > there as `qjsx agent`, with the board's display (DRM) and touch panel (input device);
 > debugger 72/72, proxy 33/33, cdp 53/53 over TCP ("A Linux board", below).
+> ESP32-C6, the first chip with one core: on 2026-11-20 on a custom board, debugger
+> 72/72, proxy 33/33, cdp 53/53 ("ESP32-C6", below).
 
 One firmware per board, generic: everything the chip can do, flashed once; the
 programs then arrive as packages. Each port provides three things around the common code,
@@ -1981,7 +1983,7 @@ identical on every board (`agent::runDevice()`):
 | `ports/cmake/qjsx.cmake` | common sources (engine without compiler, runtime, agent), engine options | shared | shared | shared |
 | `platform.h` | clock, fatal stop, tasks, locks, signal, periodic pause of the JS thread | `ports/freertos/` (locks, signal, `sleepMs`, `yieldIfDue`) + `platform_esp32.cpp` (`esp_timer`, `esp_system_abort`, pinned tasks) | `ports/freertos/` + `platform_rp2350.cpp` (`time_us_64`, watchdog reboot, `xTaskCreateAffinitySet`) | `ports/freertos/` + `platform_imxrt1062.cpp` |
 | `board.h` | identity, JS heap, JS stack, package storage, links, console | `board_esp32.cpp` | `board_rp2350.cpp`, `psram_rp2350.cpp` | `board_imxrt1062.cpp`, `flash_imxrt1062.cpp`, `usb_serial_imxrt1062.cpp` |
-| entry point | creates the JS task, which calls `agent::runDevice()` | `main.cpp` (task on core 1, `JS_TASK_STACK` of the board) | `main.cpp` (task on core 1) | `main.cpp` (single core) |
+| entry point | creates the JS task, which calls `agent::runDevice()` | `main.cpp` (task on core 1 of a chip with two cores, on core 0 of a chip with one, `JS_TASK_STACK` of the board) | `main.cpp` (task on core 1) | `main.cpp` (single core) |
 
 **One description per board.** `ports/esp32` serves every ESP32 board; what changes from one
 board to another is in `boards/<board>/`: `sdkconfig.board` (chip, flash size, table from
@@ -2037,6 +2039,71 @@ the P4's USB Serial/JTAG, the agent's link; "USB TO UART" is a CH343P on UART0 (
 - *On the bus*: 0x18 (the ES8311 audio codec), 0x45, 0x5D.
 - Not done: the radio (ESP32-C6 on SDIO), audio, Ethernet, SD card, a twin. Demos:
   `temp/wsp4/probe` (I2C scan and a test image), `temp/wsp4/ui` (the Tab5's demo).
+
+**ESP32-C6** (2026-11-20, a custom board whose folder is kept out of the repository):
+ESP32-C6FH4 revision v0.2 as esptool reads it (one RISC-V core at 160 MHz, plus a
+low-power core not used; 512 KB of SRAM, no PSRAM; 4 MB of flash in the package), the
+agent's link on its USB Serial/JTAG (USB on GPIO12 / 13). The first chip with ONE core:
+the JS task goes on core 0 (`JS_TASK_CORE`, `board_esp32.h`, from
+`CONFIG_FREERTOS_UNICORE`; it was always core 1), which it shares with the I/O tasks and
+those of ESP-IDF (FreeRTOS shares the time between the tasks of one priority, as on the
+Teensy). Nothing else changed: the board's `sdkconfig.board` sets the chip, 160 MHz (the
+most the C6 runs at) and the console; the modules follow the chip (no `device/usb`, no
+`device/dac`); ADC1 = GPIO0 to 6, SPI2 only. Firmware 1.13 MB (`partitions/4MB.csv`, 56 %
+of the factory slot free); `qjsx flash` found the chip (id 13) and wrote it in 7 s at
+921600 bauds. Tried: debugger 72/72, proxy 33/33, cdp 53/53. Measured:
+- *RAM*: 381.9 KB free before the first program (largest block 360 KB); then a JS region
+  of 344 KB (the ESP32-S3 board without PSRAM: 232 KB), the firmware keeping 34.7 KB
+  free (30.5 KB at the lowest);
+- *JS stack* of 32 KB: 82 nested calls, 70 with locals, 470 levels of `JSON.parse`;
+- *speed*, flash in DIO then in QIO (`CONFIG_ESPTOOLPY_FLASHMODE_QIO` in the board's
+  `sdkconfig.board`, same day; the bootloader switches the flash to four lines, the
+  image header stays DIO): `temp/allocfull` (ms) objects 1022 -> 1013, strings 620 ->
+  620, arrays 561 -> 561, properties 359 -> 331, json 2677 -> 1889, closures 441 -> 441,
+  compute 2120 -> 2120; `await null` 3.3 us both; an awaited `setTimeout(0)` 114 -> 104
+  us (`temp/allocfull-c6*.log`, `temp/latbench-c6*.log`). QIO only helps what misses the
+  cache (json -29 %); the S3 gained about x1.6 with it. Debugger 72/72 again in QIO. The
+  figures of the S3 board without PSRAM (2056 / 444 / 354 / 600 / 3173 / 553 / 1263)
+  date from 2026-11-16, before engine changes R, V, W and X: not comparable as they are.
+- *twin* (same day): a board JSON of its own, kept out of the repository too (`"pins":
+  31`, 2 UARTs and no `linkUart`: the link is the USB; ADC1 GPIO0 to 6; LEDC 6 outputs,
+  4 timers, 80 MHz, 20 bits; SPI port 2 only; a RESET button). Debugger 72/72, proxy
+  33/33, cdp 53/53 against it; a probe (`temp/c6twin`) gives the same answers on the
+  twin and on the board (UARTs [0, 1], ADC on GPIO7 EINVAL, SPI port 3 ENOENT, the 7th
+  PWM output EBUSY, 16 bits at 1 kHz). Its 1 I2C bus and 2 RMT channels come from the
+  `"i2c"` and `"rmt"` sections of its JSON, made for it (6.6).
+- *RAM*: the static RAM of the firmware is 78 KB, 57.7 KB of it code ESP-IDF keeps in
+  internal RAM (IRAM: what must run while the flash cache is off, during a flash write);
+  on the C6 that is the same SRAM as the heap, so every byte moved back to flash is RAM
+  for the JS region or the firmware. Measured per file (`idf.py size-files`): the flash
+  driver ~12 KB, the SPI master interrupt ~9 KB, the RTC clock / time functions ~5 KB
+  (sleep only), ringbuf, RMT, libc locks, heap, I2C ~10 KB. Tried first (user, same
+  day): `CONFIG_SPI_FLASH_ROM_IMPL=y` in the board's `sdkconfig.board`, the flash driver
+  of the chip's ROM: static RAM 78.2 -> 65.1 KB, firmware 1.13 -> 1.12 MB; JS region 344
+  -> 352 KB and, the LED demo running, firmware free RAM 17.6 -> 30.2 KB (more than the
+  static gain: not explained without the memory map); speed unchanged (allocfull within
+  2 %, `await null` 3.3 us); 3 rounds of 20 files of 6 KB written / read / renamed /
+  removed by a program, a 58.6 KB file through the agent read back the same after a
+  reset, debugger 72/72 five times out of six (one failure right after a reset, its
+  message lost, not reproduced), proxy 33/33, cdp 53/53. ESP-IDF warns that the ROM
+  driver lacks the newest flash features and chips. Read in ESP-IDF v6.1 (user asked):
+  with it, the flash auto suspend (`SPI_FLASH_AUTO_SUSPEND`, off by default; its Kconfig
+  says suspend is defective on the C6 up to v0.2) and the read-back check of each write
+  (`SPI_FLASH_VERIFY_WRITE`, off by default) are impossible; flashes of 32 MB and more are
+  refused; the ROM's mmap maps data only (qjsx maps data); erase / write / chip drivers
+  are the ROM's, wrapped by ESP-IDF for the bugs it knows (bounds of a region, the flags
+  of the start of an operation); what ESP-IDF fixed in its generic chip driver since the
+  ROM cannot be listed from the sources. Then (b) `# CONFIG_SPI_MASTER_ISR_IN_IRAM is not
+  set` (the SPI master interrupt and the bus lock functions it selects): static RAM 65.1
+  -> 57.4 KB, JS region 352 -> 360 KB; tried with 200 transactions of 4 KB in DMA started
+  just before a LittleFS write of 6 KB (the only moment the change matters: the flash
+  cache is off and the interrupt waits), reading the board's external SPI flash: no byte
+  different; debugger 72/72, proxy 33/33, cdp 53/53, `await null` 3.3 us. (c), the RTC
+  clock and time functions, cannot leave the IRAM: `ESP_HW_SUPPORT_FUNC_IN_IRAM`, an
+  option that cannot be set, selects them unless the flash auto suspend is on (not with
+  the ROM driver). Total: static RAM 78.2 -> 57.4 KB, JS region 344 -> 360 KB. The other
+  options: not tried.
+Not done: the radio.
 
 **The RP2350 port** (`ports/rp2350/`, 2026-11-11; built by `tools/pico.ps1` with the
 toolchain installed in `C:\tools\pico`: Arm GNU Toolchain 15.2, pico-sdk 2.3.1, FreeRTOS-Kernel
@@ -2447,7 +2514,11 @@ the PC's speed, deployed and debugged exactly as on the board (`qjsx deploy`, `q
   as the project's: `{ id, model, label, ... }`; the YD-ESP32-S3: BOOT, a `button` on
   GPIO0, RESET, a `button` with `"reset": true` and no pin (released, it restarts the
   device as `qjsx device reset` does; 2026-11-16), and RGB, a `ws2812` on GPIO48), `dac` (`{
-  pins, bits, fullScale }`), `spi` (`{ ports, reserved }`). Boards described today: the
+  pins, bits, fullScale }`), `spi` (`{ ports, reserved }`), `i2c` (`{ buses }`: the I2C
+  controllers of the chip, 1 to 4; without it 2) and `rmt` (`{ channels }`: its transmit
+  channels, 1 to 8; without it 8) (2026-11-20, user: the ESP32-C6 has 1 bus and 2
+  channels; the boards of the repository give their chip's: original ESP32 2 / 8,
+  ESP32-S3 and P4 2 / 4). Boards described today: the
   YD-ESP32-S3, a client board, an ESP32-DevKitC (original ESP32, for the DAC) and the
   WT32-SC01 (`wt32-sc01.json`, 2026-11-17: original ESP32, its natives those of its
   firmware built with `QJSX_DRAW`, `sys/draw` included; parts: RESET, a `button` with
@@ -2506,7 +2577,7 @@ the PC's speed, deployed and debugged exactly as on the board (`qjsx deploy`, `q
     an I2C transfer). An I2C transfer is synchronous for the program: its thread posts the
     request, then waits for the answer of the model at most the timeout of the transfer
     (`ETIMEDOUT` after); the twin's thread never waits for the program's;
-  - `twin_rmt.cpp`, `hal::rmt`: 8 channels; a send lasts the time the hardware would take
+  - `twin_rmt.cpp`, `hal::rmt`: the board's `"rmt"` channels (8 without it); a send lasts the time the hardware would take
     (its ticks over the resolution, at least 1 ms), then the done handler is called on a
     thread "twin rmt"; what is sent goes to the parts (a WS2812 decodes its colors) and to
     the analyzer, as sent (pulses, or bytes and the timing of their bits);
@@ -2516,7 +2587,7 @@ the PC's speed, deployed and debugged exactly as on the board (`qjsx deploy`, `q
     same frequency a new duty cycle starts with the next period, the phase kept, as LEDC
     (user, 2026-11-13); started, or at another frequency, the period starts at once.
     Closed: the pin stays a program's output at its idle level;
-  - `twin_i2c.cpp`, `hal::i2c`: two buses on the board's pins; a transfer goes to the part
+  - `twin_i2c.cpp`, `hal::i2c`: the board's `"i2c"` buses (2 without it) on its pins; a transfer goes to the part
     attached at that address on the bus of those pins (by its pins, not by the port
     number the program chose), a NACK (`ENXIO`) when none; a probe is a transfer of
     nothing. Every transfer is kept in a trace (the last 256, every bus together: time,

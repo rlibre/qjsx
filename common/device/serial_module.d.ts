@@ -16,8 +16,10 @@
  *   a system error with code `EACCES`. The desktop agent needs none.
  * - On a board (ESP32 today) and in the digital twin of a board: the UARTs of
  *   the chip, by number, on the pins the program gives. No permission. The
- *   UART of the agent's link (UART0 on the ESP32) cannot be opened. In the
- *   twin each UART is a TCP port of the PC and a section of the twin's page.
+ *   UART of the agent's link cannot be opened: UART0 on an ESP32 board whose
+ *   link goes through a USB-serial bridge; none on a board whose link is the
+ *   chip's own USB (ESP32-P4, ESP32-C6). In the twin each UART is a TCP port
+ *   of the PC and a section of the twin's page.
  *
  * The received bytes come through a callback ({@link Serial.onData}),
  * writing is synchronous ({@link Serial.write}). An open port keeps the
@@ -38,7 +40,7 @@
  * @compatibility
  * | PC | ESP32 | RP2350 | i.MX RT1062 | Twin |
  * |---|---|---|---|---|
- * | ✓ ports of the system | ✓ UARTs, not UART0 | — | — | ✓ UARTs of the board |
+ * | ✓ ports of the system | ✓ UARTs, not the agent's link | — | — | ✓ UARTs of the board |
  *
  * @module device/serial
  */

@@ -53,7 +53,9 @@ Tab5 and the Waveshare ESP32-P4-Module-DEV-KIT (panel built into the board).
 Waveshare ESP32-P4-Module-DEV-KIT (GT9271, read as a GT911). In the twins of the first two
 boards, the mouse on the screen of the page touches it (one finger).
 
-PC: `qjsx run` and the programs of the PC. i.MX RT1062: the Teensy 4.0. Twin: the digital twin of a board offers the
+PC: `qjsx run` and the programs of the PC. ESP32: the boards of the ESP32 family
+(original ESP32, ESP32-S3, ESP32-P4, ESP32-C6); a module that needs hardware a chip does
+not have is left out of its firmware (`device/usb`, `device/dac`). i.MX RT1062: the Teensy 4.0. Twin: the digital twin of a board offers the
 native modules of that board (here the YD-ESP32-S3, which has every module of the
 ESP32-S3; `device/dac` in the twin of an original ESP32). A board offers only the native modules of its firmware: `qjsx deploy` refuses a
 program that imports another one.
