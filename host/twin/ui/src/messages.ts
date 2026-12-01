@@ -80,6 +80,13 @@ export interface BoardInfo {
     adc?:         AdcInfo;      // its analog inputs
     dac?:         DacInfo;      // its analog outputs
     spi?:         SpiInfo;      // its SPI controllers
+    i2c?:         I2cInfo;      // its I2C controllers
+}
+
+// The I2C controllers of a board ("i2c" of boards/<name>.json; without it,
+// 2 buses, as twin_i2c.cpp).
+export interface I2cInfo {
+    buses: number;              // the program opens the buses 0 to buses - 1
 }
 
 // The SPI controllers of a board ("spi" of boards/<name>.json).

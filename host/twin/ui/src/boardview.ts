@@ -50,8 +50,9 @@ interface DropPlace {
     after:   boolean;
 }
 
-// I2C buses of a board with device/i2c (as twin_i2c.cpp).
-const I2C_BUSES = 2;
+// I2C buses of a board with device/i2c whose description has no "i2c" (as
+// twin_i2c.cpp, I2C_DEFAULT_BUSES).
+const DEFAULT_I2C_BUSES = 2;
 
 // A section and what it shows.
 interface Shown<T> {
@@ -172,7 +173,7 @@ export class BoardView extends VBox {
         // the I2C buses, hidden until the program opens one with no part on it
         this._i2c.clear();
         const hasI2c = board.natives.includes("device/i2c");
-        const busCount = hasI2c ? I2C_BUSES : 0;
+        const busCount = hasI2c ? board.i2c?.buses ?? DEFAULT_I2C_BUSES : 0;
 
         for (let bus = 0; bus < busCount; bus++) {
             const view = new I2cPanel({});

@@ -664,13 +664,13 @@ js::Value i2cBuses() {
     JSContext *ctx = js::context();
 
     // the states, copied under the lock of the buses
-    twin::I2cBusState states[twin::I2C_BUSES];
+    twin::I2cBusState states[twin::I2C_MAX_BUSES];
     twin::i2cBusStates(states);
 
     // one object each
     JSValue array = JS_NewArray(ctx);
 
-    for (int i = 0; i < twin::I2C_BUSES; i++) {
+    for (int i = 0; i < twin::i2cBusCount(); i++) {
         // the bus, its pins when open
         const twin::I2cBusState *state = &states[i];
         JSValue bus = JS_NewObject(ctx);

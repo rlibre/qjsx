@@ -124,6 +124,13 @@ int nativeCount();
  */
 int readIntegers(JSContext *ctx, JSValueConst object, const char *name, int low, int high, int *out, int capacity);
 
+/**
+ * Reads the integer property 'name' of 'object' (a part of the board
+ * description) into 'out'; false when it is not a whole number from 'low'
+ * to 'high' (missing included). In load().
+ */
+bool readInteger(JSContext *ctx, JSValueConst object, const char *name, int low, int high, int *out);
+
 // ### Choices of the page (twin_choices.cpp) ##################################
 //
 // What the page chooses for a link (the TCP port of a UART, the PC serial
@@ -283,6 +290,20 @@ void pwmDrive(int pin, bool invert, double frequency, double duty);
  */
 void pwmStop(int pin, bool invert);
 
+// ### RMT channels (twin_rmt.cpp) #############################################
+//
+// The channels the program may send on ("rmt": { "channels": 2 }, the
+// transmit channels of the ESP32-C6; without the section RMT_DEFAULT_CHANNELS).
+
+const int RMT_MAX_CHANNELS = 8;          // channels a board may have ("rmt.channels")
+const int RMT_DEFAULT_CHANNELS = 8;      // a board whose description has no "rmt" (the twin before the section)
+
+/**
+ * Reads "rmt" of the description (optional); false after printing what is
+ * wrong (load(), twin.cpp).
+ */
+bool rmtRead(JSContext *ctx, JSValueConst description, const char *path);
+
 // ### Traces for the page #####################################################
 //
 // The transfers of a bus are kept as numbered records (from 1) in a ring:
@@ -337,10 +358,14 @@ private:
 
 // ### I2C buses (twin_i2c.cpp) ################################################
 //
-// The buses the program opens, and the trace of its transfers for the page:
-// the last I2C_TRACE_RECORDS of them, every bus together, numbered.
+// The controllers of the board description ("i2c": { "buses": 1 }, the
+// ESP32-C6; without the section I2C_DEFAULT_BUSES, as the ESP32-S3): the
+// program opens the buses 0 to i2cBusCount() - 1, as on the chip. The buses
+// the program opens, and the trace of its transfers for the page: the last
+// I2C_TRACE_RECORDS of them, every bus together, numbered.
 
-const int I2C_BUSES = 2;                 // as the ESP32-S3
+const int I2C_MAX_BUSES = 4;             // buses a board may have ("i2c.buses")
+const int I2C_DEFAULT_BUSES = 2;         // a board whose description has no "i2c" (the ESP32-S3)
 const size_t I2C_TRACE_BYTES = 32;       // bytes kept of what a transfer writes, and of what it reads
 const int I2C_TRACE_RECORDS = 256;       // transfers kept
 
@@ -373,7 +398,19 @@ struct I2cRecord {
 typedef void I2cTraceVisitor(void *context, const I2cRecord *record);
 
 /**
- * Copies the state of the buses into 'states' (I2C_BUSES of them).
+ * Reads "i2c" of the description (optional); false after printing what is
+ * wrong (load(), twin.cpp).
+ */
+bool i2cRead(JSContext *ctx, JSValueConst description, const char *path);
+
+/**
+ * The I2C buses of the board ("i2c.buses", else I2C_DEFAULT_BUSES).
+ */
+int i2cBusCount();
+
+/**
+ * Copies the state of the buses into 'states' (i2cBusCount() of them, at
+ * most I2C_MAX_BUSES).
  */
 void i2cBusStates(I2cBusState *states);
 

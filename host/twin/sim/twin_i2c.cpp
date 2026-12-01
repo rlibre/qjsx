@@ -18,6 +18,7 @@
 #include "twin.h"
 #include "platform.h"
 
+#include <stdio.h>
 #include <string.h>
 
 namespace {
@@ -39,9 +40,10 @@ struct Device {
     uint32_t frequencyHz;                // its clock
 };
 
-Bus buses[twin::I2C_BUSES];              // lock
-Device devices[DEVICES];                 // lock
-platform::Mutex lock;                    // buses, devices, the trace
+int boardBuses = twin::I2C_DEFAULT_BUSES;   // "i2c.buses" of the description (written by i2cRead, in load())
+Bus buses[twin::I2C_MAX_BUSES];             // the first boardBuses of them (lock)
+Device devices[DEVICES];                    // lock
+platform::Mutex lock;                       // buses, devices, the trace
 
 // The trace: a ring of the last records (lock).
 twin::TraceRing<twin::I2cRecord, twin::I2C_TRACE_RECORDS> trace;
@@ -83,12 +85,43 @@ void record(int bus, int address, uint32_t frequencyHz, const uint8_t *written, 
 namespace twin {
 
 /**
+ * Reads "i2c" of the description: its number of buses, required.
+ */
+bool i2cRead(JSContext *ctx, JSValueConst description, const char *path) {
+    // no "i2c": the default buses
+    JSValue i2c = JS_GetPropertyStr(ctx, description, "i2c");
+    if (JS_IsUndefined(i2c)) {
+        return true;
+    }
+
+    // the number of buses
+    int buses = 0;
+    bool valid = readInteger(ctx, i2c, "buses", 1, I2C_MAX_BUSES, &buses);
+    JS_FreeValue(ctx, i2c);
+    if (!valid) {
+        fprintf(stderr, "qjsx agent: %s: \"i2c\" is { buses: 1 to %d }\n", path, I2C_MAX_BUSES);
+        return false;
+    }
+
+    // kept
+    boardBuses = buses;
+    return true;
+}
+
+/**
+ * The buses of the board.
+ */
+int i2cBusCount() {
+    return boardBuses;
+}
+
+/**
  * The state of the buses, with the frequencies of their devices.
  */
 void i2cBusStates(I2cBusState *states) {
     lock.lock();
 
-    for (int i = 0; i < I2C_BUSES; i++) {
+    for (int i = 0; i < boardBuses; i++) {
         // the bus and its pins
         I2cBusState *state = &states[i];
         *state = I2cBusState{};
@@ -131,10 +164,10 @@ namespace hal {
 namespace i2c {
 
 /**
- * Buses of the twin.
+ * Buses of the board.
  */
 int busCount() {
-    return twin::I2C_BUSES;
+    return boardBuses;
 }
 
 /**
@@ -145,7 +178,7 @@ bool openBus(int bus, int sda, int scl, bool) {
     bool sdaValid = sda >= 0 && sda < twin::pinCount();
     bool sclValid = scl >= 0 && scl < twin::pinCount();
     bool pinsValid = sdaValid && sclValid && sda != scl;
-    bool busValid = bus >= 0 && bus < twin::I2C_BUSES;
+    bool busValid = bus >= 0 && bus < boardBuses;
     if (!busValid || !pinsValid) {
         return false;
     }
@@ -177,8 +210,8 @@ bool openBus(int bus, int sda, int scl, bool) {
  * Frees a bus and its pins.
  */
 void closeBus(int bus) {
-    // a bus of the twin
-    bool busValid = bus >= 0 && bus < twin::I2C_BUSES;
+    // a bus of the board
+    bool busValid = bus >= 0 && bus < boardBuses;
     if (!busValid) {
         return;
     }
@@ -200,8 +233,8 @@ void closeBus(int bus) {
  * A device on an open bus: the first free entry.
  */
 int addDevice(int bus, int address, uint32_t frequencyHz) {
-    // a bus of the twin
-    bool busValid = bus >= 0 && bus < twin::I2C_BUSES;
+    // a bus of the board
+    bool busValid = bus >= 0 && bus < boardBuses;
     if (!busValid) {
         return -1;
     }
@@ -273,7 +306,7 @@ Status transfer(int device, const uint8_t *writeData, size_t writeSize, uint8_t 
 Status probe(int bus, int address, int timeoutMs) {
     // an open bus of the twin, and its pins
     lock.lock();
-    bool open = bus >= 0 && bus < twin::I2C_BUSES && buses[bus].open;
+    bool open = bus >= 0 && bus < boardBuses && buses[bus].open;
     Bus pins = open ? buses[bus] : Bus{};
     lock.unlock();
     if (!open) {

@@ -20,9 +20,11 @@
 #include "memory.h"
 #include "platform.h"
 
+#include <stdio.h>
+
 namespace {
 
-const int CHANNELS = 8;              // as the ESP32-S3: 4 TX + 4 RX, all usable here
+int boardChannels = twin::RMT_DEFAULT_CHANNELS;   // "rmt.channels" of the description (written by rmtRead, in load())
 
 // A channel of the twin (under channelLock).
 struct Channel {
@@ -33,10 +35,10 @@ struct Channel {
     int64_t  endMs;                  // when the send in progress ends (monotonicMs)
 };
 
-Channel channels[CHANNELS];          // channelLock
-platform::Signal channelLock;        // channels, doneHandler, threadStarted; wakes the thread
+Channel channels[twin::RMT_MAX_CHANNELS];       // the first boardChannels of them (channelLock)
+platform::Signal channelLock;                   // channels, doneHandler, threadStarted; wakes the thread
 hal::rmt::DoneHandler *doneHandler = nullptr;   // channelLock
-bool threadStarted = false;          // channelLock
+bool threadStarted = false;                     // channelLock
 
 /**
  * Milliseconds that 'ticks' last at 'resolutionHz' (rounded up, at least 1:
@@ -59,7 +61,7 @@ void runChannels(void *) {
         int64_t now = platform::monotonicMs();
         int next = -1;
 
-        for (int i = 0; i < CHANNELS; i++) {
+        for (int i = 0; i < boardChannels; i++) {
             bool earlier = next < 0 || channels[i].endMs < channels[next].endMs;
             if (channels[i].busy && earlier) {
                 next = i;
@@ -96,7 +98,7 @@ void runChannels(void *) {
  */
 bool startSend(int channel, uint64_t ticks) {
     // a channel of the twin
-    bool known = channel >= 0 && channel < CHANNELS;
+    bool known = channel >= 0 && channel < boardChannels;
     if (!known) {
         return false;
     }
@@ -124,14 +126,42 @@ bool startSend(int channel, uint64_t ticks) {
 
 } // namespace
 
+namespace twin {
+
+/**
+ * Reads "rmt" of the description: its number of channels, required.
+ */
+bool rmtRead(JSContext *ctx, JSValueConst description, const char *path) {
+    // no "rmt": the default channels
+    JSValue rmt = JS_GetPropertyStr(ctx, description, "rmt");
+    if (JS_IsUndefined(rmt)) {
+        return true;
+    }
+
+    // the number of channels
+    int count = 0;
+    bool valid = readInteger(ctx, rmt, "channels", 1, RMT_MAX_CHANNELS, &count);
+    JS_FreeValue(ctx, rmt);
+    if (!valid) {
+        fprintf(stderr, "qjsx agent: %s: \"rmt\" is { channels: 1 to %d }\n", path, RMT_MAX_CHANNELS);
+        return false;
+    }
+
+    // kept
+    boardChannels = count;
+    return true;
+}
+
+} // namespace twin
+
 namespace hal {
 namespace rmt {
 
 /**
- * Channels of the twin.
+ * Channels of the board.
  */
 int channelCount() {
-    return CHANNELS;
+    return boardChannels;
 }
 
 /**
@@ -148,7 +178,7 @@ int open(int pin, uint32_t resolutionHz) {
     channelLock.lock();
     int found = -1;
 
-    for (int i = 0; i < CHANNELS && found < 0; i++) {
+    for (int i = 0; i < boardChannels && found < 0; i++) {
         if (!channels[i].open) {
             found = i;
         }
@@ -173,7 +203,7 @@ int open(int pin, uint32_t resolutionHz) {
  */
 void close(int channel) {
     // a channel of the twin
-    bool known = channel >= 0 && channel < CHANNELS;
+    bool known = channel >= 0 && channel < boardChannels;
     if (!known) {
         return;
     }

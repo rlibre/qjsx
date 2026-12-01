@@ -396,12 +396,36 @@ bool readDescription(JSContext *ctx, JSValueConst description, const char *path)
     // drive and pull the pins
     JS_FreeValue(ctx, nativesValue);
 
-    // the analog inputs and outputs, the PWM outputs, the SPI controllers
+    // the analog inputs and outputs, the PWM outputs, the SPI controllers,
+    // the I2C buses and the RMT channels
     return readAdc(ctx, description, path) && dacRead(ctx, description, path) && pwmRead(ctx, description, path) &&
-           spiRead(ctx, description, path);
+           spiRead(ctx, description, path) && i2cRead(ctx, description, path) && rmtRead(ctx, description, path);
 }
 
 } // namespace
+
+/**
+ * The integer property 'name' of 'object' into 'out' when it is a whole
+ * number from 'low' to 'high'; false otherwise (missing included).
+ */
+bool readInteger(JSContext *ctx, JSValueConst object, const char *name, int low, int high, int *out) {
+    // a number
+    JSValue value = JS_GetPropertyStr(ctx, object, name);
+    double number = 0;
+    bool isNumber = JS_IsNumber(value) && JS_ToFloat64(ctx, &number, value) == 0;
+    JS_FreeValue(ctx, value);
+
+    // in range (checked first: a double out of the range of int has no
+    // conversion), then whole
+    bool inRange = isNumber && number >= low && number <= high;
+    bool whole = inRange && number == (double)(int)number;
+    if (!whole) {
+        return false;
+    }
+
+    *out = (int)number;
+    return true;
+}
 
 /**
  * The integers of the array property 'name' of 'object' into 'out' (at most
