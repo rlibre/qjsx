@@ -482,6 +482,23 @@ in unrelated code" above).
 
 Results taken out of `TODO.md`: measurements and conclusions recorded nowhere else.
 
+### The cost of a call from JS to native code, on the PC (2026-12-04)
+
+Measured with qjsx-tests Release (module `profile_test`: `rawNop` a plain QuickJS C
+function, `nop` a jsbind function, class `Bench`), 10 million calls, best of 5, the empty
+loop (6 ns) removed: an empty JS function 14-15 ns, `rawNop()` 13-14 ns, `rawNop` with 5
+numbers 16 ns, jsbind `nop()` 13 ns (its trampoline costs nothing measurable), jsbind
+method `bench.nop()` 19.5 ns (method lookup + `JS_GetOpaque2`), `bench.add(1, 2)` 24 ns.
+With gcc 16.2 for Windows `thread_local` is native TLS (`%gs` + `_tls_index`), not
+`__emutls`. On the PC a native call costs about as much as a JS call; what costs is
+the work done in JS (a JS method writing 6 numbers into a Float32Array: ~110 ns).
+Then jsbind's number conversions were made to read the value's tag directly instead
+of `JS_IsNumber` + `JS_ToFloat64` + `floor()` (common/jsbind/jsbind_convert.h,
+"Numbers and booleans"; same values accepted, same errors; Release suite all passed):
+no gain beyond the noise on the PC (`bench.add(1, 2)` 24.3 -> 24.0 ns); kept for the
+boards, not measured there yet. Programs: `C:\Sandbox\qjsfx\temp\trial5-js\calls.js`
+and `bench.js` (outside this repository).
+
 ### Drawing on a display from JS, on the ESP32 (WT32-SC01, 2026-11-17)
 
 Measured while designing `stdlib/display` (architecture.md 5.4); the program for each is

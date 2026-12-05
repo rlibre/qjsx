@@ -179,6 +179,22 @@ struct Convert;   // no generic conversion: unsupported types fail to compile he
 
 // ### Numbers and booleans ####################################################
 
+// Numbers are read straight from the tag of the JSValue (2026-12-04): a JS
+// number is either a 32-bit integer (JS_TAG_INT) or a double (with NaN boxing,
+// on the 32-bit boards, a double has no single tag: JS_TAG_IS_FLOAT64 tells
+// it). Both are read in place; only an integer given as a double still needs
+// the check of its fractional part. This replaces JS_IsNumber() then
+// JS_ToFloat64() (a call into QuickJS, not inline, that first sorts every
+// kind of value) and, for the integer types, floor() (a call into libm) on
+// every argument. Same values accepted, same errors: no conversion from
+// strings or objects, as before.
+//
+// Measured on the PC (qjsx-tests Release, 10 million calls, best of 5): no
+// gain beyond the noise, bench.add(1, 2) of profile_test 24.3 -> 24.0 ns (an
+// empty jsbind method 19.5 ns: the two conversions cost ~4.5 ns before and
+// after). Kept for the boards, where every call costs more (small instruction
+// caches, code in flash): not measured there yet.
+
 template<>
 struct Convert<bool> {
     /**
@@ -210,16 +226,23 @@ struct IntegerConvert {
      * Accepts a JS number with no fractional part (TypeError otherwise, strings
      * included) that fits in T (RangeError otherwise).
      */
-    static bool from(JSContext *ctx, JSValueConst value, T &out, const detail::Where &where) {
-        // a number: no implicit conversion from strings
+    static bool from(JSContext *, JSValueConst value, T &out, const detail::Where &where) {
+        // the number, read from its tag (see "Numbers and booleans" above):
+        // an integer tag is whole already; a double must have no fractional
+        // part; anything else is refused, strings included
+        int tag = JS_VALUE_GET_TAG(value);
         double number = 0;
-        bool isNumber = JS_IsNumber(value) && JS_ToFloat64(ctx, &number, value) >= 0;
-        if (!isNumber) {
-            return detail::conversionError(where, "must be an integer");
-        }
 
-        // with no fractional part
-        if (number != floor(number)) {
+        if (tag == JS_TAG_INT) {
+            number = JS_VALUE_GET_INT(value);
+        } else if (JS_TAG_IS_FLOAT64(tag)) {
+            number = JS_VALUE_GET_FLOAT64(value);
+
+            bool hasFraction = number != floor(number);
+            if (hasFraction) {
+                return detail::conversionError(where, "must be an integer");
+            }
+        } else {
             return detail::conversionError(where, "must be an integer");
         }
 
@@ -268,16 +291,22 @@ struct FloatConvert {
     /**
      * Accepts any JS number (NaN and infinities included).
      */
-    static bool from(JSContext *ctx, JSValueConst value, T &out, const detail::Where &where) {
-        // a number, kept as it is
-        double number = 0;
-        bool isNumber = JS_IsNumber(value) && JS_ToFloat64(ctx, &number, value) >= 0;
-        if (!isNumber) {
-            return detail::conversionError(where, "must be a number");
+    static bool from(JSContext *, JSValueConst value, T &out, const detail::Where &where) {
+        // the number, read from its tag (see "Numbers and booleans" above),
+        // kept as it is; anything else is refused, strings included
+        int tag = JS_VALUE_GET_TAG(value);
+
+        if (tag == JS_TAG_INT) {
+            out = (T)JS_VALUE_GET_INT(value);
+            return true;
         }
 
-        out = (T)number;
-        return true;
+        if (JS_TAG_IS_FLOAT64(tag)) {
+            out = (T)JS_VALUE_GET_FLOAT64(value);
+            return true;
+        }
+
+        return detail::conversionError(where, "must be a number");
     }
 
     /**
