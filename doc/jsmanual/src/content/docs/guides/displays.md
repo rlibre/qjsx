@@ -6,7 +6,7 @@ description: Drawing on a color display wired on SPI with stdlib/display.
 `stdlib/display` drives a color display wired on SPI: shapes, smoothed arcs and rounded
 rectangles, text in proportional fonts, images with transparency. It is written in JS over `device/spi`, and its
 pixels are made by `sys/draw`, a native renderer that only the firmware of a board with a
-display has (today the WT32-SC01) and the twin of such a board. The controller known
+display has (today the WT32-SC01 and the ITEAD Open Nextion 3.5") and the twin of such a board. The controller known
 today is the ST7796 (320 x 480 pixels). Every call is described in the API reference of
 [stdlib/display](../../api/stdlib/display/readme/).
 
@@ -28,6 +28,19 @@ const lcd = new Display({
 
 console.log(lcd.width, lcd.height);   // 480 320
 lcd.backlight(0.5);                   // 0 (off) to 1 (full)
+```
+
+The ITEAD Open Nextion 3.5" has the same controller on other pins; its reset line is on
+an I/O expander and stays released, so `reset` is left out:
+
+```js
+const lcd = new Display({
+    type: "st7796",
+    port: 2,
+    sclk: 5, mosi: 1, cs: 2, dc: 3,
+    backlight: 6,
+    rotation: 90,
+});
 ```
 
 `rotation` turns the image clockwise: 0 is portrait with the USB connector of the
@@ -287,6 +300,9 @@ import { Touch } from "stdlib/touch";
 // WT32-SC01: FT6336, 2 fingers
 const touch = new Touch({ type: "ft6336", port: 0, sda: 18, scl: 19, interrupt: 39, display: lcd });
 
+// ITEAD Open Nextion 3.5": CST826 at 0x15, read as an FT6336; no interrupt pin (polled)
+const touch = new Touch({ type: "ft6336", address: 0x15, port: 0, sda: 8, scl: 7, display: lcd });
+
 // M5Stack Tab5: GT911, 10 fingers (its firmware starts the controller)
 const touch = new Touch({ type: "gt911", port: 0, sda: 31, scl: 32, interrupt: 23, display: lcd });
 
@@ -304,7 +320,10 @@ touch.onChange(() => {
 - While a finger is on the screen, the controller is read `rate` times a second at most
   (33 by default): it makes about 100 reports a second, the program does not need them
   all. With the `interrupt` pin, nothing is read while nobody touches; without it, the
-  controller is read `rate` times a second, always.
+  controller is read 10 times a second while nobody touches (a finger is seen within
+  100 ms), then `rate` times a second until the finger leaves. Each read costs the
+  program's thread about 1 ms on an ESP32-S3: 10 reads a second take about 3 % of it,
+  33 about 9 %.
 - `touch.points` is made once: its objects are updated in place, nothing is made at each
   move. Keep a copy of `x` and `y` if you need a position later. `touch.points[0]` read in
   a loop of your own gives the finger of the moment, without any callback.
@@ -321,6 +340,69 @@ Draw only what falls in the area you show: listing a command costs JS time (abou
 for a disc on the WT32-SC01), and a drawing program that lists every dot it ever drew at
 each move slows down as the drawing grows. Measured on the WT32-SC01 with a finger
 drawing: 30 changes a second, listing and showing a small area about 6 + 10 ms.
+
+## Scrolling
+
+`stdlib/scroll` gives an area of the screen that shows a part of a larger content and
+scrolls it with a finger, in both directions: a settings page taller than the screen, a
+wide table. The program draws its content as if it were all laid out, in coordinates of
+its own; the view moves it and cuts it to its area, then shows the area.
+
+```js
+import { ScrollView } from "stdlib/scroll";
+
+const ROW = 52;
+const view = new ScrollView(lcd, {
+    x: 0, y: 44, width: lcd.width, height: lcd.height - 44,   // under a fixed header
+    contentHeight: rows.length * ROW,
+    draw(visible) {
+        // only the rows in view: the others would be cut anyway, listing them costs
+        for (const [i, row] of rows.entries()) {
+            const top = i * ROW;
+            if (top + ROW > visible.top && top < visible.bottom) {
+                drawRow(row, top);
+            }
+        }
+    },
+    tap(x, y) {
+        toggle(rows[Math.floor(y / ROW)]);
+        view.refresh();                       // the content changed: drawn again
+    },
+});
+
+touch.onChange(() => {
+    if (!view.handleTouch(touch)) {
+        // a finger outside the area: the program's (its header, its buttons)
+    }
+});
+view.refresh();
+```
+
+- A finger that moves 8 pixels or more scrolls the content; it follows the finger and
+  stops at the edges. Lifted before, it is a tap, given to `tap(x, y)` in the content's
+  coordinates.
+- Lifted while moving fast, the finger leaves the content going on and slowing down, as
+  on a phone, until it stops or meets an edge; a finger put down meanwhile stops it (and
+  is not a tap). `momentum: false` turns that off.
+- A control of the content that is dragged (a slider) wins over the scroll: `grab(x, y)`
+  returns `true` when a control is at that point, and that control then gets `drag(x, y)`
+  and `release()` while nothing scrolls.
+- While the content moves, a thin indicator shows where the view is in it, on the right
+  edge (and the bottom edge when the content is wider); it goes when the content stops.
+- The view shows its area itself, at its own times (a touch, `refresh()`): never leave
+  commands in the list across an `await`; draw and show in the same turn.
+
+To compose a larger image yourself (the whole screen at the start, a header and the
+view), draw the rest and call `view.paint()`, which adds the area to the image without
+showing it, then `show()` it all.
+
+The view rests on two calls of `Display` that a program may use alone:
+`lcd.setOrigin(x, y)` moves everything drawn after it, and `lcd.setClip(x, y, width,
+height)` cuts it to a rectangle of the screen (`setClip(null)`: no cut); both last until
+changed, or until the image is shown or cleared.
+
+Each move redraws the whole area: on a display over SPI at 40 MHz, an area of 480 x 276
+goes out in about 50 ms, about 20 images a second, enough to follow a finger.
 
 ## In the twin
 

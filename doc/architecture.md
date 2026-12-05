@@ -2299,6 +2299,20 @@ of listening to the console, against one every 5 s before).
 - **Other ESP32 boards**: an ESP32-S3-DevKitC-1 N8R8 (`esp32-s3-devkitc-n8r8`) and a client
   board without PSRAM (JS heap in an internal RAM region, 32 KB JS stack, flash in QIO;
   5.4).
+- **ITEAD Open Nextion 3.5"** (`open-nextion-35`, ONX3248G035, schematic V1.2 of ITEAD's
+  repository, 2025-07-21): ESP32-S3R8 (8 MB of octal PSRAM in the package), 16 MB of Puya
+  PY25Q128HA flash in QIO, host link on UART0 through a CH340K (DTR / RTS drive EN and
+  GPIO0: automatic download mode); GPIO19 / 20 go to the PDM microphone, so the chip's own
+  USB is not usable. ST7796 320 x 480 on SPI2 (SCLK 5, MOSI 1, CS 2, DC 3, no MISO),
+  backlight on GPIO6 through a transistor (PWM). I2C SDA 8 / SCL 7: CST826 touch at 0x15
+  (its registers are laid out as an FT6336's: `stdlib/touch` type `ft6336`), PCF8574
+  expander at 0x38 (P0 audio amplifier enable, P1 RTC interrupt, P2 charging, P3 camera
+  power down, P4 touch interrupt, P5 display reset with a pull-up, P6 SD chip select; its
+  own interrupt output is not wired), BLX8563 RTC at 0x51. Battery on GPIO4 (ADC1, 1 MΩ /
+  2.2 MΩ divider), microSD in 1-bit SD mode (CLK 11, CMD 10, D0 9), NS4168 I2S amplifier
+  (BCLK 14, DIN 15, LRCLK 16), camera connector, BOOT on GPIO0, no LED of its own. The
+  firmware has `sys/draw` (`board.cmake`). Tried on 2026-12-05: debugger 72/72, proxy
+  33/33, cdp 53/53, display and touch at rotations 0 and 90.
 
 How to add a board, or a new chip, is described step by step in
 [new-device.md](new-device.md).

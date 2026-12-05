@@ -8,6 +8,7 @@
         "fonts/inter40": "src/fonts/inter40.js",
         "path": "src/path.js",
         "rgbled": "src/rgbled.js",
+        "scroll": "src/scroll.js",
         "tasks": "src/tasks.js",
         "touch": "src/touch.js",
         "usb": "src/usb.js"

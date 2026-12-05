@@ -55,7 +55,7 @@
  * | — | ✓ ¹ | — | — | ✓ ² |
  *
  * ¹ Only in a firmware built for a board with a display (`QJSX_DRAW`): the
- * WT32-SC01, whose ST7796 is driven over SPI, and the two ESP32-P4 boards
+ * WT32-SC01 and the ITEAD Open Nextion 3.5", whose ST7796 is driven over SPI, and the two ESP32-P4 boards
  * (M5Stack Tab5, Waveshare ESP32-P4-Module-DEV-KIT), whose panel is built
  * into the board and drawn by a task. A board without a screen pays nothing
  * for it.

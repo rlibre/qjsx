@@ -32,6 +32,7 @@ your project for VS Code.
 | `stdlib/fonts/inter16`, `inter24`, `inter40` | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `stdlib/path` | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `stdlib/rgbled` | — | ✓ | — | — | ✓ |
+| `stdlib/scroll` | — | ✓ boards with a display ⁴ | — | — | ✓ ⁵ |
 | `stdlib/tasks` | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `stdlib/touch` | — | ✓ boards with a touch controller ⁶ | — | — | ✓ ⁶ |
 | `stdlib/usb` | — | ✓ S2, S3, P4 | — | — | ✓ |
@@ -44,13 +45,14 @@ call throws (`code` `"ENOSYS"`), except `existsSync`, which returns false.
 ³ The twin of a board whose chip has one (`esp32-devkitc-wroom32`).
 
 ⁴ Only a firmware built for a board with a display has `sys/draw`, the renderer of
-`stdlib/display`: the WT32-SC01 (ST7796 over SPI) and the two ESP32-P4 boards, the M5Stack
+`stdlib/display`: the WT32-SC01 and the ITEAD Open Nextion 3.5" (ST7796 over SPI) and the two ESP32-P4 boards, the M5Stack
 Tab5 and the Waveshare ESP32-P4-Module-DEV-KIT (panel built into the board).
 
 ⁵ The twin of such a board (`wt32-sc01`, `m5stack-tab5`): its screen is drawn in the page.
 
-⁶ A touch controller on I2C: the WT32-SC01 (FT6336), the M5Stack Tab5 (GT911) and the
-Waveshare ESP32-P4-Module-DEV-KIT (GT9271, read as a GT911). In the twins of the first two
+⁶ A touch controller on I2C: the WT32-SC01 (FT6336), the ITEAD Open Nextion 3.5" (CST826,
+read as an FT6336), the M5Stack Tab5 (GT911) and the Waveshare ESP32-P4-Module-DEV-KIT
+(GT9271, read as a GT911). In the twins of the first two
 boards, the mouse on the screen of the page touches it (one finger).
 
 PC: `qjsx run` and the programs of the PC. ESP32: the boards of the ESP32 family

@@ -80,7 +80,7 @@ js::Value renderList(js::Value items, js::Value images, int width, int height, i
     // the target: the background, then the commands
     size_t pixelBytes = (size_t)width * (size_t)height * 2;
     uint8_t *pixels = (uint8_t *)memory::allocate(pixelBytes);
-    draw::Target target = { pixels, width, height, originX, originY };
+    draw::Target target = { pixels, width, width, height, originX, originY };
     draw::fillRect(&target, originX, originY, width, height, (uint16_t)background);
     draw::render((const int16_t *)itemBytes, (int)(itemSize / 2), nullptr, 0, read, imageCount, &target);
 

@@ -743,7 +743,10 @@ premake projects `qjsx-engine` and `qjsx-engine-target`. The working folder on t
   (temp/awaitbench): Teensy depth 3 2175 -> 989 B, `await f()` 48.75 -> 16.75 us,
   hand-over 86.85 -> 37.10 us; PC `await f()` 0.60 -> 0.10 us. Next idea of the user:
   speed up the jsbind JS <-> C binding (analyzed 2026-11-17: TLS accesses cost on the
-  Teensy, not done).
+  Teensy, not done). 2026-12-04 (user: "corrige dans qjsx"): number conversions read
+  the tag directly (jsbind_convert.h); on the PC no measurable gain, a jsbind call
+  costs about a JS call there (doc/history.md "The cost of a call from JS to native
+  code, on the PC"); not measured on the boards; the TLS of the Teensy untouched.
 - Unused declarations left out of a package (agreed by the user 2026-11-17, points 1-4,
   IMPLEMENTED the same day, engine change W, `doc/architecture.md` 4.5): a function
   costs ~275 B of RAM on a 32-bit board once its module is loaded, called or not. The
@@ -1737,6 +1740,38 @@ in the include path (no two headers share a name; keep it so).
   Changing an option of sdkconfig.board needs the build's sdkconfig deleted first.
   Not done: radio. A first board
   given as a C3 (CH343 on COM37) never answered, not even the ROM: hardware, set aside.
+- `stdlib/scroll` (design agreed by the user 2026-12-05, DONE the same day; tried on the
+  Open Nextion 3.5, demo `temp/onx35/settings`): `ScrollView(lcd, { x, y, width, height,
+  contentWidth, contentHeight, draw(visible), grab, drag, release, tap, indicatorColor,
+  momentum })`, generic (not a list box: the program draws its content in its own
+  coordinates); the program passes the finger on (`view.handleTouch(touch)` -> false when
+  not in the area); both directions; follows the finger from 8 px, stops dead at the
+  edges (no bounce); a control dragged by the finger WINS over the scroll (`grab`
+  returns true); an indicator only while the content moves (not a scroll bar); momentum
+  (user: "trop raide" without it; "bien"): speed over the last 100 ms, e^(-t / 325 ms),
+  a finger put down stops it and is not a tap. Built on `Display.setOrigin` (JS) and
+  `Display.setClip` (command KIND_CLIP = 6 of sys/draw: `draw::Target` gained `stride`,
+  the renderer narrows the band's target; every display firmware must be flashed again).
+  The ST7796's HARDWARE scroll: later, as an automatic speed-up where it applies (its
+  native axis, full width; not the P4 boards). Tests: tests/clip.test.js (11),
+  tests/scroll.test.js (43, a display and a touch played in JS).
+- `stdlib/touch` without an interrupt pin (user, 2026-12-05): IDLE_RATE 10 reads a second
+  while nobody touches, `rate` while a finger is on it (9.3 % -> ~3 % of the JS thread on
+  the Open Nextion; one I2C writeRead costs ~0.33 ms of software per segment there).
+- Ninth board (user, 2026-12-05, DONE the same day; `doc/architecture.md` 5.5): ITEAD Open
+  Nextion 3.5" (ONX3248G035), folder `ports/esp32/boards/open-nextion-35/` (copy of the
+  YD's settings + `QJSX_BOARD_DRAW`). ESP32-S3 revision v0.2, 8 MB octal PSRAM, 16 MB
+  Puya flash (QIO works), MAC 10:51:db:73:20:d8, COM38 (`serial:COM38@921600`, CH340K).
+  Factory firmware NOT saved (user: "on s'en fout"); flashed with `qjsx flash` (user's
+  "go" on the plan, no standing permission said). Debugger 72/72, proxy 33/33, cdp 53/53.
+  Display: `type: "st7796"`, SCLK 5, MOSI 1, CS 2, DC 3, backlight 6, no reset (on the
+  PCF8574, pulled up): orientation and colors as the WT32-SC01 (seen by the user). Touch:
+  CST826 at 0x15 read by the `ft6336` type (same registers), polled. Probes in
+  `temp/onx35/` (ITEAD's schematic and example sources downloaded there, pins only).
+  Not done: twin, SD, audio, RTC, battery, camera. Running idf.ps1 from the Bash tool:
+  Git Bash's runtime puts MSYSTEM back in every Windows process and the IDF profile then
+  refuses; `powershell.exe -Command 'Remove-Item Env:MSYSTEM, Env:MSYS; & tools\idf.ps1
+  ...'` works.
 - Bytecode reader (engine change Z, 2026-11-18, reported by the user): a truncated last
   opcode of a function read 4 bytes past the buffer (JS_ReadFunctionBytecode, and
   bc_byte_swap); now a SyntaxError "truncated opcode"; tests/bytecode.test.js (qjsx-tests

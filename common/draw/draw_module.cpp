@@ -252,7 +252,7 @@ void makeRows(void *opaque, uint8_t *bytes, size_t offset, size_t size) {
     int rows = (int)(size / rowBytes);
 
     // the background, then the commands over it
-    draw::Target target = { bytes, frame->width, rows, frame->x, frame->y + firstRow };
+    draw::Target target = { bytes, frame->width, frame->width, rows, frame->x, frame->y + firstRow };
     draw::fillRect(&target, target.originX, target.originY, frame->width, rows, frame->background);
     draw::render(itemsOf(frame), frame->count, fontsOf(frame), frame->fontCount, imagesOf(frame), frame->imageCount,
                  &target);

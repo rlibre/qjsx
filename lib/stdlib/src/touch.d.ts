@@ -16,7 +16,8 @@
  * How it reads:
  * - with an interrupt pin, nothing is read while nobody touches: the
  *   controller's signal starts the reads. Without one, the controller is read
- *   `rate` times a second, always;
+ *   10 times a second while nobody touches (a finger is seen within 100 ms),
+ *   then `rate` times a second while a finger is on the screen;
  * - while a finger is on the screen, the controller is read `rate` times a
  *   second at most: the reports it makes in between (about 100 a second) are
  *   not read, the next read takes the position of the moment;
@@ -52,7 +53,8 @@
  * | — | ✓ ¹ | — | — | ✓ ² |
  *
  * ¹ Boards with a touch controller on I2C: the WT32-SC01 (FT6336), the
- * M5Stack Tab5 (GT911, started by the firmware of the board) and the
+ * ITEAD Open Nextion 3.5" (CST826 at 0x15, read as an FT6336, polled: its
+ * interrupt reaches only an I/O expander), the M5Stack Tab5 (GT911, started by the firmware of the board) and the
  * Waveshare ESP32-P4-Module-DEV-KIT (GT9271, read as a GT911, polled: its
  * interrupt pin is not wired).
  *
@@ -111,7 +113,8 @@ declare module "stdlib/touch" {
 
         /**
          * The pin of the controller's interrupt signal. Without it, the
-         * controller is read `rate` times a second, always.
+         * controller is read 10 times a second while nobody touches (less
+         * when `rate` is lower), `rate` times while a finger is on it.
          */
         interrupt?: number;
 

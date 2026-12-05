@@ -26,7 +26,11 @@
  * - one image goes out at a time: a `show()` called while an image is still
  *   going out resolves `false` at once and keeps the list;
  * - a command added to a full list is dropped and counted in
- *   {@link Display.dropped}.
+ *   {@link Display.dropped};
+ * - {@link Display.setOrigin} moves what is drawn after it (a content drawn
+ *   in coordinates of its own, as `stdlib/scroll` does) and
+ *   {@link Display.setClip} cuts it to a rectangle of the screen; both last
+ *   until changed, or until the image is shown or cleared.
  *
  * Coordinates are pixels, (0, 0) at the top left of the screen as the
  * program sees it (after the rotation), x to the right, y down. The list is
@@ -71,7 +75,7 @@
  * | — | ✓ ¹ | — | — | ✓ ² |
  *
  * ¹ Boards with a display, whose firmware has `sys/draw`: the WT32-SC01
- * (ST7796 over SPI, `type: "spi"`) and the two ESP32-P4 boards, M5Stack
+ * and the ITEAD Open Nextion 3.5" (ST7796 over SPI, `type: "st7796"`) and the two ESP32-P4 boards, M5Stack
  * Tab5 and Waveshare ESP32-P4-Module-DEV-KIT (panel built into the board,
  * `type: "builtin"`). Elsewhere importing it fails.
  *
@@ -311,6 +315,25 @@ declare module "stdlib/display" {
         dropped: number;
 
         /**
+         * Moves everything drawn after it by (x, y): the program draws in
+         * coordinates of its own, the origin places them on the screen.
+         * (0, 0): as given, the default. Lasts until changed, or until
+         * {@link Display.show} or {@link Display.clear}. The coordinates
+         * once moved must stay within -32768..32767.
+         */
+        setOrigin(x: number, y: number): void;
+
+        /**
+         * Cuts everything drawn after it to the rectangle (x, y, width,
+         * height) of the screen, in screen pixels (the origin does not move
+         * it); `setClip(null)`: no cut again. Lasts until changed, or until
+         * {@link Display.show} or {@link Display.clear}. One command of the
+         * list.
+         */
+        setClip(x: number, y: number, width: number, height: number): void;
+        setClip(none: null): void;
+
+        /**
          * Adds a filled rectangle, its top left pixel at (x, y). A width or
          * height of 0 or less draws nothing.
          */
@@ -435,8 +458,9 @@ declare module "stdlib/display" {
         drawImage(x: number, y: number, image: DisplayImage): void;
 
         /**
-         * Empties the image being made without showing it, and sets
-         * {@link Display.dropped} back to 0.
+         * Empties the image being made without showing it, sets
+         * {@link Display.dropped} back to 0, and drops the origin and the
+         * clip.
          */
         clear(): void;
 

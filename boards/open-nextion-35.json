@@ -1,0 +1,21 @@
+{
+    "name": "Open Nextion 3.5",
+    "chip": "ESP32-S3",
+    "description": "ITEAD Open Nextion 3.5\" (ONX3248G035), ESP32-S3R8 (16 MB flash, 8 MB PSRAM), 3.5\" 320 x 480 ST7796 display on SPI2 (SCLK 5, MOSI 1, CS 2, DC 3, backlight 6), CST826 touch on I2C (SDA 8, SCL 7, 0x15, read as an FT6336; its interrupt reaches only the I/O expander). The PCF8574 expander (0x38) and the RTC (0x51) are not played.",
+    "platform": "esp32",
+    "pins": 49,
+    "uarts": 3,
+    "linkUart": 0,
+    "adc": { "pins": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "bits": 12, "spans": [950, 1250, 1750, 3100], "vref": 3.3 },
+    "pwm": { "outputs": 8, "timers": 4, "clock": 80000000, "maxBits": 14 },
+    "spi": { "ports": [2, 3], "reserved": [0, 1] },
+    "i2c": { "buses": 2 },
+    "rmt": { "channels": 4 },
+    "natives": ["sys/fs", "sys/crypto", "sys/draw", "device/board", "device/gpio", "device/rmt", "device/usb", "device/i2c", "device/spi", "device/adc", "device/pwm", "device/serial"],
+    "parts": [
+        { "id": "boot", "model": "button", "label": "BOOT", "pin": 0, "activeLow": true },
+        { "id": "reset", "model": "button", "label": "RESET", "reset": true },
+        { "id": "screen", "model": "st7796-320x480", "label": "Screen", "spi": { "port": 2, "cs": 2 }, "dc": 3, "backlight": 6 },
+        { "id": "touch", "model": "ft6336", "label": "Touch (CST826)", "i2c": { "sda": 8, "scl": 7 }, "address": "0x15", "screen": "screen" }
+    ]
+}

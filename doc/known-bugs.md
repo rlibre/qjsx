@@ -275,3 +275,27 @@ need a decision of the user.
   - `resolve("C:foo")` (relative to a drive) is resolved wrongly.
 - **`process.cwd()`** returns `/` on Windows: intended difference (decision of 2026-11-11,
   paths with `/`), noted here for the record.
+
+## Known issues (not defects)
+
+Behaviors that look like faults but are expected, kept on purpose: written here so that
+nobody loses time on them.
+
+- **"GPIO n is not usable, maybe conflict with others" / "conflict found for GPIO[n]"**
+  in the ESP-IDF log of an ESP32 board (seen on 2026-12-05 with the backlight of a
+  display, a `device/pwm` output). ESP-IDF keeps in RAM a list of the pins "in use":
+  LEDC adds a pin when a PWM opens (`_ledc_set_pin`, ledc.c) and `gpio_config()` adds
+  it when it becomes an output (gpio.c); each warns when the pin is listed already, and
+  only `gpio_reset_pin()` or a deleted LEDC channel removes it. `close()` of a `Pwm`
+  leaves the pin a GPIO output at its idle level, still listed: closing warns "conflict
+  found", and a `Pwm` opened again on that pin, by the next program or the same one,
+  warns "not usable". The same for `device/gpio`: a pin left as an output at the end of
+  a program (pins are not reset, on purpose) makes the next program's `gpio_config()`
+  warn "conflict found". Only a log line: the output works. The list is cleared at each
+  restart of the chip, so a board in service, whose program starts after a reset and
+  never ends, does not see it; it shows during development (`qjsx deploy`, `deploy
+  --ram`, `qjsx debug`, `device run`: a new program without a restart). Not fixed on
+  purpose (user, 2026-12-05): removing the pin from the list needs `esp_gpio_revoke()`
+  of a PRIVATE header of ESP-IDF (`esp_private/esp_gpio_reserve.h`), and the public way
+  (`ledc_channel_config` with `.deconfigure`) lets the pin float for a few microseconds
+  and does not silence the next opening.

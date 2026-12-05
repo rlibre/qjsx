@@ -166,6 +166,10 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
 - [ ] **`.d.ts` des bibliothèques** (`.qjslib`).
 - [ ] `qjsx run script.js` ne connaît que `stdlib` : un script qui importe une autre
       bibliothèque doit être construit.
+- [ ] **Imports depuis git, comme Deno** (utilisateur, 05/12) : un import par une URL
+      spéciale (dépôt git) ; l'outil regarde d'abord dans un cache, sinon télécharge, et
+      ajoute la bibliothèque comme un `.qjslib`. À concevoir (forme de l'URL, version
+      figée, emplacement du cache, fichier de verrouillage, intégrité, hors ligne).
 - [ ] **Accepter TypeScript** (utilisateur) : qui retire les types (transpileur embarqué ou
       outil externe), positions du débogueur (source maps ou lignes du `.ts`), `.d.ts`,
       vérification des types ; aucun téléchargement sans accord. À concevoir.
@@ -322,8 +326,11 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
 
 ## Modules matériels et bibliothèque standard
 
-- [ ] **Défilement (scrolling) à l'écran** (utilisateur, 19/11) : à préciser avant de
-      concevoir (`stdlib/display`).
+- [ ] **Défilement (scrolling) à l'écran** (utilisateur, 19/11, redemandé le 05/12) :
+      conçu le 05/12 (`stdlib/scroll`, `ScrollView` ; `Display.setOrigin` / `setClip`,
+      commande de découpage de `sys/draw`). Plus tard : l'élan au lever du doigt (prévu
+      dans la conception), le défilement MATÉRIEL du ST7796 comme accélération
+      automatique quand le cas s'y prête (axe natif, zone sur toute la largeur).
 - [ ] **Rétroéclairage par I2C dans `Display`** (Waveshare P4) : aujourd'hui le programme
       écrit lui-même le registre 0x96 du circuit 0x45 ; le firmware garde la lumière
       éteinte pendant l'init de l'écran et l'allume à la fin. Allumer la lumière au premier

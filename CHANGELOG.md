@@ -9,6 +9,29 @@ or a firmware to be flashed again; `Z` for fixes only.
 
 ## 0.3.2
 
+### Added
+
+- A firmware for the ITEAD Open Nextion 3.5" (ONX3248G035: ESP32-S3, 16 MB of flash,
+  8 MB of PSRAM): `stdlib/display` drives its ST7796 (`type: "st7796"`, SCLK 5, MOSI 1,
+  CS 2, DC 3, backlight 6) and `stdlib/touch` reads its CST826 as an FT6336
+  (`type: "ft6336", address: 0x15`, I2C SDA 8, SCL 7, polled). `qjsx flash --board
+  open-nextion-35`.
+
+- `stdlib/scroll`: `ScrollView`, an area of a display that shows a part of a larger
+  content and scrolls it with a finger, in both directions, with momentum when the
+  finger lifts fast; a control of the content dragged by the finger (a slider) wins over
+  the scroll; a thin indicator while the content moves.
+- `Display.setOrigin(x, y)` moves what is drawn after it, `Display.setClip(x, y, width,
+  height)` cuts it to a rectangle of the screen (a new command of `sys/draw`: the
+  firmwares of the boards with a display must be flashed again for it).
+
+### Changed
+
+- `stdlib/touch` without an interrupt pin reads the controller 10 times a second while
+  nobody touches (was `rate`, 33 by default), then `rate` times a second while a finger
+  is on the screen: about 3 % of the program's thread at rest on an ESP32-S3 instead of
+  9 %; a finger is seen within 100 ms.
+
 ## 0.3.1 - 2026-12-01
 
 ### Added

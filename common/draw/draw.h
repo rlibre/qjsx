@@ -13,7 +13,9 @@
 //
 // A "target" is a rectangle of rows of pixels in memory, placed in the
 // coordinates of the drawing by its origin: a whole canvas (origin 0, 0), or
-// a few rows of a larger drawing (a band). The drawings are cut to it.
+// a few rows of a larger drawing (a band). The drawings are cut to it. A clip
+// command (KIND_CLIP) narrows it to a part of itself: its rows keep the
+// length they have in memory ('stride'), only 'width' and 'height' shrink.
 //
 // A list of commands (Command) is a drawing kept as what to draw, not as
 // pixels: render() draws it into a target, so a large drawing can be made
@@ -35,8 +37,9 @@ namespace draw {
 
 // Rows of pixels in memory, placed in the drawing.
 struct Target {
-    uint8_t *bytes;              // row by row, 2 bytes per pixel; borrowed
-    int      width;              // pixels per row
+    uint8_t *bytes;              // its first pixel; row by row, 2 bytes per pixel; borrowed
+    int      stride;             // pixels from a row to the next in memory (width, or more when clipped)
+    int      width;              // pixels drawn per row
     int      height;             // rows
     int      originX;            // where its first pixel is in the drawing
     int      originY;
@@ -55,6 +58,9 @@ const int16_t KIND_ARC = 3;          // x0, y0: its center; x1: its outer radius
 const int16_t KIND_ROUND_RECT = 4;   // x0, y0: its first pixel; x1, y1: its width and height; then
                                      // 2 items: the radius of its corners, its thickness (0: filled)
 const int16_t KIND_IMAGE = 5;        // x0, y0: its top left pixel; x1: image index; y1 and pixel unused
+const int16_t KIND_CLIP = 6;         // the commands after it draw only in the rectangle x0, y0 (its first
+                                     // pixel), x1, y1 (its width and height); a width below 0: everywhere
+                                     // again; pixel unused
 
 // Items an arc and a rounded rectangle take after their command.
 const int ARC_EXTRA_ITEMS = 2;
@@ -141,7 +147,8 @@ int textWidth(const Font *font, const uint16_t *units, int count, int flags);
  * followed by its characters) into the target, in their order (the later
  * ones over the earlier ones). A text uses fonts[its font index], an image
  * images[its image index]; one whose font or image is not given, or a
- * command cut by the end of the items, is skipped.
+ * command cut by the end of the items, is skipped. A clip command cuts the
+ * commands after it to its rectangle, until the next one.
  */
 void render(const int16_t *items, int count, const Font *fonts, int fontCount, const Image *images, int imageCount,
             const Target *target);

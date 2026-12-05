@@ -239,6 +239,7 @@ jobs:
         board:
           - esp32-s3-devkitc-n8r8
           - m5stack-tab5
+          - open-nextion-35
           - waveshare-p4-module-7a
           - wt32-sc01
           - yd-esp32-s3-n16r8

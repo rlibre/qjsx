@@ -221,7 +221,7 @@ void drawGlyph(const Target *target, const Font *font, const Glyph *glyph, int p
     int lastRow = lowest(glyph->height, target->height - top);
 
     for (int row = firstRow; row < lastRow; row++) {
-        uint8_t *line = target->bytes + (size_t)(top + row) * (size_t)target->width * 2;
+        uint8_t *line = target->bytes + (size_t)(top + row) * (size_t)target->stride * 2;
 
         for (int column = 0; column < glyph->width; column++) {
             // a pixel of the target, covered at all
@@ -285,7 +285,7 @@ int boxCoverage(const RoundBox *box, int column, int row) {
 void fillRow(const Target *target, int row, int from, int to, uint16_t pixel) {
     int first = highest(from, 0);
     int last = lowest(to, target->width);
-    uint8_t *at = target->bytes + ((size_t)row * (size_t)target->width + (size_t)first) * 2;
+    uint8_t *at = target->bytes + ((size_t)row * (size_t)target->stride + (size_t)first) * 2;
     uint8_t high = (uint8_t)(pixel >> 8);
     uint8_t low = (uint8_t)pixel;
 
@@ -309,7 +309,7 @@ void fillRect(const Target *target, int x, int y, int width, int height, uint16_
     }
 
     // its first row, pixel by pixel
-    size_t stride = (size_t)target->width * 2;
+    size_t stride = (size_t)target->stride * 2;
     size_t rowBytes = (size_t)(right - left) * 2;
     uint8_t *first = target->bytes + (size_t)top * stride + (size_t)left * 2;
     uint8_t high = (uint8_t)(pixel >> 8);
@@ -347,6 +347,7 @@ void line(const Target *target, int x0, int y0, int x1, int y1, uint16_t pixel) 
     int stepY = y < endY ? 1 : -1;
     int width = target->width;
     int height = target->height;
+    int stride = target->stride;
     uint8_t *bytes = target->bytes;
     uint8_t high = (uint8_t)(pixel >> 8);
     uint8_t low = (uint8_t)pixel;
@@ -358,7 +359,7 @@ void line(const Target *target, int x0, int y0, int x1, int y1, uint16_t pixel) 
         // this pixel, when in the target
         bool isInside = x >= 0 && x < width && y >= 0 && y < height;
         if (isInside) {
-            size_t offset = ((size_t)y * (size_t)width + (size_t)x) * 2;
+            size_t offset = ((size_t)y * (size_t)stride + (size_t)x) * 2;
             bytes[offset] = high;
             bytes[offset + 1] = low;
         }
@@ -467,7 +468,7 @@ void arc(const Target *target, int cx, int cy, int radius, int thickness, int st
         int reach = (int)squareRoot((uint32_t)highest(radius * radius - dy * dy, 0));
         int firstColumn = highest(0, centerX - reach - 1);
         int lastColumn = lowest(target->width - 1, centerX + reach + 1);
-        uint8_t *line = target->bytes + (size_t)row * (size_t)target->width * 2;
+        uint8_t *line = target->bytes + (size_t)row * (size_t)target->stride * 2;
 
         // the pixels of the row in the hole, which nothing covers: skipped
         // (a ring is mostly hole)
@@ -528,7 +529,7 @@ void arc(const Target *target, int cx, int cy, int radius, int thickness, int st
 void roundEdges(const Target *target, int row, int from, int to, const RoundBox *outer, const RoundBox *inner, int holeFrom, int holeTo, uint16_t pixel) {
     int first = highest(from, 0);
     int last = lowest(to, target->width);
-    uint8_t *line = target->bytes + (size_t)row * (size_t)target->width * 2;
+    uint8_t *line = target->bytes + (size_t)row * (size_t)target->stride * 2;
 
     for (int column = first; column < last; column++) {
         // the outer box, less the hole
@@ -701,7 +702,7 @@ void drawImage(const Target *target, const Image *image, int x, int y) {
             continue;
         }
 
-        uint8_t *line = target->bytes + (size_t)(top + row) * (size_t)target->width * 2;
+        uint8_t *line = target->bytes + (size_t)(top + row) * (size_t)target->stride * 2;
         drawImageRow(line, target->width, left, image->width, start, end);
     }
 }
@@ -720,8 +721,38 @@ int textWidth(const Font *font, const uint16_t *units, int count, int flags) {
     return (width + 15) >> 4;
 }
 
+namespace {
+
+/**
+ * The part of 'whole' inside the rectangle (x, y, width, height) of the
+ * drawing, into 'out' (the same rows in memory, its first pixel moved);
+ * false when they do not meet: nothing to draw.
+ */
+bool clipTarget(const Target *whole, int x, int y, int width, int height, Target *out) {
+    // the rectangle and the target, in the drawing
+    int left = highest(x, whole->originX);
+    int top = highest(y, whole->originY);
+    int right = lowest(x + width, whole->originX + whole->width);
+    int bottom = lowest(y + height, whole->originY + whole->height);
+    if (right <= left || bottom <= top) {
+        return false;
+    }
+
+    // its first pixel in the target's memory; the rows keep their length
+    size_t offset = ((size_t)(top - whole->originY) * (size_t)whole->stride + (size_t)(left - whole->originX)) * 2;
+    *out = { whole->bytes + offset, whole->stride, right - left, bottom - top, left, top };
+    return true;
+}
+
+} // namespace
+
 void render(const int16_t *items, int count, const Font *fonts, int fontCount, const Image *images, int imageCount,
-            const Target *target) {
+            const Target *whole) {
+    // where the commands draw: the whole target, or the part a clip command
+    // left (nullptr: a clip outside it, nothing drawn until the next one)
+    Target clipped;
+    const Target *target = whole;
+
     for (int at = 0; at + COMMAND_ITEMS <= count;) {
         // the next command, and the items it takes
         const Command *command = (const Command *)(items + at);
@@ -737,6 +768,25 @@ void render(const int16_t *items, int count, const Font *fonts, int fontCount, c
         // cut by the end of the items: the list stops there
         if (taken > count - at) {
             break;
+        }
+
+        // a clip: the target for the commands after it
+        if (command->kind == KIND_CLIP) {
+            if (command->x1 < 0) {
+                target = whole;
+            } else {
+                bool isInside = clipTarget(whole, command->x0, command->y0, command->x1, command->y1, &clipped);
+                target = isInside ? &clipped : nullptr;
+            }
+
+            at += taken;
+            continue;
+        }
+
+        // clipped away: nothing until the next clip
+        if (target == nullptr) {
+            at += taken;
+            continue;
         }
 
         switch (command->kind) {
