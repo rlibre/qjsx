@@ -213,7 +213,7 @@ html:not(.x4theme-dark) {
 	// x4js gives its header the width of the panel (100%, the rest hidden),
 	// and the part column what is left of it; below the fixed columns and
 	// 60px for the part, the header stops shrinking and the panel scrolls
-	.pin-header {
+	.header {
 		min-width: calc(var(--pin-number-width) + var(--pin-level-width) + var(--pin-mode-width) +
 		                var(--pin-pull-width) + var(--pin-force-width) + 60px);
 
@@ -228,7 +228,7 @@ html:not(.x4theme-dark) {
 		min-width: max-content;
 	}
 
-	.pin-row {
+	.row {
 		align-items: center;
 		padding: 2px 0;
 		min-width: max-content;
@@ -331,7 +331,7 @@ html:not(.x4theme-dark) {
 	overflow: hidden;
 	flex-shrink: 0;
 
-	.section-header {
+	.header {
 		align-items: center;
 		gap: 6px;
 		padding: 4px 8px;
@@ -349,11 +349,11 @@ html:not(.x4theme-dark) {
 		transform: rotate(-90deg);
 	}
 
-	.section-title {
+	.title {
 		font-weight: bold;
 	}
 
-	.section-summary {
+	.summary {
 		color: var(--text-secondary);
 		white-space: nowrap;
 		overflow: hidden;
@@ -381,7 +381,7 @@ html:not(.x4theme-dark) {
 		}
 	}
 
-	.section-body {
+	.body {
 		padding: 8px;
 		gap: 6px;
 	}
@@ -392,13 +392,13 @@ html:not(.x4theme-dark) {
 .uart-panel {
 	gap: 6px;
 
-	.uart-bar {
+	.bar {
 		align-items: center;
 		gap: 6px;
 	}
 
 	// the log: monospace, selectable (x4 makes every element unselectable)
-	.uart-log {
+	.log {
 		height: 160px;
 		overflow: auto;
 		border: 1px solid var(--border);
@@ -411,7 +411,7 @@ html:not(.x4theme-dark) {
 		}
 	}
 
-	.uart-line {
+	.line {
 		white-space: pre-wrap;
 		word-break: break-all;
 
@@ -486,34 +486,32 @@ html:not(.x4theme-dark) {
 .usb-view {
 	gap: 4px;
 
-	.usb-function {
+	.function {
 		align-items: center;
 		gap: 8px;
-	}
 
-	.usb-function-icon {
-		width: 16px;
-		height: 16px;
-	}
+		.icon {
+			width: 16px;
+			height: 16px;
+		}
 
-	// greyed when the program does not use it, green when a host is there
-	.usb-function.unused {
-		.usb-function-icon,
-		.usb-function-state {
+		.name {
+			width: 50px;
+		}
+
+		.state {
+			width: 230px;
+		}
+
+		// greyed when the program does not use it, green when a host is there
+		&.unused .icon,
+		&.unused .state {
 			color: var(--text-secondary);
 		}
-	}
 
-	.usb-function.connected .usb-function-icon {
-		color: #3c3;
-	}
-
-	.usb-function-name {
-		width: 50px;
-	}
-
-	.usb-function-state {
-		width: 230px;
+		&.connected .icon {
+			color: #3c3;
+		}
 	}
 }
 
@@ -524,7 +522,7 @@ html:not(.x4theme-dark) {
 	height: 100%;
 	overflow: hidden;
 
-	.console-lines {
+	.lines {
 		flex: 1;
 		min-height: 0;
 		overflow: auto;
@@ -537,7 +535,7 @@ html:not(.x4theme-dark) {
 		}
 	}
 
-	.console-bar {
+	.bar {
 		flex-shrink: 0;
 		align-items: center;
 		padding: 2px 8px;
@@ -550,7 +548,7 @@ html:not(.x4theme-dark) {
 		}
 	}
 
-	.console-line {
+	.line {
 		white-space: pre-wrap;
 		word-break: break-all;
 	}
@@ -593,14 +591,14 @@ html:not(.x4theme-dark) {
 	--scope-grid: #2a2a2a;
 
 	// two lines (user): its functions, then the pins
-	.scope-bar {
+	.bar {
 		flex-shrink: 0;
 		gap: 4px;
 		padding: 3px 8px;
 		border-top: 1px solid var(--border);
 		background: var(--background-ternary);
 
-		.scope-bar-line {
+		.line {
 			flex-wrap: wrap;
 			align-items: center;
 			gap: 4px 6px;
@@ -629,7 +627,7 @@ html:not(.x4theme-dark) {
 		}
 
 		// Run while it runs: filled in the accent color
-		.x4checkbox.button.scope-run {
+		.x4checkbox.button.run {
 			--checkbox-button-background-checked: var(--accent-background);
 			--checkbox-button-color-checked: var(--accent-color);
 		}
@@ -642,7 +640,7 @@ html:not(.x4theme-dark) {
 		}
 	}
 
-	.scope-channels {
+	.channels {
 		gap: 4px;
 		flex-wrap: wrap;
 	}
@@ -651,7 +649,7 @@ html:not(.x4theme-dark) {
 	// stays under them; the small font of the scales (the times, the volts)
 	--scope-scale-font-size: 10px;
 
-	.scope-scroller {
+	.scroller {
 		min-height: 0;
 		overflow-x: hidden;
 		overflow-y: auto;
@@ -660,14 +658,14 @@ html:not(.x4theme-dark) {
 
 	// x4's canvas is placed absolutely in its component, which is not
 	// positioned itself: without this, it covers the tool bar
-	.scope-canvas,
-	.scope-axis {
+	.canvas,
+	.axis {
 		position: relative;
 		flex: none;
 		background: #000;
 	}
 
-	.scope-axis {
+	.axis {
 		height: 18px;
 	}
 }
@@ -761,7 +759,7 @@ html:not(.x4theme-dark) {
 		image-rendering: auto;
 	}
 
-	.screen-caption {
+	.caption {
 		color: var(--text-secondary);
 	}
 }
@@ -801,7 +799,7 @@ html:not(.x4theme-dark) {
 	gap: 6px;
 
 	// a fixed height, as the log of a UART: it scrolls, it does not grow
-	.trace-log {
+	.log {
 		height: 160px;
 		flex-shrink: 0;
 		overflow: auto;
@@ -815,7 +813,7 @@ html:not(.x4theme-dark) {
 		}
 	}
 
-	.trace-line {
+	.line {
 		white-space: pre;
 
 		// a transfer that did not go through, a transaction not answered in time

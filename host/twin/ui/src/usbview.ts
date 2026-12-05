@@ -52,14 +52,14 @@ class UsbFunctionRow extends HBox {
      * The row of serial function 'index'.
      */
     constructor(index: number) {
-        super({ cls: "usb-function unused" });
+        super({ cls: "function unused" });
         this._index = index;
 
         // the icon, the name, what is going on, the TCP link
         this.setContent([
-            this.refs.icon = new Icon({ cls: "usb-function-icon", iconId: plugIcon }),
-            new Label({ cls: "usb-function-name", text: `${tx.twin.usb_serial} ${index}` }),
-            this.refs.state = new Label({ cls: "usb-function-state", text: tx.twin.usb_device_stopped }),
+            this.refs.icon = new Icon({ cls: "icon", iconId: plugIcon }),
+            new Label({ cls: "name", text: `${tx.twin.usb_serial} ${index}` }),
+            this.refs.state = new Label({ cls: "state", text: tx.twin.usb_device_stopped }),
             this.refs.tcp = new TcpControl("usb", index),
         ]);
     }

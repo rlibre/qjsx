@@ -27,7 +27,7 @@
 // released on it sends "press", "move" with { x, y, width, height } (the
 // pixel of the glass under the mouse, and the glass's size) and "release" to
 // that part. One finger.
-import { BoxProps, Component, Label, VBox } from "x4js";
+import { BoxProps, Component, isFunction, Label, VBox } from "x4js";
 import type { PartHandle } from "./partview";
 import { tx } from "./texts";
 import { isTouchable, touchScreen } from "./touchlink";
@@ -64,7 +64,7 @@ type Base64Decoder = { fromBase64?: (text: string) => Uint8Array };
 function decodeBase64(text: string) {
     // native
     const decoder = Uint8Array as unknown as Base64Decoder;
-    if (typeof decoder.fromBase64 === "function") {
+    if (isFunction(decoder.fromBase64)) {
         return decoder.fromBase64(text);
     }
 
@@ -98,7 +98,7 @@ export class ScreenView extends VBox {
 
         // the canvas, then the line under it
         this._screen = new Component({ tag: "canvas", cls: "screen" });
-        this._caption = new Label({ cls: "screen-caption", text: "" });
+        this._caption = new Label({ cls: "caption", text: "" });
         this.setContent([this._screen, this._caption]);
 
         // each state shown; the whole glass asked for (a state kept by the

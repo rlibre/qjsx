@@ -16,7 +16,7 @@
 //      it x4js, which its bundle does not export); for a part of qjsx, a
 //      view built into the page (BUILT_IN_VIEWS, by model).
 import * as x4 from "x4js";
-import { BoxProps, Checkbox, Component, HBox, Knob, Label, Select, Slider, VBox } from "x4js";
+import { BoxProps, Checkbox, Component, HBox, isArray, isNumber, isString, Knob, Label, Select, Slider, VBox } from "x4js";
 import { HoldButton } from "./controls/holdbutton";
 import { Led } from "./controls/led";
 import { PartControl, PartInfo, PartState, sendPartAction } from "./messages";
@@ -60,14 +60,14 @@ function decimalsOf(step: number) {
  */
 function valueText(value: unknown, control: PartControl) {
     // a number: the digits of the step (2 without one), then the unit
-    if (typeof value === "number") {
+    if (isNumber(value)) {
         const decimals = control.step !== undefined ? decimalsOf(control.step) : 2;
         const unitText = control.unit ? ` ${control.unit}` : "";
         return `${value.toFixed(decimals)}${unitText}`;
     }
 
     // a string as it is, anything else as JSON
-    if (typeof value === "string") {
+    if (isString(value)) {
         return value;
     }
 
@@ -79,12 +79,12 @@ function valueText(value: unknown, control: PartControl) {
  */
 function colorsOf(value: unknown): number[][] {
     // not a list: no color
-    if (!Array.isArray(value)) {
+    if (!isArray(value)) {
         return [];
     }
 
     // a list of colors, or a single one
-    const isList = Array.isArray(value[0]);
+    const isList = isArray(value[0]);
     return isList ? (value as number[][]) : [value as number[]];
 }
 
@@ -106,7 +106,7 @@ class StateList extends VBox {
             }
 
             // its value: a string as it is, anything else as JSON
-            this._rows.get(name).setText(typeof value === "string" ? value : JSON.stringify(value));
+            this._rows.get(name).setText(isString(value) ? value : JSON.stringify(value));
         }
     }
 }
@@ -142,7 +142,7 @@ function sliderControl(part: PartInfo, control: PartControl): ControlRow {
     return {
         row,
         show: shown => {
-            if (typeof shown === "number") {
+            if (isNumber(shown)) {
                 slider.setValue(shown);
             }
 
@@ -175,7 +175,7 @@ function knobControl(part: PartInfo, control: PartControl): ControlRow {
         row: new VBox({ cls: "knob-control", content: [knob, value] }),
         knob: true,
         show: shown => {
-            if (typeof shown === "number") {
+            if (isNumber(shown)) {
                 knob.setValue(shown);
             }
 

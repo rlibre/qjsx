@@ -48,7 +48,7 @@
 // ticked and labelled at its left, in the small font of the scales (as the
 // times). The pins chosen, their colors, the time base, the mode and the
 // trigger are kept by the browser.
-import { BoxProps, Button, Canvas, CanvasEx, Checkbox, HBox, Label, ListItem, Menu, MenuElement, Select, Space, StateProxy, VBox } from "x4js";
+import { BoxProps, Button, Canvas, CanvasEx, Checkbox, clamp, HBox, Label, ListItem, Menu, MenuElement, Select, Space, StateProxy, VBox } from "x4js";
 import { downloadText } from "./download";
 import { frequencyText, percentText } from "./frequency";
 import { BoardInfo, PartInfo, PinState, ScopeData, ScopePwm, ScopeRmt } from "./messages";
@@ -299,15 +299,15 @@ export class ScopeView extends VBox {
         // bottom, as on a scope) on two lines (user): its functions, then
         // the pins
         this.setContent([
-            this.refs.scroller = new VBox({ cls: "scope-scroller", flex: true, tooltip: tx.twin.scope_traces_tooltip, content: [
-                this.refs.canvas = new Canvas({ cls: "scope-canvas", clear: true, paint_cb: ctx => this._paint(ctx) }),
+            this.refs.scroller = new VBox({ cls: "scroller", flex: true, tooltip: tx.twin.scope_traces_tooltip, content: [
+                this.refs.canvas = new Canvas({ cls: "canvas", clear: true, paint_cb: ctx => this._paint(ctx) }),
             ] }),
-            this.refs.axis = new Canvas({ cls: "scope-axis", clear: true, paint_cb: ctx => this._paintAxis(ctx) }),
-            new VBox({ cls: "scope-bar", content: [
-                new HBox({ cls: "scope-bar-line", content: [
+            this.refs.axis = new Canvas({ cls: "axis", clear: true, paint_cb: ctx => this._paintAxis(ctx) }),
+            new VBox({ cls: "bar", content: [
+                new HBox({ cls: "line", content: [
                     // pressed while the view follows the twin (an acquisition runs)
                     this.refs.run = new Checkbox({
-                        cls: "button scope-run",
+                        cls: "button run",
                         label: tx.twin.scope_run,
                         tooltip: tx.twin.scope_run_tooltip,
                         checked: true,
@@ -344,11 +344,11 @@ export class ScopeView extends VBox {
                         tooltip: tx.twin.scope_edge_tooltip,
                         change: () => this._setEdge(this.refs.edge.getValue() as TriggerEdge),
                     }),
-                    this.refs.status = new Label({ cls: "scope-status", text: "" }),
+                    this.refs.status = new Label({ cls: "status", text: "" }),
                 ] }),
-                new HBox({ cls: "scope-bar-line", content: [
+                new HBox({ cls: "line", content: [
                     this.refs.addPin = new Select({ items: [], change: () => this._addChosenPin() }),
-                    this.refs.channels = new HBox({ cls: "scope-channels" }),
+                    this.refs.channels = new HBox({ cls: "channels" }),
                 ] }),
             ] }),
         ]);
@@ -1052,7 +1052,7 @@ export class ScopeView extends VBox {
         // time base not in it)
         const index = TIME_BASES.indexOf(this._settings.perDivUs);
         const step = event.deltaY > 0 ? 1 : -1;
-        const next = Math.min(TIME_BASES.length - 1, Math.max(0, index + step));
+        const next = clamp(index + step, 0, TIME_BASES.length - 1);
         const cannotZoom = next === index || index < 0;
         if (cannotZoom) {
             return;
@@ -1062,7 +1062,7 @@ export class ScopeView extends VBox {
         if (!this._running) {
             const view = this._window(this.refs.canvas.dom.clientWidth);
             const pointerX = event.clientX - this.refs.canvas.getBoundingRect().left;
-            const share = Math.min(1, Math.max(0, (pointerX - view.left) / (view.right - view.left)));
+            const share = clamp((pointerX - view.left) / (view.right - view.left), 0, 1);
             const pointed = view.start + share * (view.end - view.start);
             const span = TIME_BASES[next] * DIVISIONS;
             this._viewEnd = pointed + (1 - share) * span;

@@ -67,7 +67,7 @@ export class TracePanel extends VBox {
 
         // the trace
         this.setContent([
-            this.refs.log = new LogView({ cls: "trace-log" }),
+            this.refs.log = new LogView({ cls: "log" }),
         ]);
     }
 
@@ -78,7 +78,7 @@ export class TracePanel extends VBox {
     addLines(lines: TraceLine[]) {
         // the lines
         for (const { text, cls } of lines) {
-            const line = new Label({ cls: `trace-line ${cls}`, text });
+            const line = new Label({ cls: `line ${cls}`, text });
             this._lines.push(line);
             this.refs.log.appendContent(line);
         }

@@ -20,7 +20,7 @@ import chevronIcon from "../assets/chevron.svg";
 export interface SectionProps extends BoxProps {
     title:   string;             // shown in bold
     persist: string;             // name under which the browser keeps whether it is open
-    icon?:   string;             // an svg before the title
+    icon?:   string;             // an icon before the title
     tools?:  Component[];        // at the right of the title line (a button stops its click)
 }
 
@@ -43,17 +43,17 @@ export class Section extends VBox<SectionProps> {
         // the title line (a click on it folds or unfolds), then the body
         this.setContent([
             this.refs.header = new HBox({
-                cls: "section-header",
+                cls: "header",
                 dom_events: { click: () => this.toggle() },
                 content: [
                     new Icon({ cls: "chevron", iconId: chevronIcon }),
-                    props.icon ? new Icon({ cls: "section-icon", iconId: props.icon }) : null,
-                    this.refs.title = new Label({ cls: "section-title", text: props.title }),
-                    this.refs.summary = new Label({ cls: "section-summary", flex: true, text: "" }),
+                    props.icon ? new Icon({ cls: "icon", iconId: props.icon }) : null,
+                    this.refs.title = new Label({ cls: "title", text: props.title }),
+                    this.refs.summary = new Label({ cls: "summary", flex: true, text: "" }),
                     ...(props.tools ?? []),
                 ],
             }),
-            this.refs.body = new VBox({ cls: "section-body", content: props.content }),
+            this.refs.body = new VBox({ cls: "body", content: props.content }),
         ]);
 
         // the body shown or hidden as kept

@@ -174,10 +174,10 @@ export class UartPanel extends VBox {
         // the log, then the line to send
         this.setContent([
             // the log
-            this.refs.log = new LogView({ cls: "uart-log" }),
+            this.refs.log = new LogView({ cls: "log" }),
 
             // what the page sends
-            this.refs.sendBar = new HBox({ cls: "uart-bar", disabled: true, content: [
+            this.refs.sendBar = new HBox({ cls: "bar", disabled: true, content: [
                 this.refs.input = new TextEdit({ flex: true, label: "", type: "text", placeholder: tx.twin.uart_text_placeholder }),
                 this.refs.ending = new Select({ items: endingItems, value: "\n" }),
                 this.refs.hexInput = new Checkbox({
@@ -297,7 +297,7 @@ export class UartPanel extends VBox {
         const prefix = fromProgram ? "→" : `← ${origin}`;
         const bytes = this._hexView ? asHex(record.bytes) : asText(record.bytes);
         const direction = fromProgram ? "out" : "in";
-        return new Label({ cls: `uart-line ${direction}`, text: `${prefix} ${bytes}` });
+        return new Label({ cls: `line ${direction}`, text: `${prefix} ${bytes}` });
     }
 
     /**

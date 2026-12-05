@@ -28,8 +28,8 @@ export class ConsoleView extends VBox {
 
         // the lines, then a status bar under them
         this.setContent([
-            this.refs.lines = new LogView({ cls: "console-lines", flex: true }),
-            new HBox({ cls: "console-bar", content: [
+            this.refs.lines = new LogView({ cls: "lines", flex: true }),
+            new HBox({ cls: "bar", content: [
                 new Flex(),
                 new Button({ cls: "outline", label: tx.twin.console_clear, click: () => this.clear() }),
             ] }),
@@ -42,7 +42,7 @@ export class ConsoleView extends VBox {
      */
     addLine(line: LogLine) {
         // the line: "[id] text"
-        const label = new Label({ cls: "console-line", text: `[${line.id ?? "?"}] ${line.text}` });
+        const label = new Label({ cls: "line", text: `[${line.id ?? "?"}] ${line.text}` });
         this._lines.push(label);
         this.refs.lines.appendContent(label);
 

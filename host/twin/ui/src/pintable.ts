@@ -82,7 +82,7 @@ class PinRow extends HBox {
      * The row of 'pin'; the parts on it come with setPart().
      */
     constructor(pin: number) {
-        super({ cls: "pin-row" });
+        super({ cls: "row" });
 
         // the force buttons
         this._buttons = FORCE_LEVELS.map(level => {
@@ -167,7 +167,7 @@ export class PinTable extends VBox {
 
         // the header, then the rows
         this.setContent([
-            new Header({ cls: "pin-header", target: this, items: columns }),
+            new Header({ cls: "header", target: this, items: columns }),
             this.refs.rows = new VBox({ cls: "rows" }),
         ]);
 

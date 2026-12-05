@@ -13,7 +13,7 @@
 // drawn): that is what keeps the dial low. Drawn flat, in the colors of the
 // theme (main.scss), at a fixed size: one unit of the drawing is one pixel,
 // so its texts have the size of the text of the page.
-import { Component, ComponentProps, SvgBuilder, SvgComponent, SvgPath, SvgProps, SvgText } from "x4js";
+import { clamp, Component, ComponentProps, SvgBuilder, SvgComponent, SvgPath, SvgProps, SvgText } from "x4js";
 
 // The drawing, in pixels.
 const WIDTH = 160;
@@ -106,7 +106,7 @@ export class Meter extends Component<ComponentProps> {
     setVoltage(volts: number | null) {
         // how far along the dial, 0 to 1
         const shown = volts ?? 0;
-        const share = Math.min(1, Math.max(0, shown / this._fullScale));
+        const share = clamp(shown / this._fullScale, 0, 1);
 
         // the needle
         this._needle.rotate(this._angleOf(share * this._fullScale), PIVOT_X, PIVOT_Y);
