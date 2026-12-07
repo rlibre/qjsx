@@ -1503,6 +1503,15 @@ JSValue JS_JSONStringify(JSContext *ctx, JSValueConst obj,
             goto exception;
         }
     }
+    /* qjsx: a rope string (made by concatenations) made flat first: it was
+       read as a JSString, the gap made of the bytes of the rope's structure
+       (a read out of the string, found by PrimJS, pull request #528;
+       technique only, no code taken; engine change AB) */
+    if (JS_VALUE_GET_TAG(space) == JS_TAG_STRING_ROPE) {
+        space = js_linearize_string_rope(ctx, space);
+        if (JS_IsException(space))
+            goto exception;
+    }
     if (JS_IsNumber(space)) {
         int n;
         if (JS_ToInt32Clamp(ctx, &n, space, 0, 10, 0))

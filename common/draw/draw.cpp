@@ -26,7 +26,10 @@
 //   call, as slow as the float it replaced).
 //
 // - Work only where it matters: an arc skips the hole of its ring (a ring is
-//   mostly hole); a rounded rectangle fills its straight parts as they are
+//   mostly hole) and scans only the rectangle around its part of the ring
+//   (2026-12-07, measured on the M5Stack Tab5: a piece of 6 degrees of a
+//   ring of radius 280 took 11 ms, as long as the whole ring; a gauge of 21
+//   ticks drawn as arcs, 280 ms an image); a rounded rectangle fills its straight parts as they are
 //   and computes a coverage only in its corners; a text is skipped by the
 //   bands its line does not reach.
 //
@@ -248,6 +251,71 @@ void directionOf(int tenths, int *x, int *y) {
     *y = (int)lroundf(-cosf(radians) * (float)DIRECTION_ONE);
 }
 
+// A rectangle around a part of a ring, from its center, in pixels.
+struct SweepBox {
+    int left;                    // smallest x (negative: left of the center)
+    int top;                     // smallest y
+    int right;                   // largest x
+    int bottom;                  // largest y
+};
+
+/**
+ * Widens 'box' to hold the point at 'distance' pixels from the center in
+ * the direction (directionX, directionY) (2.14).
+ */
+void holdPoint(SweepBox *box, int directionX, int directionY, int distance) {
+    int x = (directionX * distance) / DIRECTION_ONE;
+    int y = (directionY * distance) / DIRECTION_ONE;
+    box->left = lowest(box->left, x);
+    box->top = lowest(box->top, y);
+    box->right = highest(box->right, x);
+    box->bottom = highest(box->bottom, y);
+}
+
+/**
+ * The rectangle around the part of a ring from angle 'start' to 'start' +
+ * 'sweep' (tenths of a degree, 0 at the top, clockwise; 'sweep' 1 to 3599),
+ * between radius 'inner' and 'outer', from the center, widened by a margin
+ * for the smoothed edges. An arc piece of a few degrees then scans a few
+ * hundred pixels instead of its whole ring (2026-12-07, a gauge of the Tab5:
+ * 40 pieces of 6 degrees took 11 ms each, as many as whole rings).
+ *
+ * The ends of the part (on both radii) are in it, and the outer point of
+ * each quarter turn (top, right, bottom, left) the part passes.
+ */
+SweepBox sweepBox(int start, int sweep, int inner, int outer, int startX, int startY, int endX, int endY) {
+    // the ends, on both radii (the center for a disc)
+    SweepBox box = { 0, 0, 0, 0 };
+    int innerReach = highest(inner, 0);
+    box.left = box.right = (startX * innerReach) / DIRECTION_ONE;
+    box.top = box.bottom = (startY * innerReach) / DIRECTION_ONE;
+    holdPoint(&box, startX, startY, outer);
+    holdPoint(&box, endX, endY, innerReach);
+    holdPoint(&box, endX, endY, outer);
+
+    // each quarter turn passed: its outer point
+    const int QUARTERS[4][3] = {
+        { 0, 0, -DIRECTION_ONE },          // top
+        { 900, DIRECTION_ONE, 0 },         // right
+        { 1800, 0, DIRECTION_ONE },        // bottom
+        { 2700, -DIRECTION_ONE, 0 },       // left
+    };
+    for (const int *quarter : QUARTERS) {
+        int after = ((quarter[0] - start) % 3600 + 3600) % 3600;
+        if (after <= sweep) {
+            holdPoint(&box, quarter[1], quarter[2], outer);
+        }
+    }
+
+    // the smoothed edges, and the rounding of the points
+    const int MARGIN = 2;
+    box.left -= MARGIN;
+    box.top -= MARGIN;
+    box.right += MARGIN;
+    box.bottom += MARGIN;
+    return box;
+}
+
 // A rectangle with rounded corners, in the target's own axes, in 24.8 fixed
 // point: the pixel at column c covers c to c + 1.
 struct RoundBox {
@@ -279,21 +347,41 @@ int boxCoverage(const RoundBox *box, int column, int row) {
 }
 
 /**
+ * Writes 'count' pixels 'pixel' (high byte first) from 'at': the first one,
+ * then what is written copied after itself, doubling (memcpy moves whole
+ * words; byte by byte, the fills were a good part of the drawing time).
+ */
+void fillPixels(uint8_t *at, size_t count, uint16_t pixel) {
+    // nothing to write
+    if (count == 0) {
+        return;
+    }
+
+    // the first pixel
+    at[0] = (uint8_t)(pixel >> 8);
+    at[1] = (uint8_t)pixel;
+
+    // the rest: copies of what is written, twice as much each time
+    size_t bytes = count * 2;
+    for (size_t written = 2; written < bytes; written *= 2) {
+        size_t more = written < bytes - written ? written : bytes - written;
+        memcpy(at + written, at, more);
+    }
+}
+
+/**
  * Fills columns 'from' to 'to' (excluded) of a row of the target with
  * 'pixel', cut to the target.
  */
 void fillRow(const Target *target, int row, int from, int to, uint16_t pixel) {
     int first = highest(from, 0);
     int last = lowest(to, target->width);
-    uint8_t *at = target->bytes + ((size_t)row * (size_t)target->stride + (size_t)first) * 2;
-    uint8_t high = (uint8_t)(pixel >> 8);
-    uint8_t low = (uint8_t)pixel;
-
-    for (int column = first; column < last; column++) {
-        at[0] = high;
-        at[1] = low;
-        at += 2;
+    if (last <= first) {
+        return;
     }
+
+    uint8_t *at = target->bytes + ((size_t)row * (size_t)target->stride + (size_t)first) * 2;
+    fillPixels(at, (size_t)(last - first), pixel);
 }
 
 } // namespace
@@ -308,21 +396,33 @@ void fillRect(const Target *target, int x, int y, int width, int height, uint16_
         return;
     }
 
-    // its first row, pixel by pixel
+    // its first row
     size_t stride = (size_t)target->stride * 2;
     size_t rowBytes = (size_t)(right - left) * 2;
     uint8_t *first = target->bytes + (size_t)top * stride + (size_t)left * 2;
-    uint8_t high = (uint8_t)(pixel >> 8);
-    uint8_t low = (uint8_t)pixel;
-
-    for (size_t offset = 0; offset < rowBytes; offset += 2) {
-        first[offset] = high;
-        first[offset + 1] = low;
-    }
+    fillPixels(first, (size_t)(right - left), pixel);
 
     // its other rows: copies of the first
     for (int row = top + 1; row < bottom; row++) {
         memcpy(first + (size_t)(row - top) * stride, first, rowBytes);
+    }
+}
+
+void polyline(const Target *target, int offsetX, int offsetY, const int16_t *points, int count, uint16_t pixel) {
+    // one point: its pixel
+    if (count == 1) {
+        int x = offsetX + points[0];
+        int y = offsetY + points[1];
+        line(target, x, y, x, y, pixel);
+        return;
+    }
+
+    // a line from each point to the next (line() skips at once those out
+    // of the target: most of them, for a band)
+    for (int index = 1; index < count; index++) {
+        const int16_t *from = points + 2 * (index - 1);
+        const int16_t *to = points + 2 * index;
+        line(target, offsetX + from[0], offsetY + from[1], offsetX + to[0], offsetY + to[1], pixel);
     }
 }
 
@@ -433,12 +533,13 @@ void arc(const Target *target, int cx, int cy, int radius, int thickness, int st
     int inner = radius - thickness;
     bool isDisc = inner < 0;
 
-    // its rows in the target only (a band holds a few)
+    // the whole ring out of the target's rows: nothing (most arcs, for a
+    // band), before any sine or cosine
     int centerX = cx - target->originX;
     int centerY = cy - target->originY;
-    int firstRow = highest(0, centerY - radius);
-    int lastRow = lowest(target->height - 1, centerY + radius);
-    if (firstRow > lastRow) {
+    bool isAbove = centerY + radius < 0;
+    bool isBelow = centerY - radius > target->height - 1;
+    if (isAbove || isBelow) {
         return;
     }
 
@@ -451,6 +552,23 @@ void arc(const Target *target, int cx, int cy, int radius, int thickness, int st
     int endY = 0;
     directionOf(start, &startX, &startY);
     directionOf(end, &endX, &endY);
+
+    // the rectangle the part of the ring lies in (the whole ring: its square)
+    SweepBox box = { -radius - 1, -radius - 1, radius + 1, radius + 1 };
+    if (!isWhole) {
+        box = sweepBox(start, sweep, inner, radius, startX, startY, endX, endY);
+    }
+
+    // its rows in the target only (a band holds a few)
+    int firstRow = highest(0, centerY + highest(box.top, -radius));
+    int lastRow = lowest(target->height - 1, centerY + lowest(box.bottom, radius));
+    if (firstRow > lastRow) {
+        return;
+    }
+
+    // its columns in the rectangle only
+    int boxFirstColumn = highest(0, centerX + box.left);
+    int boxLastColumn = lowest(target->width - 1, centerX + box.right);
 
     // squared distances (times 4: half pixels stay whole) that need no
     // square root: from "outside" nothing is covered; between "fullFrom"
@@ -466,8 +584,8 @@ void arc(const Target *target, int cx, int cy, int radius, int thickness, int st
         // the pixels of the row the outer circle crosses
         int dy = row - centerY;
         int reach = (int)squareRoot((uint32_t)highest(radius * radius - dy * dy, 0));
-        int firstColumn = highest(0, centerX - reach - 1);
-        int lastColumn = lowest(target->width - 1, centerX + reach + 1);
+        int firstColumn = highest(boxFirstColumn, centerX - reach - 1);
+        int lastColumn = lowest(boxLastColumn, centerX + reach + 1);
         uint8_t *line = target->bytes + (size_t)row * (size_t)target->stride * 2;
 
         // the pixels of the row in the hole, which nothing covers: skipped
@@ -763,6 +881,8 @@ void render(const int16_t *items, int count, const Font *fonts, int fontCount, c
             taken += ARC_EXTRA_ITEMS;
         } else if (command->kind == KIND_ROUND_RECT) {
             taken += ROUND_RECT_EXTRA_ITEMS;
+        } else if (command->kind == KIND_POLYLINE) {
+            taken += command->x1 > 0 ? 2 * command->x1 : 0;
         }
 
         // cut by the end of the items: the list stops there
@@ -826,6 +946,12 @@ void render(const int16_t *items, int count, const Font *fonts, int fontCount, c
                 if (imageIndex >= 0 && imageIndex < imageCount) {
                     drawImage(target, &images[imageIndex], command->x0, command->y0);
                 }
+                break;
+            }
+            case KIND_POLYLINE: {
+                // its points follow it
+                const int16_t *points = items + at + COMMAND_ITEMS;
+                polyline(target, command->x0, command->y0, points, command->x1, command->pixel);
                 break;
             }
             default: {

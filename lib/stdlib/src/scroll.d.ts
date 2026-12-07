@@ -190,4 +190,35 @@ declare module "stdlib/scroll" {
          */
         handleTouch(touch: Touch): boolean;
     }
+
+    /**
+     * What goes on after a finger that scrolled lifts: the speed of its last
+     * moves (the last 100 ms), then a position that keeps moving at that
+     * speed and slows down (to 37 % in 325 ms), until it is slow or meets an
+     * edge. What {@link ScrollView} and the scrolling parts of `stdlib/ui`
+     * use; for a program that scrolls something of its own the same way.
+     */
+    export class Momentum {
+        /** True while the position goes on. */
+        readonly isRunning: boolean;
+
+        /** Forgets the moves of the finger: call it when a finger is put down. */
+        reset(): void;
+
+        /** A move of the finger to (x, y), screen pixels. */
+        track(x: number, y: number): void;
+
+        /**
+         * The finger lifted with the content at (x, y), kept within
+         * 0..mostX and 0..mostY. When the finger moved fast enough over its
+         * last moves, the position goes on: `step` gets each new position
+         * (whole pixels), about 60 times a second; at its last call
+         * {@link Momentum.isRunning} is already false. Returns `true` when
+         * it goes on.
+         */
+        start(x: number, y: number, mostX: number, mostY: number, step: (x: number, y: number) => void): boolean;
+
+        /** Stops the position going on (`step` is not called again). */
+        stop(): void;
+    }
 }

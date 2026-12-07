@@ -728,7 +728,10 @@ BOOL JS_ConcatStringInPlace(JSContext *ctx, JSString *p1, JSValueConst op2) {
 
         if (p2->len == 0)
             return TRUE;
-        if (js_rc(p1)->ref_count != 1)
+        /* qjsx: never a string that is an atom (a property name): changed
+           in place, the table of names became wrong (upstream b50e8fc;
+           engine change AB) */
+        if (js_rc(p1)->ref_count != 1 || p1->atom_type != 0)
             return FALSE;
         size1 = js_malloc_usable_size(ctx, p1);
         if (p1->is_wide_char) {

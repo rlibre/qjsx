@@ -69,6 +69,19 @@ function statementStarting(source, outline, start) {
         "imports with the position of the imported name");
     const clause = outline.exports.find(entry => entry.exported === "gee");
     equal(source.slice(clause.start, clause.end), "g as gee,", "a name of an export clause, with its comma");
+
+    // the names of an import clause, with their comma; none for a default
+    // import nor 'import * as'
+    const imports = outlineOf([
+        "import d, { a, b as c } from './a.js';",
+        "import * as ns from './b.js';",
+        "export { d, a, c, ns };",
+    ].join("\n")).imports;
+    const importText = imports.map(entry => `${entry.local}=[${entry.end > entry.start ? "x" : ""}]`).join();
+    equal(importText, "d=[],a=[x],c=[x],ns=[]", "only the names of an import clause have a range");
+    const importSource = "import { a, b as c } from './a.js';\nexport { a, c };";
+    const ranges = outlineOf(importSource).imports.map(entry => importSource.slice(entry.start, entry.end));
+    equal(ranges.join("|"), "a,|b as c", "a name of an import clause, with its comma (none after the last)");
     equal(outline.hasEval, false, "no eval");
     equal(outlineOf("export function e(t) { return eval(t); }").hasEval, true, "a direct eval is seen");
 }
@@ -79,10 +92,12 @@ equal(built.notes.join("\n"), [
     "src/everything.js: left out, not used: local",
     "src/lib.js: left out, not used: unusedHelper, UnusedShape, UNUSED_CONSTANT, default",
     "src/main.js: left out, not used: unusedInMain",
+    "src/relayed.js: left out, not used: notRelayed, firstUnused, lastUnused",
     "src/source.js: left out, not used: forgotten",
     "src/star.js: left out, not used: notStarred",
     "stdlib/tasks: left out, not used: STOP_WARNING_DELAY, checkDuration, Task, Ticker, Mailbox, task",
-].join("\n"), "what the build leaves out (not: 'import * as' exports, a module with eval and what it imports, side effects)");
+].join("\n"), "what the build leaves out (not: 'import * as' exports, a module with eval and what it imports, side effects,"
+    + " a default import unused; but the names an import clause does not use and their exports)");
 
 // the package keeps the original sources: the debugger shows them
 const entries = readZip(fs.readFileSync(built.file));

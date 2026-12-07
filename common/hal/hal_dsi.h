@@ -49,24 +49,59 @@ struct Settings {
 bool open(const Settings *settings);
 
 /**
+ * Closes the link: the video stopped and its images freed, the command
+ * channel and the bus deleted (the regulator of the PHY stays on). open()
+ * then starts it again as at power on: the DSI peripheral of the chip is
+ * reset when its bus is made.
+ */
+void close();
+
+/**
  * Sends a command of the controller with its 'size' parameter bytes (DCS,
  * in low power mode). False if it could not be sent.
  */
 bool command(uint8_t command, const uint8_t *data, size_t size);
 
-/**
- * Starts the video stream from one image in memory (width x height pixels
- * of 16 bits, row by row, black at first) and returns it; nullptr if the
- * chip refuses (printed). Called once, after the controller is set up.
- */
-uint16_t *startVideo();
+// A rectangle of the image, in its pixels (as the panel scans it).
+struct Area {
+    int x;                         // first column
+    int y;                         // first row
+    int width;                     // columns
+    int height;                    // rows
+};
 
 /**
- * Makes what the CPU wrote into the image between 'start' and 'start' +
- * 'size' bytes visible to the DMA of the video (the image lies in cached
- * memory).
+ * Starts the video stream from 'images' images in memory (1 or 2; width x
+ * height pixels of 16 bits, row by row, black at first) (2026-12-07,
+ * stdlib/display option 'buffers': with two, the image shown is never the
+ * one being drawn, no tearing; one more image of PSRAM). A video already
+ * running is stopped first and its images freed: stopped so, in the middle
+ * of a frame, it leaves the panel showing every later image shifted (see
+ * dsiscreen::setImages, which closes the whole link instead). False if the
+ * chip refuses (printed): no video then.
  */
-void flush(const void *start, size_t size);
+bool startVideo(int images);
+
+/** The number of images of the video (0: not started). */
+int imageCount();
+
+/**
+ * The image to draw into: the only one, or with two the one not shown.
+ */
+uint16_t *drawImage();
+
+/**
+ * Makes the 'count' areas just drawn into drawImage() visible:
+ *   - one image: what the CPU wrote is written back from the cache for the
+ *     DMA (the panel may show a row half old, half new: tearing);
+ *   - two images: the image drawn is written back and shown from the next
+ *     frame of the video, whose start is waited for (at most one frame,
+ *     about 16 ms); then the areas are copied into the other image, which
+ *     becomes the image to draw into (both stay the same outside the next
+ *     areas). One wait for all the areas.
+ * Called by one task at a time (the render task of sys/draw).
+ */
+void present(const Area *areas, int count);
 
 } // namespace dsi
 } // namespace hal

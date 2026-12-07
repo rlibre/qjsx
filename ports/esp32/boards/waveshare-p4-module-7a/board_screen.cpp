@@ -35,6 +35,7 @@
 
 #include <stdio.h>
 
+#include "dsi_screen.h"
 #include "hal_dsi.h"
 #include "hal_i2c.h"
 #include "ili9881c.h"
@@ -61,15 +62,13 @@ const uint8_t BACKLIGHT_REGISTER = 0x96;
 const uint8_t BACKLIGHT_OFF = 0x00;
 const uint8_t BACKLIGHT_FULL = 0xFF;
 
-// The waits: the controller after its power on and after its software reset
-// (the controller's).
+// The wait of the controller after its power on (the controller's).
 const int AFTER_POWER_MS = 120;
-const int AFTER_RESET_MS = 120;
-
-// The software reset of the controller (MIPI DCS): it has no reset pin.
-const uint8_t SOFTWARE_RESET = 0x01;
 
 // The link and the video of the panel.
+// Pixels per inch of the glass: 7" for 720 x 1280 (1469 pixels of diagonal).
+const int PANEL_PPI = 210;
+
 const hal::dsi::Settings PANEL = {
     2,                             // lanes
     1000,                          // Mb/s a lane
@@ -142,16 +141,12 @@ bool powerPanel(int device) {
 }
 
 /**
- * Resets the controller by its command (no reset pin) and waits for it.
- * False when the command could not be sent.
+ * Resets the controller by its command (it has no reset pin) and sets it
+ * up (the link just opened). False when a command could not be sent.
  */
-bool resetController() {
-    if (!hal::dsi::command(SOFTWARE_RESET, nullptr, 0)) {
-        return false;
-    }
-
-    platform::sleepMs(AFTER_RESET_MS);
-    return true;
+bool startController() {
+    return drivers::ili9881c::reset(&hal::dsi::command)
+           && drivers::ili9881c::start(&drivers::ili9881c::WAVESHARE_7_DSI_TOUCH_A, &hal::dsi::command);
 }
 
 } // namespace
@@ -168,14 +163,14 @@ bool startScreen() {
     // and set up
     bool ready = powerPanel(circuit)
                  && hal::dsi::open(&PANEL)
-                 && resetController()
-                 && drivers::ili9881c::start(&drivers::ili9881c::WAVESHARE_7_DSI_TOUCH_A, &hal::dsi::command);
+                 && startController();
     if (!ready) {
         printf("qjsx: screen: the 7-DSI-TOUCH-A display could not be set up\n");
     }
 
     // the video, from its black image
-    uint16_t *pixels = ready ? hal::dsi::startVideo() : nullptr;
+    bool hasVideo = ready && hal::dsi::startVideo(1);
+    uint16_t *pixels = hasVideo ? hal::dsi::drawImage() : nullptr;
 
     // the last step: the light, on a display that shows its image (a display
     // that did not start stays dark); then the bus given back
@@ -188,7 +183,7 @@ bool startScreen() {
         return false;
     }
 
-    started = Screen{ pixels, PANEL.width, PANEL.height };
+    started = Screen{ pixels, PANEL.width, PANEL.height, PANEL_PPI };
     isStarted = true;
     return true;
 }
@@ -210,11 +205,12 @@ int touchRead(TouchPoint *, int) {
     return -1;
 }
 
-void flushScreen(ScreenArea area) {
-    // the whole rows of the area: the cache is written back by lines, a
-    // row is contiguous
-    uint16_t *first = started.pixels + (size_t)area.y * (size_t)started.width;
-    hal::dsi::flush(first, (size_t)area.height * (size_t)started.width * sizeof(uint16_t));
+void flushScreen(const ScreenArea *areas, int count) {
+    dsiscreen::flush(&started, areas, count);
+}
+
+bool setScreenImages(int count) {
+    return dsiscreen::setImages(&started, &PANEL, &startController, count);
 }
 
 } // namespace board

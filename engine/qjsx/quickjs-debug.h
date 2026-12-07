@@ -357,6 +357,11 @@ typedef struct JSOutlineImport {
     JSAtom imported;             /* its export; JS_ATOM__star_ ("*") for 'import * as' */
     JSAtom local;                /* the name it takes in this module */
     uint32_t position;           /* offset of the imported name (of '*') */
+    /* a name of an import clause 'import { a, b as c }': its text, with the
+       comma that follows it if any, at [start, end); 0, 0 otherwise (a
+       default import, 'import * as') */
+    uint32_t start;
+    uint32_t end;
 } JSOutlineImport;
 
 /* One export of the module. */

@@ -161,9 +161,12 @@ int __exception js_parse_property_name(JSParseState *s,
         /* if allow_private is true (for class field parsing) and
            get/set is following by ';' (or LF with ASI), then it
            is a field name */
-        if ((token_is_pseudo_keyword(s, JS_ATOM_get) ||
-             token_is_pseudo_keyword(s, JS_ATOM_set)) &&
-            (!allow_private || peek_token(s, TRUE) != '\n')) {
+        /* qjsx: a line break after get / set no longer makes it a field
+           name ("get" then a new line then "x() {}" is a getter), and
+           "get *" is a field (upstream 55c5f0b, issue #567; engine change
+           AB) */
+        if (token_is_pseudo_keyword(s, JS_ATOM_get) ||
+            token_is_pseudo_keyword(s, JS_ATOM_set)) {
             /* get x(), set x() */
             name = JS_DupAtom(s->ctx, s->token.u.ident.atom);
             if (next_token(s))
@@ -171,7 +174,8 @@ int __exception js_parse_property_name(JSParseState *s,
             if (s->token.val == ':' || s->token.val == ',' ||
                 s->token.val == '}' || s->token.val == '(' ||
                 s->token.val == '=' ||
-                (s->token.val == ';' && allow_private)) {
+                ((s->token.val == ';' || s->token.val == '*') &&
+                 allow_private)) {
                 is_non_reserved_ident = TRUE;
                 goto ident_found;
             }
@@ -1524,6 +1528,13 @@ int js_parse_destructuring_element(JSParseState *s, int tok, int is_arg,
                         goto var_error;
                     if (js_define_var(s, var_name, tok))
                         goto var_error;
+                    /* qjsx: the names of "export const [a, b] = ..." exported
+                       (upstream ef661c3; engine change AB) */
+                    if (export_flag) {
+                        if (!add_export_entry(s, s->cur_func->module, var_name, var_name,
+                                              JS_EXPORT_TYPE_LOCAL))
+                            goto var_error;
+                    }
                     if (need_var_reference(s, tok)) {
                         /* Must make a reference for proper `with` semantics */
                         emit_op(s, OP_scope_get_var);

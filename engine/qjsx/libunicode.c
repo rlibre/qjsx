@@ -1390,7 +1390,9 @@ int unicode_script(CharRange *cr,
         cr_free(cr1);
         cr_free(cr2);
     }
-    goto fail;
+    /* qjsx: was "goto fail", an endless loop on out of memory (upstream
+       817509a; engine change AB) */
+    return -1;
 }
 
 #define M(id) (1U << UNICODE_GC_ ## id)

@@ -1,0 +1,5 @@
+{
+    "name": "tab5-calculator",
+    "main": "src/main.js",
+    "target": "serial:COM30"
+}

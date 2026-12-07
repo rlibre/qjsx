@@ -16,6 +16,7 @@
         { "id": "boot", "model": "button", "label": "BOOT", "pin": 0, "activeLow": true },
         { "id": "reset", "model": "button", "label": "RESET", "reset": true },
         { "id": "screen", "model": "st7796-320x480", "label": "Screen", "spi": { "port": 2, "cs": 2 }, "dc": 3, "backlight": 6 },
-        { "id": "touch", "model": "ft6336", "label": "Touch (CST826)", "i2c": { "sda": 8, "scl": 7 }, "address": "0x15", "screen": "screen" }
+        { "id": "touch", "model": "ft6336", "label": "Touch (CST826)", "i2c": { "sda": 8, "scl": 7 }, "address": "0x15", "screen": "screen",
+          "calibration": { "scaleX": 0.881, "offsetX": 12.697, "scaleY": 0.996, "offsetY": -5.828 } }
     ]
 }

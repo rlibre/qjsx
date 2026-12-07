@@ -24,13 +24,75 @@ or a firmware to be flashed again; `Z` for fixes only.
 - `Display.setOrigin(x, y)` moves what is drawn after it, `Display.setClip(x, y, width,
   height)` cuts it to a rectangle of the screen (a new command of `sys/draw`: the
   firmwares of the boards with a display must be flashed again for it).
+- `stdlib/ui`: a small user interface framework over `stdlib/display` and
+  `stdlib/touch`: `Ui` (pages: `show`, `push`, `pop`), `Component`, `VBox` / `HBox`
+  (flexbox), `Label`, `Button`, `Switch`, `Checkbox`, `Slider`, `List`, `Image`, `Tabs`,
+  `Canvas`, `AppBar`; styles by small CSS selectors (`"Button.secondary:active"`,
+  `"Slider::thumb"`), a dark (or light) default theme, containers that scroll, only the
+  changed areas drawn again. Its icons come from Phosphor (MIT).
+- `Display.polyline(points, color)`: lines through many points in ONE command of the
+  list (a curve, an oscilloscope trace); a new command of `sys/draw`: the firmwares of
+  the boards with a display must be flashed again for it.
+- `new Display({ type: "builtin", buffers: 2 })`: a second image of the screen, so that
+  the panel never shows an image being drawn (no tearing on the M5Stack Tab5 and the
+  Waveshare P4); `display.show([area, ...])` shows several areas at once (one switch of
+  the panel for all of them with two images); `display.ppi`, the pixels per inch of the
+  glass (option `ppi`). The firmwares of the two P4 boards must be flashed again.
+  Known problem, not fixed yet: on the two P4 boards `buffers: 2` leaves the screen
+  black; use `buffers: 1` (the default) for now.
+- `stdlib/ui` sizes its controls by the density of the glass: the theme's sizes are
+  points of 1/160 inch (a touch target of 44 points is about 7 mm on any screen), and
+  each image shows all its changed areas in one `show()`.
+
+- Twin: the context menu of a screen (right click) shows it fitted to the page or at a
+  zoom of 25 to 150 %, kept by the browser for each screen.
+- `demos/`: programs for the boards with a display: a scientific and programmer's
+  calculator on the M5Stack Tab5, a thermostat (schedule, history, settings) on the
+  Open Nextion 3.5".
+- `device/board`: `description()`, the description of the board (its file
+  `boards/<board>.json`, compiled into the ESP32 firmwares; the twin's board file);
+  null where there is none. The ESP32 firmwares must be flashed again for it.
+- `stdlib/touch`: `calibration` (option and property) corrects a touch panel that
+  reports its points shifted or stretched (`x * scaleX + offsetX`, the same for y, in
+  pixels of the panel at rotation 0, before the points are kept within it). Not given,
+  it is the `calibration` of the board's touch part in its description: a board whose
+  panel needs one says so in its file. The twin's `ft6336` part plays that defect.
+  `stdlib/touch` now imports `device/board`.
+- `stdlib/ui`: `Component.invalidate(area)` draws again only a part of a component;
+  `defaultTheme({ icons })` gives larger icons for a dense screen.
 
 ### Changed
 
+- `stdlib/ui`: each component is cut to its own box (a text too long for it no longer
+  leaves pieces on its neighbors), and a text or an icon that changes without changing
+  size no longer lays the page out again (an image of a demo on the Open Nextion: 173 ->
+  83 ms).
 - `stdlib/touch` without an interrupt pin reads the controller 10 times a second while
   nobody touches (was `rate`, 33 by default), then `rate` times a second while a finger
   is on the screen: about 3 % of the program's thread at rest on an ESP32-S3 instead of
   9 %; a finger is seen within 100 ms.
+
+### Fixed
+
+- `BigInt.asUintN(bits, x)` gave `x` itself for a negative `x` at a width covering it
+  (`BigInt.asUintN(64, -1n)` was `-1n`); on a device, for every width of 32 bits and
+  more, positive values too. The firmwares must be flashed again for it.
+- 21 defects of the JavaScript engine fixed, taken from upstream QuickJS (up to
+  2026-11-28) and from PrimJS: crashes or memory errors that a program could cause
+  (sizes past 2^29 elements on a 32-bit board, an array iterator ended from a Proxy,
+  long chains of iterators or of bound functions, `JSON.stringify` with a long `space`,
+  out of memory in a few places), and wrong results: `class { get\n x() {} }`,
+  `{..."ab"}`, `export const [a, b] = ...` exported nothing, `-0.5 < -1n` was true, a
+  truncated array with holes, `includes` / `indexOf` seeing elements added by
+  `fromIndex`, `Array.prototype.values` of `{ length: -1 }`; `every`, `reduce`,
+  `includes`, `indexOf`, `find` can now be interrupted (debugger pause, stop). A
+  `for...of` over an array is also about 40 % faster. The firmwares must be flashed
+  again for them.
+- `qjsx build`: a module that imports a name it does not use (an import too many, or a
+  name imported then re-exported by `export { }` that nothing takes) gave a package that
+  refused to start ("Could not find export ... in module ..."): the build had left the
+  export out of the other module but kept the import. Such names of an import clause
+  are now left out as well; a default import keeps the export it names.
 
 ## 0.3.1 - 2026-12-01
 

@@ -44,10 +44,10 @@ typedef struct OutlineStatement {
     int reference_count;
 } OutlineStatement;
 
-/* Range of a name of an export clause, by export entry. */
+/* Range of a name of an import or export clause, by import or export entry. */
 typedef struct OutlineRange {
     uint32_t start;
-    uint32_t end;                /* 0: not a name of an export clause */
+    uint32_t end;                /* 0: not a name of a clause */
 } OutlineRange;
 
 typedef struct JSOutlineBuilder {
@@ -61,6 +61,9 @@ typedef struct JSOutlineBuilder {
     /* offset of the imported name, by import entry of the module */
     uint32_t *import_positions;
     int import_position_size;
+    /* the range of a name of an import clause, by import entry */
+    OutlineRange *import_ranges;
+    int import_range_size;
     /* the range of a name of an export clause, by export entry */
     OutlineRange *export_ranges;
     int export_range_size;
@@ -343,6 +346,23 @@ int js_outline_import_position(JSParseState *s, int import_index, const uint8_t 
     return 0;
 }
 
+/* Import entry 'import_index' is a name of an import clause, written at
+   [start, end) with the comma that follows it. -1 when out of memory. */
+int js_outline_import_range(JSParseState *s, int import_index, const uint8_t *start,
+                            const uint8_t *end)
+{
+    JSOutlineBuilder *b = s->outline;
+
+    if (!b)
+        return 0;
+    if (outline_reserve(s, (void **)&b->import_ranges, sizeof(b->import_ranges[0]),
+                        &b->import_range_size, import_index))
+        return -1;
+    b->import_ranges[import_index].start = start - s->buf_start;
+    b->import_ranges[import_index].end = end - s->buf_start;
+    return 0;
+}
+
 /* The string naming the module of request 'request_index' is at 'ptr'
    (engine change Y). -1 when out of memory. */
 int js_outline_request_position(JSParseState *s, int request_index, const uint8_t *ptr)
@@ -424,6 +444,10 @@ void js_outline_report(JSParseState *s, JSModuleDef *m)
         imports[i].imported = mi->is_star ? JS_ATOM__star_ : mi->import_name;
         imports[i].local = fd->closure_var[mi->var_idx].var_name;
         imports[i].position = i < b->import_position_size ? b->import_positions[i] : 0;
+        if (i < b->import_range_size) {
+            imports[i].start = b->import_ranges[i].start;
+            imports[i].end = b->import_ranges[i].end;
+        }
     }
 
     /* the exports, then the 'export * from' */
@@ -487,6 +511,7 @@ void js_outline_free(JSParseState *s)
     js_free(s->ctx, b->statements);
     js_free(s->ctx, b->atoms);
     js_free(s->ctx, b->import_positions);
+    js_free(s->ctx, b->import_ranges);
     js_free(s->ctx, b->export_ranges);
     js_free(s->ctx, b->request_positions);
     js_free(s->ctx, b);

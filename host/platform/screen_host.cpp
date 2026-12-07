@@ -73,10 +73,20 @@ const Screen *screen() {
     return image.pixels != nullptr ? &image : nullptr;
 }
 
-void flushScreen(ScreenArea area) {
-    if (flushArea != nullptr) {
-        flushArea(area);
+void flushScreen(const ScreenArea *areas, int count) {
+    if (flushArea == nullptr) {
+        return;
     }
+
+    for (int i = 0; i < count; i++) {
+        flushArea(areas[i]);
+    }
+}
+
+bool setScreenImages(int) {
+    // one image in memory, copied to the screen area by area: no tearing to
+    // avoid, nothing to change
+    return true;
 }
 
 bool touchInfo(TouchInfo *out) {

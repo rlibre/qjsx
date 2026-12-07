@@ -155,6 +155,13 @@ const char *platformName() {
 }
 
 /**
+ * No description of the board compiled into this port yet.
+ */
+const char *description() {
+    return nullptr;
+}
+
+/**
  * No file system yet (/data later, LittleFS): nothing to confine.
  */
 bool confineFiles() {

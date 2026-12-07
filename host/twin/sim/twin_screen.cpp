@@ -31,7 +31,7 @@ namespace {
 // The bridge passes a board::ScreenArea as five ints (twin_module.cpp).
 static_assert(sizeof(board::ScreenArea) == 5 * sizeof(int), "board::ScreenArea must be five ints");
 
-board::Screen image = {};          // pixels, width, height; pixels nullptr: none (yet)
+board::Screen image = {};          // pixels, width, height, ppi; pixels nullptr: none (yet)
 
 /**
  * An area of the image made visible: to the part of the display, through
@@ -45,7 +45,7 @@ void postArea(board::ScreenArea area) {
 
 namespace twin {
 
-bool screenStart(int width, int height) {
+bool screenStart(int width, int height, int ppi) {
     // one image for the device: the same size again is the same image
     if (image.pixels != nullptr) {
         return image.width == width && image.height == height;
@@ -55,7 +55,7 @@ bool screenStart(int width, int height) {
     size_t bytes = (size_t)width * (size_t)height * sizeof(uint16_t);
     uint16_t *pixels = (uint16_t *)memory::allocate(bytes);
     memset(pixels, 0, bytes);
-    image = board::Screen{ pixels, width, height };
+    image = board::Screen{ pixels, width, height, ppi };
     hostscreen::setScreen(image, &postArea);
     return true;
 }

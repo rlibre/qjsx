@@ -45,6 +45,15 @@ void identity(Identity *identity);
 const char *platformName();
 
 /**
+ * The description of the board: the JSON text of boards/<board>.json of the
+ * repository, the file the twin of the board reads too (compiled into the
+ * firmware; the twin's board file), for device/board's description(). A
+ * static string; nullptr when the board has none (the desktop agent, a
+ * board without a description file).
+ */
+const char *description();
+
+/**
  * Root of the program's files when the agent runs it: process.cwd(), and what
  * fs resolves relative paths against. Absolute, '/' separators, static or
  * owned by the board. nullptr if the board has no file system.

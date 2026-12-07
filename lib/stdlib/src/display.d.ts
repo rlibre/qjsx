@@ -179,6 +179,28 @@ declare module "stdlib/display" {
          * taken from the RAM of the firmware (16 rows of 480 pixels: 2 x 15 KB).
          */
         bandRows?: number;
+
+        /**
+         * Pixels per inch of the glass ({@link Display.ppi}): what
+         * `stdlib/ui` sizes its controls by. Default: the board's display
+         * built in knows it (Tab5 294, Waveshare 7" 210), an `st7796` is
+         * taken as a 3.5" glass (165); else 160.
+         */
+        ppi?: number;
+
+        /**
+         * The display built into the board only (`"builtin"`): 2 keeps a
+         * second image of the screen in memory (1.8 MB of PSRAM on the
+         * Tab5), so that the panel never shows an image being drawn: no
+         * tearing (rows half old, half new while something moves). A
+         * `show()` then waits for the panel to start a frame (at most about
+         * 17 ms), once for all its areas. Changing it starts the video of
+         * the panel again, black. Default 1.
+         *
+         * @throws (constructor) an `Error` with `code` `"ENOMEM"` when the
+         *     board cannot hold the second image (it keeps one).
+         */
+        buffers?: 1 | 2;
     }
 
     /**
@@ -301,6 +323,12 @@ declare module "stdlib/display" {
         readonly height: number;
 
         /**
+         * Pixels per inch of the glass: the option `ppi`, else the board's
+         * or the controller's usual one, else 160.
+         */
+        readonly ppi: number;
+
+        /**
          * Color (`0xRRGGBB`) of what no command covers in the area shown,
          * read by {@link Display.show}. Default `0x000000` (black).
          */
@@ -350,6 +378,26 @@ declare module "stdlib/display" {
          * pixel thick (not smoothed).
          */
         line(x0: number, y0: number, x1: number, y1: number, color: number): void;
+
+        /**
+         * Adds lines from each point to the next, one pixel thick (not
+         * smoothed): `points` holds x, y of each point (an `Int16Array` is
+         * copied in one go), `count` points (default: all of them). ONE
+         * command for the whole line (2 items of the list per point, against
+         * 6 per `line()`): for a curve of a chart or an oscilloscope trace.
+         * One point draws its pixel. Needs a firmware of qjsx 0.3.2 or later
+         * (an older one draws garbage after it).
+         *
+         * ```js
+         * const trace = new Int16Array(2 * 300);
+         * for (let i = 0; i < 300; i++) {
+         *     trace[2 * i] = i;
+         *     trace[2 * i + 1] = 100 + Math.round(80 * Math.sin(i / 20));
+         * }
+         * lcd.polyline(trace, 0x30c060);
+         * ```
+         */
+        polyline(points: Int16Array | ArrayLike<number>, color: number, count?: number): void;
 
         /** Adds one pixel. */
         pixel(x: number, y: number, color: number): void;
@@ -466,8 +514,11 @@ declare module "stdlib/display" {
 
         /**
          * Shows the image (everything drawn since the last `show()`) on the
-         * whole screen, or on the area given (cut to the screen), and empties
-         * the list for the next image. The area costs its pixels: sending
+         * whole screen, or on the area given (cut to the screen), or on
+         * several areas at once (an array of at most 8 `{ x, y, width,
+         * height }`: the list is drawn on each; with `buffers: 2`, one switch
+         * of the panel for all of them), and empties the list for the next
+         * image. The area costs its pixels: sending
          * them takes about 61 ms for the whole 320 x 480 screen at 40 MHz, a
          * quarter of it for a quarter of the screen. The image goes out in
          * the background; the list may be filled again at once.
@@ -481,6 +532,7 @@ declare module "stdlib/display" {
          *     {@link Display.close}.
          */
         show(x?: number, y?: number, width?: number, height?: number): Promise<boolean>;
+        show(areas: readonly { x: number; y: number; width: number; height: number }[]): Promise<boolean>;
 
         /**
          * Sets the brightness of the backlight, 0 (off) to 1 (full).

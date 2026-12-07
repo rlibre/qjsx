@@ -14,6 +14,7 @@
 //   restart();       // restarts the chip; never returns
 //   memory();        // { jsHeap, jsHeapPeak, jsHeapSize, ramFree, ramLargest, ramLowest, psramFree }
 //   load();          // { js, jsPeak, busy, elapsed }: the load of the JS thread
+//   description();   // the board's description (boards/<board>.json), or null
 //
 // memory() and load() give what "qjsx device info" shows: a value the board
 // cannot tell is null (the RAM of the desktop agent and the twin, a JS heap
@@ -25,6 +26,7 @@
 // the twin, the installed program runs again (a package in RAM is lost).
 // Nothing more of the program runs: it ends here, as with process.exit().
 #include <stdio.h>
+#include <string.h>
 
 #include "jsbind.h"
 #include "board.h"
@@ -148,15 +150,41 @@ js::Value loadReport() {
     return js::Value(ctx, object);
 }
 
+/**
+ * board.description(): the description of the board (board::description(),
+ * the JSON of its file), a new object at each call; null when the board has
+ * none, or when its text is not JSON (printed).
+ */
+js::Value description() {
+    JSContext *ctx = js::context();
+
+    // none
+    const char *text = board::description();
+    if (text == nullptr) {
+        return js::Value(ctx, JS_NULL);
+    }
+
+    // parsed; a broken file is the board's fault, not the program's
+    JSValue parsed = JS_ParseJSON(ctx, text, strlen(text), "<board description>");
+    if (JS_IsException(parsed)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        printf("qjsx: the description of the board is not JSON\n");
+        return js::Value(ctx, JS_NULL);
+    }
+    return js::Value(ctx, parsed);
+}
+
 } // namespace
 
 /**
- * Module "device/board": id(), mac(), restart(), memory(), load().
+ * Module "device/board": id(), mac(), restart(), memory(), load(),
+ * description().
  */
 JS_MODULE(board, module) {
     JS_FUNCTION(module, id);
     JS_FUNCTION(module, mac);
     JS_FUNCTION(module, restart);
     JS_FUNCTION_AS(module, memoryReport, "memory");   // C++ has a namespace 'memory'
+    JS_FUNCTION(module, description);
     JS_FUNCTION_AS(module, loadReport, "load");
 }

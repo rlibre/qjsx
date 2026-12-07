@@ -52,12 +52,17 @@
 //   textWidth(font, text, flags) -> its width in pixels
 //   imageSize(image) -> { width, height } (pixels); throws a TypeError when
 //                 it is not an image file of this renderer
-//   screenSize() -> { width, height } of the display built into the board
-//                 (board_screen.h: the M5Stack Tab5's), null without one
-//   new Screen()  that display (ENODEV without one); its show(items, count,
-//                 x, y, width, height, background, bandRows, fonts, images,
-//                 rotation) draws the area into its image, turned, on a
-//                 render task: a promise settled once the screen shows it
+//   screenSize() -> { width, height, ppi } of the display built into the
+//                 board (board_screen.h: the M5Stack Tab5's; ppi: pixels per
+//                 inch of its glass, 0 unknown), null without one
+//   new Screen(images = 1)  that display (ENODEV without one), its video on
+//                 1 or 2 images (2: the image shown is never the one drawn,
+//                 no tearing; a change starts the video again, black;
+//                 ENOMEM when refused); its show(items, count, areas,
+//                 background, bandRows, fonts, images, rotation) draws the
+//                 areas (an Int32Array: x, y, width, height of each) into its
+//                 image, turned, on a render task, and shows them at once: a
+//                 promise settled once the screen shows them
 //
 // show() copies the items (the program may write the next image at once)
 // and queues ONE transaction on the device: the area told to the controller
@@ -100,6 +105,9 @@ struct Frame {
     int      height;             // ...and its height
     uint16_t background;         // the pixel of what no command covers
 };
+
+// The most areas of one Screen.show() (stdlib/display sends a few).
+const int MOST_SCREEN_AREAS = 8;
 
 /**
  * 'size' rounded up to a multiple of 8 (what follows it stays aligned).
@@ -432,59 +440,120 @@ const board::Screen *builtinScreen() {
 }
 
 /**
- * Makes an area of the screen built into the board visible (see
+ * Makes areas of the screen built into the board visible, at once (see
  * board::flushScreen); nothing on a board without one.
  */
-void flushBuiltinScreen(board::ScreenArea area) {
+void flushBuiltinScreen(const board::ScreenArea *areas, int count) {
 #if QJSX_HAS_SCREEN
-    board::flushScreen(area);
+    board::flushScreen(areas, count);
 #else
-    (void)area;
+    (void)areas;
+    (void)count;
 #endif
 }
 
 /**
- * Where pixel (x, y) of the drawing turned by 'rotation' (0, 90, 180, 270
- * degrees clockwise) lies in the image of the screen ('width' x 'height',
- * as the panel scans it): its index there.
+ * Sets the number of images of the screen built into the board (see
+ * board::setScreenImages); false on a board without one.
  */
-size_t screenIndex(int x, int y, int rotation, int width, int height) {
-    int column = x;
-    int row = y;
-    if (rotation == 90) {
-        column = width - 1 - y;
-        row = x;
-    } else if (rotation == 180) {
-        column = width - 1 - x;
-        row = height - 1 - y;
-    } else if (rotation == 270) {
-        column = y;
-        row = height - 1 - x;
-    }
+bool setBuiltinScreenImages(int count) {
+#if QJSX_HAS_SCREEN
+    return board::setScreenImages(count);
+#else
+    (void)count;
+    return false;
+#endif
+}
 
-    return (size_t)row * (size_t)width + (size_t)column;
+/**
+ * The pixel of a band at 'at' (high byte first) in the chip's byte order.
+ */
+inline uint16_t bandPixel(const uint8_t *at) {
+    return (uint16_t)((at[0] << 8) | at[1]);
 }
 
 /**
  * Copies a band of the drawing ('band': 'width' x 'rows' pixels, high byte
  * first, its first pixel at (x, y) of the drawing) into the image of the
- * screen, turned by 'rotation', each pixel in the chip's byte order.
+ * screen, turned by 'rotation' (0, 90, 180, 270 degrees clockwise), each
+ * pixel in the chip's byte order.
+ *
+ * One loop per rotation, each writing the image of the screen (in PSRAM)
+ * in the order of its rows, a pointer moving one pixel at a time: turned
+ * by 90 or 270 degrees, a column of the band is a piece of a row of the
+ * screen, so the band is read by columns (in internal RAM) and the screen
+ * written by rows. The first version computed the index of every pixel and
+ * wrote the screen down its columns (one cache line per pixel): the
+ * drawing ran at about 0.1 us a pixel on the M5Stack Tab5 (2026-12-07).
  */
 void copyBand(const uint8_t *band, int width, int rows, int x, int y, int rotation, const board::Screen *screen) {
-    for (int row = 0; row < rows; row++) {
-        const uint8_t *pixel = band + (size_t)row * (size_t)width * 2;
+    size_t screenWidth = (size_t)screen->width;
+    size_t bandRowBytes = (size_t)width * 2;
 
-        for (int column = 0; column < width; column++) {
-            size_t index = screenIndex(x + column, y + row, rotation, screen->width, screen->height);
-            screen->pixels[index] = (uint16_t)((pixel[0] << 8) | pixel[1]);
-            pixel += 2;
+    switch (rotation) {
+        case 90: {
+            // band column c -> screen row x + c; band row k -> screen column
+            // (screen width - 1 - y - k): leftward along the screen row
+            for (int column = 0; column < width; column++) {
+                uint16_t *to = screen->pixels + (size_t)(x + column) * screenWidth + (screenWidth - 1 - (size_t)y);
+                const uint8_t *from = band + (size_t)column * 2;
+                for (int row = 0; row < rows; row++) {
+                    *to = bandPixel(from);
+                    to--;
+                    from += bandRowBytes;
+                }
+            }
+            break;
+        }
+        case 180: {
+            // band row k -> screen row (height - 1 - y - k), leftward from
+            // column (width - 1 - x)
+            for (int row = 0; row < rows; row++) {
+                size_t screenRow = (size_t)(screen->height - 1 - y - row);
+                uint16_t *to = screen->pixels + screenRow * screenWidth + (screenWidth - 1 - (size_t)x);
+                const uint8_t *from = band + (size_t)row * bandRowBytes;
+                for (int column = 0; column < width; column++) {
+                    *to = bandPixel(from);
+                    to--;
+                    from += 2;
+                }
+            }
+            break;
+        }
+        case 270: {
+            // band column c -> screen row (height - 1 - x - c); band row k
+            // -> screen column y + k: rightward along the screen row
+            for (int column = 0; column < width; column++) {
+                size_t screenRow = (size_t)(screen->height - 1 - x - column);
+                uint16_t *to = screen->pixels + screenRow * screenWidth + (size_t)y;
+                const uint8_t *from = band + (size_t)column * 2;
+                for (int row = 0; row < rows; row++) {
+                    *to = bandPixel(from);
+                    to++;
+                    from += bandRowBytes;
+                }
+            }
+            break;
+        }
+        default: {
+            // band row k -> screen row y + k, from column x
+            for (int row = 0; row < rows; row++) {
+                uint16_t *to = screen->pixels + (size_t)(y + row) * screenWidth + (size_t)x;
+                const uint8_t *from = band + (size_t)row * bandRowBytes;
+                for (int column = 0; column < width; column++) {
+                    *to = bandPixel(from);
+                    to++;
+                    from += 2;
+                }
+            }
+            break;
         }
     }
 }
 
 /**
  * The area of the image of the screen that the area (x, y, width, height)
- * of the drawing turned by 'rotation' covers (see screenIndex).
+ * of the drawing turned by 'rotation' covers (see copyBand).
  */
 board::ScreenArea screenArea(int x, int y, int width, int height, int rotation, const board::Screen *screen) {
     switch (rotation) {
@@ -506,28 +575,48 @@ board::ScreenArea screenArea(int x, int y, int width, int height, int rotation, 
 }
 
 /**
- * Draws a frame into the image of the screen ('bandRows' rows at a time:
- * rendered in a small buffer, copied into the image, turned by 'rotation'
- * and in the chip's byte order), then makes the rows changed visible. No
- * JS: on the render task.
+ * Draws a frame into the image of the screen, area by area ('bandRows' rows
+ * at a time: rendered in a small buffer, copied into the image, turned by
+ * 'rotation' and in the chip's byte order), then makes all the areas
+ * visible at once (one wait, with two images). No JS: on the render task.
+ * 'areas': x, y, width, height of each, in the drawing.
  */
-void renderFrame(Frame *frame, int bandRows, int rotation, const board::Screen *screen) {
-    // the buffer of a band
-    int rowsPerBand = bandRows < frame->height ? bandRows : frame->height;
-    size_t rowBytes = (size_t)frame->width * 2;
-    uint8_t *band = (uint8_t *)memory::allocate(rowBytes * (size_t)rowsPerBand);
+void renderFrame(Frame *frame, const int32_t *areas, int areaCount, int bandRows, int rotation) {
+    board::ScreenArea flushed[MOST_SCREEN_AREAS];
 
-    // each band: rendered, then copied into the image of the screen
-    for (int row = 0; row < frame->height; row += rowsPerBand) {
-        int rows = frame->height - row < rowsPerBand ? frame->height - row : rowsPerBand;
-        makeRows(frame, band, (size_t)row * rowBytes, (size_t)rows * rowBytes);
-        copyBand(band, frame->width, rows, frame->x, frame->y + row, rotation, screen);
+    // the display lost (it could not start again, printed): nothing drawn
+    const board::Screen *shown = builtinScreen();
+    if (shown == nullptr || shown->pixels == nullptr) {
+        return;
     }
 
-    memory::release(band);
+    for (int i = 0; i < areaCount; i++) {
+        // the area, as the frame's (makeRows draws the frame's area)
+        frame->x = areas[4 * i];
+        frame->y = areas[4 * i + 1];
+        frame->width = areas[4 * i + 2];
+        frame->height = areas[4 * i + 3];
 
-    // the area changed, made visible to the video
-    flushBuiltinScreen(screenArea(frame->x, frame->y, frame->width, frame->height, rotation, screen));
+        // the buffer of a band
+        int rowsPerBand = bandRows < frame->height ? bandRows : frame->height;
+        size_t rowBytes = (size_t)frame->width * 2;
+        uint8_t *band = (uint8_t *)memory::allocate(rowBytes * (size_t)rowsPerBand);
+
+        // each band: rendered, then copied into the image to draw into (taken
+        // again for each area: it changes after each flush with two images)
+        const board::Screen *screen = builtinScreen();
+        for (int row = 0; row < frame->height; row += rowsPerBand) {
+            int rows = frame->height - row < rowsPerBand ? frame->height - row : rowsPerBand;
+            makeRows(frame, band, (size_t)row * rowBytes, (size_t)rows * rowBytes);
+            copyBand(band, frame->width, rows, frame->x, frame->y + row, rotation, screen);
+        }
+
+        memory::release(band);
+        flushed[i] = screenArea(frame->x, frame->y, frame->width, frame->height, rotation, screen);
+    }
+
+    // all the areas made visible to the video
+    flushBuiltinScreen(flushed, areaCount);
 }
 
 // ### The render task of the screen built into the board ######################
@@ -538,6 +627,8 @@ void renderFrame(Frame *frame, int bandRows, int rotation, const board::Screen *
 // A frame handed to the render task (screenLock).
 struct ScreenJob {
     Frame        *frame;           // owned by the job: the task frees it
+    int32_t       areas[4 * MOST_SCREEN_AREAS];   // x, y, width, height of each area, in the drawing
+    int           areaCount;       // areas
     int           bandRows;        // rows rendered at a time
     int           rotation;        // 0, 90, 180 or 270
     rt::Mailbox  *mailbox;         // where the end is posted, retained; nullptr: nobody waits any more
@@ -567,12 +658,15 @@ void renderTask(void *) {
         screenJob.waiting = false;
         screenJob.running = true;
         Frame *frame = screenJob.frame;
+        int32_t areas[4 * MOST_SCREEN_AREAS];
+        int areaCount = screenJob.areaCount;
+        memcpy(areas, screenJob.areas, sizeof(int32_t) * 4 * (size_t)areaCount);
         int bandRows = screenJob.bandRows;
         int rotation = screenJob.rotation;
         screenLock.unlock();
 
         // rendered, outside the lock
-        renderFrame(frame, bandRows, rotation, builtinScreen());
+        renderFrame(frame, areas, areaCount, bandRows, rotation);
         memory::release(frame);
 
         // its end, to the program if it still waits
@@ -587,6 +681,44 @@ void renderTask(void *) {
         screenLock.unlock();
         screenLock.notify();
     }
+}
+
+/**
+ * Reads the areas of a Screen.show(): an Int32Array of x, y, width, height
+ * for each, into 'out' (room for MOST_SCREEN_AREAS). Returns how many; 0
+ * when it is not such an array, holds none, too many, or an empty area.
+ */
+int areasOf(js::Value areas, int32_t *out) {
+    // its bytes, borrowed
+    JSContext *ctx = js::context();
+    uint8_t *bytes = nullptr;
+    size_t size = 0;
+    JSValue buffer = JS_UNDEFINED;
+    if (!js::detail::bytesOf(ctx, areas.get(), &bytes, &size, &buffer)) {
+        return 0;
+    }
+
+    JS_FreeValue(ctx, buffer);
+
+    // whole groups of four, not too many
+    size_t values = size / sizeof(int32_t);
+    bool isWhole = values > 0 && values % 4 == 0 && values / 4 <= (size_t)MOST_SCREEN_AREAS;
+    if (!isWhole) {
+        return 0;
+    }
+
+    // copied (the bytes may be unaligned), each area at least a pixel
+    int count = (int)(values / 4);
+    memcpy(out, bytes, values * sizeof(int32_t));
+
+    for (int i = 0; i < count; i++) {
+        bool isEmpty = out[4 * i + 2] < 1 || out[4 * i + 3] < 1;
+        if (isEmpty) {
+            return 0;
+        }
+    }
+
+    return count;
 }
 
 /**
@@ -605,13 +737,32 @@ public:
     }
 
     /**
-     * JS constructor: new Screen(); an Error with code ENODEV when the
-     * board has no built-in screen (or it did not start).
+     * JS constructor: new Screen(images = 1); an Error with code ENODEV when
+     * the board has no built-in screen (or it did not start), ENOMEM when it
+     * refuses the number of images (it keeps one), a RangeError for another
+     * number than 1 or 2.
      */
-    void init() {
+    void init(js::Optional<int> images) {
         // a screen
         if (builtinScreen() == nullptr) {
             return (void)js::failSystem(ENODEV);
+        }
+
+        // its images: changed only when no frame is drawn
+        int count = images.valueOr(1);
+        if (count != 1 && count != 2) {
+            return (void)js::fail<js::RangeError>("draw: a screen has 1 or 2 images");
+        }
+
+        screenLock.lock();
+        while (screenJob.waiting || screenJob.running) {
+            screenLock.wait(10);
+        }
+
+        bool isSet = setBuiltinScreenImages(count);
+        screenLock.unlock();
+        if (!isSet) {
+            return (void)js::failSystem(ENOMEM);
         }
 
         // the render task, once for the device
@@ -629,15 +780,16 @@ public:
     }
 
     /**
-     * JS: show(items, count, x, y, width, height, background, bandRows,
-     * fonts, images, rotation): draws the area (x, y, width, height) of the
-     * drawing turned by 'rotation' into the image of the screen, on the
-     * render task; a promise settled once the screen shows it. The area
-     * must lie on the screen as the drawing sees it (stdlib/display cuts
-     * it). Fails with the errors of makeFrame(), EBADF when closed, EBUSY
-     * while a frame is being drawn, a RangeError for another rotation.
+     * JS: show(items, count, areas, background, bandRows, fonts, images,
+     * rotation): draws the areas of the drawing turned by 'rotation' into
+     * the image of the screen, on the render task, then shows them at once;
+     * a promise settled once the screen shows them. 'areas' is an Int32Array
+     * of x, y, width, height for each (1 to MOST_SCREEN_AREAS), each on the
+     * screen as the drawing sees it (stdlib/display cuts them). Fails with
+     * the errors of makeFrame(), EBADF when closed, EBUSY while a frame is
+     * being drawn, a RangeError for another rotation or a bad list of areas.
      */
-    JS_EXPORT(show) js::Promise<js::Value> show(js::Value items, int count, int x, int y, int width, int height, int background,
+    JS_EXPORT(show) js::Promise<js::Value> show(js::Value items, int count, js::Value areas, int background,
                                                 int bandRows, js::Value fonts, js::Value images, int rotation) {
         // open, free, a rotation it takes
         if (_loop == nullptr) {
@@ -653,8 +805,17 @@ public:
             return js::fail<js::RangeError>("draw: rotation must be 0, 90, 180 or 270");
         }
 
-        // the frame
-        Frame *frame = makeFrame(items, count, x, y, width, height, background, bandRows, fonts, images);
+        // the areas: groups of 4 integers, each at least a pixel
+        int32_t areaValues[4 * MOST_SCREEN_AREAS];
+        int areaCount = areasOf(areas, areaValues);
+        if (areaCount == 0) {
+            return js::fail<js::RangeError>("draw: areas must be an Int32Array of 1 to %d x, y, width, height (each at least 1 x 1)",
+                                            MOST_SCREEN_AREAS);
+        }
+
+        // the frame (its area: the first, replaced by each area as it is drawn)
+        Frame *frame = makeFrame(items, count, areaValues[0], areaValues[1], areaValues[2], areaValues[3], background, bandRows,
+                                 fonts, images);
         if (frame == nullptr) {
             return js::Promise<js::Value>();
         }
@@ -670,7 +831,16 @@ public:
 
         rt::Mailbox *mailbox = _loop->mailbox();
         mailbox->retain();
-        screenJob = ScreenJob{ frame, bandRows, rotation, mailbox, _source, true, false };
+        screenJob = ScreenJob{};
+        screenJob.frame = frame;
+        memcpy(screenJob.areas, areaValues, sizeof(int32_t) * 4 * (size_t)areaCount);
+        screenJob.areaCount = areaCount;
+        screenJob.bandRows = bandRows;
+        screenJob.rotation = rotation;
+        screenJob.mailbox = mailbox;
+        screenJob.source = _source;
+        screenJob.waiting = true;
+        screenJob.running = false;
         screenLock.unlock();
         screenLock.notify();
 
@@ -981,6 +1151,7 @@ js::Value screenSize() {
     JSValue size = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, size, "width", JS_NewInt32(ctx, screen->width));
     JS_SetPropertyStr(ctx, size, "height", JS_NewInt32(ctx, screen->height));
+    JS_SetPropertyStr(ctx, size, "ppi", JS_NewInt32(ctx, screen->ppi));
     return js::Value(ctx, size);
 }
 

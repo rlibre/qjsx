@@ -824,6 +824,7 @@ static int js_proxy_get_own_property_names(JSContext *ctx,
 {
     JSProxyData *s;
     JSValue method, prop_array, val;
+    int64_t len64;
     uint32_t len, i, len2;
     JSPropertyEnum *tab, *tab2;
     JSAtom atom;
@@ -845,10 +846,19 @@ static int js_proxy_get_own_property_names(JSContext *ctx,
     len = 0;
     tab2 = NULL;
     len2 = 0;
-    if (js_get_length32(ctx, &len, prop_array))
+    /* qjsx: the length read on 64 bits and limited, the allocation checked:
+       a length of 2^29 + 1 wrapped the size around on a 32-bit device, then
+       the loop wrote past it (upstream e25861c and 2519774, issues #597 /
+       #535; engine change AB) */
+    if (js_get_length64(ctx, &len64, prop_array))
         goto fail;
+    if (len64 > INT32_MAX) {
+        JS_ThrowOutOfMemory(ctx);
+        goto fail;
+    }
+    len = len64;
     if (len > 0) {
-        tab = js_mallocz(ctx, sizeof(tab[0]) * len);
+        tab = js_mallocz_array(ctx, len, sizeof(tab[0]));
         if (!tab)
             goto fail;
     }

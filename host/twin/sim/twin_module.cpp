@@ -225,11 +225,12 @@ void spiAnswer(double request, js::Bytes bytes) {
 }
 
 /**
- * JS screenStart(width, height): makes the image of the display built into
- * the board (its part, when built); false if there is one of another size.
+ * JS screenStart(width, height, ppi): makes the image of the display built
+ * into the board (its part, when built), 'ppi' pixels per inch of its glass
+ * (0: unknown); false if there is one of another size.
  */
-bool screenStart(js::Range<int, 1, 4096> width, js::Range<int, 1, 4096> height) {
-    return twin::screenStart((int)width, (int)height);
+bool screenStart(js::Range<int, 1, 4096> width, js::Range<int, 1, 4096> height, js::Range<int, 0, 2000> ppi) {
+    return twin::screenStart((int)width, (int)height, (int)ppi);
 }
 
 /**

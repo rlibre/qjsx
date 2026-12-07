@@ -115,13 +115,28 @@ static JSValue js_bigint_valueOf(JSContext *ctx, JSValueConst this_val,
     return js_thisBigIntValue(ctx, this_val);
 }
 
+/* qjsx: BigInt.asUintN(bits, a) gave 'a' itself when 'a' is negative and
+   'bits' covers all its limbs (bits >= JS_SHORT_BIG_INT_BITS for a short one,
+   bits >= len * JS_LIMB_BITS for a long one): asUintN(64, -1n) was -1n
+   (upstream issue #557, same QuickJS 2026-06-04; on a 32-bit device, any
+   bits >= 32). Rewritten as the technique PrimJS described (its pull
+   request #462, Apache-2.0; no code taken): the value is unchanged only
+   when it already fits (asIntN, or a non-negative value for asUintN);
+   otherwise its limbs are sign-extended to the width, the top limb cut to
+   'bits' bits, and one more limb added: 0 for asUintN (a top bit set is not
+   a sign), the sign of the result for asIntN; then normalized. A width
+   past the largest BigInt is a RangeError (js_bigint_new). */
 static JSValue js_bigint_asUintN(JSContext *ctx,
                                   JSValueConst this_val,
                                   int argc, JSValueConst *argv, int asIntN)
 {
     uint64_t bits;
-    JSValue res, a;
-    
+    JSValue a;
+    JSBigIntBuf buf;
+    JSBigInt *p, *r;
+    js_limb_t sign_limb, v;
+    int len, shift, i, is_negative;
+
     if (JS_ToIndex(ctx, &bits, argv[0]))
         return JS_EXCEPTION;
     a = JS_ToBigInt(ctx, argv[1]);
@@ -129,53 +144,52 @@ static JSValue js_bigint_asUintN(JSContext *ctx,
         return JS_EXCEPTION;
     if (bits == 0) {
         JS_FreeValue(ctx, a);
-        res = __JS_NewShortBigInt(ctx, 0);
-    } else if (JS_VALUE_GET_TAG(a) == JS_TAG_SHORT_BIG_INT) {
-        /* fast case */
-        if (bits >= JS_SHORT_BIG_INT_BITS) {
-            res = a;
-        } else {
-            uint64_t v;
-            int shift;
-            shift = 64 - bits;
-            v = JS_VALUE_GET_SHORT_BIG_INT(a);
-            v = v << shift;
-            if (asIntN)
-                v = (int64_t)v >> shift;
-            else
-                v = v >> shift;
-            res = __JS_NewShortBigInt(ctx, v);
-        }
-    } else {
-        JSBigInt *r, *p = JS_VALUE_GET_PTR(a);
-        if (bits >= p->len * JS_LIMB_BITS) {
-            res = a;
-        } else {
-            int len, shift, i;
-            js_limb_t v;
-            len = (bits + JS_LIMB_BITS - 1) / JS_LIMB_BITS;
-            r = js_bigint_new(ctx, len);
-            if (!r) {
-                JS_FreeValue(ctx, a);
-                return JS_EXCEPTION;
-            }
-            r->len = len;
-            for(i = 0; i < len - 1; i++)
-                r->tab[i] = p->tab[i];
-            shift = (-bits) & (JS_LIMB_BITS - 1);
-            /* 0 <= shift <= JS_LIMB_BITS - 1 */
-            v = p->tab[len - 1] << shift;
-            if (asIntN)
-                v = (js_slimb_t)v >> shift;
-            else
-                v = v >> shift;
-            r->tab[len - 1] = v;
-            r = js_bigint_normalize(ctx, r);
-            JS_FreeValue(ctx, a);
-            res = JS_CompactBigInt(ctx, r);
-        }
+        return __JS_NewShortBigInt(ctx, 0);
     }
-    return res;
+
+    /* its limbs, a short one as a one-limb BigInt */
+    if (JS_VALUE_GET_TAG(a) == JS_TAG_SHORT_BIG_INT)
+        p = js_bigint_set_short(&buf, a);
+    else
+        p = JS_VALUE_GET_PTR(a);
+    is_negative = js_bigint_sign(p);
+
+    /* it fits already: as it is */
+    if (bits >= (uint64_t)p->len * JS_LIMB_BITS && (asIntN || !is_negative))
+        return a;
+
+    /* the limbs of the width, plus one for the sign of the result */
+    if (bits > (uint64_t)JS_BIGINT_MAX_SIZE * JS_LIMB_BITS) {
+        JS_FreeValue(ctx, a);
+        return JS_ThrowRangeError(ctx, "BigInt is too large to allocate");
+    }
+    len = (bits + JS_LIMB_BITS - 1) / JS_LIMB_BITS;
+    r = js_bigint_new(ctx, len + 1);
+    if (!r) {
+        JS_FreeValue(ctx, a);
+        return JS_EXCEPTION;
+    }
+
+    /* the value sign-extended to the width */
+    sign_limb = is_negative ? (js_limb_t)-1 : 0;
+    for(i = 0; i < len; i++)
+        r->tab[i] = i < p->len ? p->tab[i] : sign_limb;
+
+    /* the top limb cut to 'bits' bits (0 <= shift <= JS_LIMB_BITS - 1) */
+    shift = (-bits) & (JS_LIMB_BITS - 1);
+    v = r->tab[len - 1] << shift;
+    if (asIntN)
+        v = (js_slimb_t)v >> shift;
+    else
+        v = v >> shift;
+    r->tab[len - 1] = v;
+
+    /* the limb above: 0 (unsigned), or the sign of the top limb (signed) */
+    r->tab[len] = asIntN ? (js_limb_t)((js_slimb_t)v >> (JS_LIMB_BITS - 1)) : 0;
+
+    JS_FreeValue(ctx, a);
+    r = js_bigint_normalize(ctx, r);
+    return JS_CompactBigInt(ctx, r);
 }
 
 static const JSCFunctionListEntry js_bigint_funcs[] = {

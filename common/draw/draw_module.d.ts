@@ -154,10 +154,10 @@ declare module "sys/draw" {
 
     /**
      * The size of the display built into the board (the M5Stack Tab5's),
-     * as its panel scans it (rotation 0), in pixels; null on a board
-     * without one.
+     * as its panel scans it (rotation 0), in pixels, and the pixels per inch
+     * of its glass (`ppi`, 0: unknown); null on a board without one.
      */
-    export function screenSize(): DrawImageSize | null;
+    export function screenSize(): (DrawImageSize & { ppi: number }) | null;
 
     /**
      * The display built into the board (the M5Stack Tab5's): its panel
@@ -165,28 +165,33 @@ declare module "sys/draw" {
      */
     export class Screen {
         /**
-         * Takes the display built into the board.
+         * Takes the display built into the board, its video on `images`
+         * images (1 or 2, default 1; 2: the image shown is never the one
+         * drawn, no tearing; a change starts the video again, black).
          *
-         * @throws an `Error` with code `"ENODEV"` on a board without one.
+         * @throws an `Error` with code `"ENODEV"` on a board without one,
+         *     `"ENOMEM"` when it cannot hold two images (it keeps one); a
+         *     `RangeError` for another number.
          */
-        constructor();
+        constructor(images?: 1 | 2);
 
         /**
-         * Draws the area (x, y, width, height) of the drawing, turned by
-         * `rotation` (0, 90, 180 or 270 degrees clockwise), into the image
-         * of the display, a band of `bandRows` rows at a time, on a task of
-         * its own (the JS thread goes on). The area must lie on the screen
-         * as the drawing sees it. The other arguments are those of
-         * {@link show}; the items are copied at once, the font and image
+         * Draws the areas of the drawing (`areas`: x, y, width, height of
+         * each, 1 to 8 of them), turned by `rotation` (0, 90, 180 or 270
+         * degrees clockwise), into the image of the display, a band of
+         * `bandRows` rows at a time, on a task of its own (the JS thread
+         * goes on), then makes them visible at once. Each area must lie on
+         * the screen as the drawing sees it. The other arguments are those
+         * of {@link show}; the items are copied at once, the font and image
          * files are read until the promise settles.
          *
-         * @returns a promise resolved once the screen shows the area.
+         * @returns a promise resolved once the screen shows the areas.
          * @throws an `Error` with code `"EBADF"` (closed) or `"EBUSY"` (a
          *     frame is still being drawn); a `RangeError` for another
          *     rotation; the errors of {@link show} for the list, the fonts
          *     and the images.
          */
-        show(items: Int16Array, count: number, x: number, y: number, width: number, height: number, background: number, bandRows: number, fonts: readonly Uint8Array[] | undefined, images: readonly Uint8Array[] | undefined, rotation: number): Promise<void>;
+        show(items: Int16Array, count: number, areas: Int32Array, background: number, bandRows: number, fonts: readonly Uint8Array[] | undefined, images: readonly Uint8Array[] | undefined, rotation: number): Promise<void>;
 
         /**
          * Lets the display go (a frame being drawn is finished first, its

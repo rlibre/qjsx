@@ -162,6 +162,29 @@ declare module "stdlib/touch" {
 
         /** The controller's y mirrored (after `swapXY`). Default false. */
         mirrorY?: boolean;
+
+        /**
+         * The correction of a touch panel that reports its points shifted
+         * or stretched (see {@link Touch.calibration}). Not given: the
+         * `calibration` of the board's touch part of this type and address
+         * in its description (`device/board` `description()`), else none;
+         * `null`: none.
+         */
+        calibration?: TouchCalibration | null;
+    }
+
+    /**
+     * The correction of the points of a touch panel, in pixels of the panel
+     * at rotation 0 (the same whatever the display's rotation): `x * scaleX
+     * + offsetX`, `y * scaleY + offsetY`, applied before the points are kept
+     * within the panel. A property left out keeps its neutral value (scale
+     * 1, offset 0).
+     */
+    export interface TouchCalibration {
+        scaleX?: number;
+        offsetX?: number;
+        scaleY?: number;
+        offsetY?: number;
     }
 
     /**
@@ -216,6 +239,20 @@ declare module "stdlib/touch" {
 
         /** How the screen is turned, clockwise, in degrees. */
         readonly rotation: number;
+
+        /**
+         * The correction of the points (a copy; `null`: none), set at once
+         * by assigning it: for a touch panel that reports its points shifted
+         * or stretched. Its values are measured with the correction removed
+         * (`null`) and the display at rotation 0: the point reported at two
+         * places of the screen at least on each axis, then `scale = (shown1
+         * - shown2) / (reported1 - reported2)`, `offset = shown1 - reported1
+         * * scale`. A board whose panel needs one gives it in its
+         * description (`"calibration"` of its touch part).
+         *
+         * @throws `TypeError` (assigned) when a value is not a finite number.
+         */
+        calibration: TouchCalibration | null;
 
         /**
          * Calls `callback()` when a finger comes or goes, or moves by

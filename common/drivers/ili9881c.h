@@ -45,6 +45,12 @@ extern const Panel WAVESHARE_7_DSI_TOUCH_A;
 typedef bool SendCommand(uint8_t command, const uint8_t *data, size_t size);
 
 /**
+ * Resets the controller by a command (MIPI DCS software reset), then waits
+ * for it (120 ms). False when the command could not be sent.
+ */
+bool reset(SendCommand *send);
+
+/**
  * Sets up a controller just reset: the table of 'panel', then 16 bits per
  * pixel, out of sleep, the display on. Blocks about 150 ms (the waits of
  * the controller). False when a command could not be sent.

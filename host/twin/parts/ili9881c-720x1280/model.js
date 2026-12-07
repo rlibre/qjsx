@@ -44,8 +44,9 @@ export default class Ili9881c extends Part {
     constructor(config, board) {
         super(config, board);
 
-        // the image, and the areas the program makes visible
-        this._screen = board.screen(WIDTH, HEIGHT);
+        // the image (with the density of the board's glass, "ppi" of the
+        // part), and the areas the program makes visible
+        this._screen = board.screen(WIDTH, HEIGHT, config.ppi ?? 0);
         this._screen.onFlush(area => this._onFlush(area));
 
         // the backlight pin: its PWM gives the brightness

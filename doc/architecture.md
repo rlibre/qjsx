@@ -1127,11 +1127,17 @@ a script started without a build. The files they import as bytes are embedded to
    - a name used is its declaration, or an import: then the export of the other module,
      followed through re-exports and `export * from`; `import * as ns` uses every export
      of the module;
+   - an import names an export the other module must still have when the program
+     starts: a name of an import clause (`import { a, b }`) the module does not use is
+     left out with the declarations; a default import, which cannot be left out
+     without breaking the syntax, keeps the export it names; an unused `import * as`
+     needs none;
    - a module with a direct `eval` keeps everything;
    - a top-level declaration is only reachable by its name written in the code (a module
      does not put its names on `globalThis`): a function held by an object is named by
      it, so `x["name"]()` never reaches a declaration left out.
-   What is unused (and the names of export clauses nothing imports) is replaced by
+   What is unused (and the names of export clauses nothing imports, of import clauses
+   the module does not use, each with its comma) is replaced by
    spaces, line ends kept, and the module is compiled again: positions are unchanged, the
    package keeps the original source, which the debugger shows (a breakpoint in a
    declaration left out slides to the next statement). The build prints what it left out
@@ -1836,6 +1842,119 @@ touch.onChange(() => {                       // a finger came, went, or moved by
   `panel.read(scratch)` instead of an I2C transfer; rate, threshold, coordinates and
   `points` are the same code.
 - **Twin**: the parts `ft6336` and `gt911` (see 6.6).
+
+**`stdlib/ui`** (2026-12-07; design agreed with the user the same day, TODO.md "Framework
+d'interface"; tried in the twin of the Open Nextion 3.5 and on the board): a user
+interface framework in JS (`lib/stdlib/src/ui.js`) over `stdlib/display` and
+`stdlib/touch`, which it receives (it imports neither: only `stdlib/scroll` for
+`Momentum` and its two icon fonts). The ideas come from LVGL (persistent objects, parts
+and states, styles resolved on a change of state), the names from the web and React
+Native; no code of them.
+
+- **Tree and pages**: `Component` (box, children, states as bits: active 1, checked 2,
+  disabled 4), `VBox` / `HBox`, `Label`, `Button`, `Switch` / `Checkbox` (a private
+  `Toggle`), `Slider`, `List` (rows drawn from data, no component per row), `Image`,
+  `Tabs` (a bar drawn by itself, the chosen content its only child, made by a function
+  when chosen and freed when another is), `Canvas`, `AppBar` (an `HBox`: back `Button`
+  of class `text`, title `Label` with `flex: 1`, actions). `Ui` keeps a stack of pages
+  (`show`, `push`, `pop`); a covered page is detached (`_ui` null: it invalidates
+  nothing); a page given as a function is made again each time it is shown. One `Ui` per
+  `Display` (a WeakSet).
+- **Styles**: rules `{ type, classes, states, part, props, order }` parsed from selectors
+  `Type.class:state::part:state` (the states before and after the part add up). The
+  theme indexes them by type name; a component takes those of the names of its class
+  chain (`constructor.name` up to `Component`: a subclass takes its parent's styles) and
+  its local rules (`addStyle`, then the `style` option, always last). Resolution: the
+  defaults, the `static defaults` of the classes (base first: `HBox` row), the rules that
+  apply sorted by (number of states, order), color roles (strings) turned into colors,
+  `color` / `font` inherited (a part from its component's main part, the main part from
+  the parent's, the root from the theme), the padding as four sides and the insets
+  (padding + border). Cached per (part, states), dropped for the subtree when a state, a
+  class or a rule changes, and for everything when the theme's `version` changes. The
+  theme describes its styles by component NAME, so importing it pulls no class (pruning
+  of unused declarations, 4.5).
+- **Layout**: one pass from the page at each image that needs it; `_measure` (kept for the
+  pass and the room given) then `_layout`. Flexbox: lines (`flexWrap`), lengths (a `flex`
+  child from 0, the room left shared by flex, rounded so that the shares add up; no
+  shrink), `justifyContent`, `alignItems` / `alignSelf` (stretch unless sized that way),
+  `position: "absolute"` in the box without border, percentages of the parent's content.
+  A box that changes adds its former and its new place to the areas to draw.
+- **Scrolling**: a container with `overflowX / Y: "scroll"` has a content size (from its
+  layout; a `List`'s from its rows); `scrollTo` moves the boxes of its subtree
+  (`_shiftBoxes`, no layout) and draws its box again; a later layout places the children
+  moved by the scroll. Scroll bars (part `scrollbar`) only while a finger or a momentum
+  moves it.
+- **Finger**: at the press, the deepest shown component under it (a component that clips
+  hides its children outside it), then the first of it and its parents, enabled, whose
+  `onPointerDown(event)` returns true takes it (by default: one with `onClick`, state
+  active). `touchAction: "none"` (the theme's `Slider`) keeps it at once; otherwise past 8
+  pixels the first of the target and its parents that can scroll in the main direction
+  of the move takes it (`onPointerCancel` to the owner) and follows it; `Momentum` of
+  `stdlib/scroll` when it lifts fast. A press that stops a momentum goes to nobody (no
+  click). Events `{ target, offsetX, offsetY, clientX, clientY }`.
+- **Images**: an image only when something changed, at most `maxFps` (30) a second;
+  animations (`_animate`, `_tick(now)`: the knob of a `Switch` slides in 120 ms); the
+  layout when asked; the changed areas merged (overlapping, or a union at most 1.25 times
+  their surfaces; at most 4, the two that grow the least merged beyond); for each area the
+  components that meet it are added to the display list (a clip command only when it
+  differs; a component that clips cuts its children to its inner box), then `await
+  show(area)`; refused (another image going out): the list cleared, the area kept for the
+  next image. A full list is told once on the console.
+- **Drawing**: `draw(ctx)` of each component with a `Painter` made once: `display`,
+  `box`, `style(part, states)`, `fillBox` (background with rounded corners, border inside
+  by `roundRect`), `text`, `textWidth` (cached, 256 entries: a native call each),
+  `textTop` (capitals centered), `icon` / `iconWidth` (the icon font closest to the size
+  of the style's font), `clip`. A `Canvas` sets the origin of the display to its inner
+  box; a curve goes in one `Display.polyline()` (command `KIND_POLYLINE` 7 of `sys/draw`:
+  offset, number of points, then x, y of each, 2 items a point against 6 per line).
+- **Density** (user, 2026-12-07: the switches of the Tab5, 3.8 mm high, could not be
+  touched): the default theme is a function `styles(scale)` called ONCE when the Ui starts
+  (`Theme._prepare(display.ppi)`), its sizes in points of 1/160 inch multiplied by `scale
+  = ppi / 160` (the theme's `ppi`, else `Display.ppi`, else 160); its rules come before
+  every rule of the program (order from `-MAX_SAFE_INTEGER`). The drag threshold and the
+  scroll bars are scaled the same way; a program's sizes stay pixels. No work per image.
+  `Display.ppi`: option `ppi`, else the board's display built in (`board::Screen.ppi`:
+  Tab5 294, Waveshare 210; the twin of the Tab5 has it from `"ppi"` of its screen part),
+  else `TYPES` (st7796: 165, a 3.5" glass), else 160.
+- **Each component cut to its own box** (user, 2026-12-07: a value too wide for its label
+  left pieces of the old text on the buttons beside it, which nothing erased): the
+  painter sets the clip to the component's box (inside its parent's limit) before its
+  `draw()`; the Slider's travel keeps the pressed thumb (larger) inside its box.
+- **No layout for a content of the same size** (2026-12-07): a text or an icon that
+  changes calls `_contentChanged()`, which measures the component again in the room
+  of the last layout; the same size only draws it again. Measured on the Open Nextion
+  with a thermostat demo whose slider moves (its value in a Label): 173 -> 83 ms an
+  image, the JS besides drawing 110 -> 27 ms (a layout of the page at each new text).
+  `Component.invalidate(area)` draws again only a part of a large component.
+- **Two images** (user, 2026-12-07: tearing seen on the Tab5, vertical lines on the knob
+  of a gauge and on large digits): with one frame buffer the DSI DMA scans the image while
+  the render task writes it (and the cache writes it back in any order). `new
+  Display({ type: "builtin", buffers: 2 })` -> `new Screen(2)` -> `board::setScreenImages`
+  -> `dsiscreen::setImages`, which starts the WHOLE link again as at power on:
+  `hal::dsi::close()` (video, command channel, bus deleted; the PHY regulator kept),
+  `open()` (making the bus resets the DSI peripheral), the controller reset by command
+  (`ili9881c::reset`, 0x01) and set up again, `startVideo(2)` (`num_fbs` 2), about 300 ms
+  black. Stopping the video alone (deleting the DPI panel) cut the DMA and the DSI bridge
+  in the middle of a frame: an "underrun" printed at each start of a program, and the
+  panel showed every later image shifted by about 50 pixels (user, 2026-12-07; esp_lcd
+  says an underrun cannot be recovered). Each
+  `Screen.show` takes several areas (Int32Array, at most 8) and ends with ONE
+  `hal::dsi::present`: the areas written back, the image drawn chosen for the next frame
+  (`esp_lcd_panel_draw_bitmap` with a pointer into a frame buffer copies nothing),
+  `on_frame_buf_complete` waited for (an interrupt in IRAM, at most a frame), then the
+  areas copied into the other image, which becomes the one drawn into
+  (`ports/esp32/main/dsi_screen.h`, shared by the two P4 boards). The Ui paints all its
+  areas in one list (a component that meets none is skipped) and shows them in one
+  `display.show(areas)`: one wait per image, not per area. An SPI display shows the areas
+  one after the other (its controller has its own memory).
+- **Icons**: Phosphor 2.1.2 bold (MIT), 10 icons, 4 bits, `ui-icons16.bin` (744 bytes)
+  and `ui-icons24.bin` (1412 bytes) made by `tools/fonts/make-stdlib-fonts.sh`.
+- **Measured** on the Open Nextion 3.5 (ESP32-S3, PSRAM; demo `temp/onx35/uitest`): JS
+  thread about 3 % at rest (the touch polled), JS heap 360 to 390 KB with the demo's
+  three tabs (195 KB for the hand-drawn settings demo of `stdlib/scroll`): a board
+  without PSRAM is still to measure. Its bytecode is 36 KB, read in place.
+- **Tests**: `tests/ui.test.js` (82 checks, a display and a touch played in JS), the
+  polyline in `tests/clip.test.js`; guide `doc/jsmanual/.../guides/ui.md`.
 
 **`device/serial` on the UARTs of a board** (2026-11-12; design agreed with the user, built
 for the ESP32 and the twin; not tried on a board, nothing wired; RP2350 later):

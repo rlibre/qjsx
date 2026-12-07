@@ -1320,6 +1320,11 @@ static int re_emit_string_list(REParseState *s, const REStringList *sl)
             }
             if (!is_last) {
                 last_match_pos = re_emit_op_u32(s, REOP_goto, last_match_pos);
+                /* qjsx: checked before the patch (see re_parse_disjunction) */
+                if (dbuf_error(&s->byte_code)) {
+                    lre_realloc(s->opaque, tab, 0);
+                    return re_parse_out_of_memory(s);
+                }
                 put_u32(s->byte_code.buf + split_pos, s->byte_code.size - (split_pos + 4));
             }
         }
@@ -1334,6 +1339,11 @@ static int re_emit_string_list(REParseState *s, const REStringList *sl)
             if (re_emit_range(s, &sl->cr)) {
                 lre_realloc(s->opaque, tab, 0);
                 return -1;
+            }
+            /* qjsx: checked before the patches (see re_parse_disjunction) */
+            if (dbuf_error(&s->byte_code)) {
+                lre_realloc(s->opaque, tab, 0);
+                return re_parse_out_of_memory(s);
             }
             if (!is_last)
                 put_u32(s->byte_code.buf + split_pos, s->byte_code.size - (split_pos + 4));
@@ -2262,6 +2272,9 @@ static int re_parse_term(REParseState *s, BOOL is_backward_dir)
                    running the atom after the first quant_min times,
                    then there is no match. We remove this test when we
                    are sure the atom always advances the position. */
+                /* qjsx: not a cut atom (see re_parse_disjunction) */
+                if (dbuf_error(&s->byte_code))
+                    goto out_of_memory;
                 add_zero_advance_check =
                     re_need_check_adv_and_capture_init(&need_capture_init,
                                                        s->byte_code.buf + last_atom_start,
@@ -2431,6 +2444,15 @@ static int re_parse_disjunction(REParseState *s, BOOL is_backward_dir)
         
         if (re_parse_alternative(s, is_backward_dir))
             return -1;
+
+        /* qjsx: out of memory, an emit writes nothing and returns the end of the
+           code as the position of its operand: a patch there wrote up to 4 bytes
+           past the buffer, a scan read a cut instruction. The code buffer is
+           checked before each patch and scan (an out-of-bounds write found by
+           PrimJS, pull request #521; technique only, no code taken; engine change
+           AB) */
+        if (dbuf_error(&s->byte_code))
+            return re_parse_out_of_memory(s);
 
         /* patch the goto */
         len = s->byte_code.size - (pos + 4);

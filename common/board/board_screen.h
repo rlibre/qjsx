@@ -20,9 +20,11 @@ namespace board {
 // The image of the display, as the panel scans it (its own orientation:
 // stdlib/display turns the drawing).
 struct Screen {
-    uint16_t *pixels;              // row by row, 16 bits a pixel (5 red, 6 green, 5 blue), the chip's byte order
+    uint16_t *pixels;              // the image to draw into: row by row, 16 bits a pixel (5 red, 6 green,
+                                   // 5 blue), the chip's byte order; changes after each flush with two images
     int       width;               // pixels of a row
     int       height;              // rows
+    int       ppi;                 // pixels per inch of the glass (stdlib/ui sizes its controls by it); 0: unknown
 };
 
 /**
@@ -49,10 +51,22 @@ struct ScreenArea {
 };
 
 /**
- * Makes 'area' of the image, just written, visible to the video (the rows it
- * covers, or exactly the area: the board's choice).
+ * Makes the 'count' areas of the image, just written, visible to the video
+ * (the rows they cover, or exactly the areas: the board's choice). With two
+ * images, at once, after one wait for the start of a frame (no tearing);
+ * screen()->pixels is then the other image. Called by one task at a time.
  */
-void flushScreen(ScreenArea area);
+void flushScreen(const ScreenArea *areas, int count);
+
+/**
+ * Sets the number of images of the video, 1 or 2 (stdlib/display option
+ * 'buffers', 2026-12-07): with 2 the image shown is never the one being
+ * drawn (no tearing), at the cost of a second image in memory. A change
+ * starts the video again, black. Never while a frame is drawn. False when
+ * the board cannot (no memory: it keeps one image; a board without such a
+ * choice keeps what it has).
+ */
+bool setScreenImages(int count);
 
 // ### The touch panel of the display, read by the system #####################
 // (2026-11-18, first the STM32MP157-DK2 under Linux: its kernel driver reads

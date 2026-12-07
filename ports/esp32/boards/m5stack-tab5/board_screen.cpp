@@ -22,6 +22,7 @@
 
 #include <stdio.h>
 
+#include "dsi_screen.h"
 #include "hal_dsi.h"
 #include "hal_gpio.h"
 #include "hal_i2c.h"
@@ -53,6 +54,9 @@ const int RESET_PULSE_MS = 10;
 const int AFTER_RESET_MS = 120;
 
 // The link and the video of the panel.
+// Pixels per inch of the glass: 5" for 720 x 1280 (1469 pixels of diagonal).
+const int PANEL_PPI = 294;
+
 const hal::dsi::Settings PANEL = {
     2,                             // lanes
     730,                           // Mb/s a lane
@@ -113,6 +117,15 @@ bool resetPanel() {
     return true;
 }
 
+/**
+ * Resets the controller by a command and sets it up (the link just opened):
+ * its reset pin is on the system I2C bus, which a program may hold.
+ */
+bool startController() {
+    return drivers::ili9881c::reset(&hal::dsi::command)
+           && drivers::ili9881c::start(&drivers::ili9881c::M5STACK_TAB5, &hal::dsi::command);
+}
+
 } // namespace
 
 bool startScreen() {
@@ -126,12 +139,12 @@ bool startScreen() {
     }
 
     // the video, from its image
-    uint16_t *pixels = hal::dsi::startVideo();
+    uint16_t *pixels = hal::dsi::startVideo(1) ? hal::dsi::drawImage() : nullptr;
     if (pixels == nullptr) {
         return false;
     }
 
-    started = Screen{ pixels, PANEL.width, PANEL.height };
+    started = Screen{ pixels, PANEL.width, PANEL.height, PANEL_PPI };
     isStarted = true;
     return true;
 }
@@ -153,11 +166,12 @@ int touchRead(TouchPoint *, int) {
     return -1;
 }
 
-void flushScreen(ScreenArea area) {
-    // the whole rows of the area: the cache is written back by lines, a
-    // row is contiguous
-    uint16_t *first = started.pixels + (size_t)area.y * (size_t)started.width;
-    hal::dsi::flush(first, (size_t)area.height * (size_t)started.width * sizeof(uint16_t));
+void flushScreen(const ScreenArea *areas, int count) {
+    dsiscreen::flush(&started, areas, count);
+}
+
+bool setScreenImages(int count) {
+    return dsiscreen::setImages(&started, &PANEL, &startController, count);
 }
 
 } // namespace board

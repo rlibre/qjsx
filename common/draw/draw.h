@@ -61,6 +61,9 @@ const int16_t KIND_IMAGE = 5;        // x0, y0: its top left pixel; x1: image in
 const int16_t KIND_CLIP = 6;         // the commands after it draw only in the rectangle x0, y0 (its first
                                      // pixel), x1, y1 (its width and height); a width below 0: everywhere
                                      // again; pixel unused
+const int16_t KIND_POLYLINE = 7;     // x0, y0: added to each point (the origin); x1: its number of points;
+                                     // y1 unused; then 2 items per point, x and y: lines from each point to
+                                     // the next, one pixel thick (one point: that pixel)
 
 // Items an arc and a rounded rectangle take after their command.
 const int ARC_EXTRA_ITEMS = 2;
@@ -100,6 +103,13 @@ void fillRect(const Target *target, int x, int y, int width, int height, uint16_
  * what is outside the target is not drawn.
  */
 void line(const Target *target, int x0, int y0, int x1, int y1, uint16_t pixel);
+
+/**
+ * Draws lines from each of 'count' points to the next, one pixel thick (one
+ * point: that pixel). 'points' holds x, y of each point, moved by (offsetX,
+ * offsetY). What is outside the target is not drawn.
+ */
+void polyline(const Target *target, int offsetX, int offsetY, const int16_t *points, int count, uint16_t pixel);
 
 /**
  * Draws a line of text with 'font', the top left of its line at (x, y):

@@ -18,7 +18,12 @@
 //     USB connector at the bottom, as the WT32-SC01's);
 //   - the interrupt pin, when wired, low while a finger is on the screen (its
 //     "polling" mode, the chip's default), let go otherwise (the board's
-//     pull-up).
+//     pull-up);
+//   - "calibration" { scaleX, offsetX, scaleY, offsetY } in its config (the
+//     correction the board's touch panel needs, which stdlib/touch applies):
+//     the chip reports what such a panel reports, the correction undone
+//     ((glass - offset) / scale, kept within the glass: the Open Nextion's
+//     reaches neither side), so that the twin behaves as the board.
 //
 //   { "id": "touch", "model": "ft6336", "label": "Touch", "i2c": { "sda": 18, "scl": 19 },
 //     "address": "0x38", "interrupt": 39, "screen": "screen" }
@@ -79,6 +84,7 @@ export default class Ft6336 extends Part {
 
         this._pressed = false;
         this._x = 0;
+        this._reportedX = 0;            // the x the chip reported last (its "up" event keeps it)
         this._y = 0;
         this._publishState();
     }
@@ -92,7 +98,7 @@ export default class Ft6336 extends Part {
             case "move": {
                 const isPoint = typeof args === "object" && args !== null && Number.isFinite(args.x) && Number.isFinite(args.y);
                 if (isPoint) {
-                    this._touch(action === "press" || !this._pressed ? EVENT_DOWN : EVENT_CONTACT, args.x, args.y);
+                    this._touch(action === "press" || !this._pressed ? EVENT_DOWN : EVENT_CONTACT, args);
                 }
                 break;
             }
@@ -104,22 +110,39 @@ export default class Ft6336 extends Part {
     }
 
     /**
-     * A finger at (x, y): one point in the registers, the interrupt low.
+     * What the chip reports for a finger at 'glass' (pixels of the glass on
+     * 'size' pixels): the same, or with the board's calibration undone.
      */
-    _touch(event, x, y) {
-        // the point, its coordinates on 12 bits
-        this._x = Math.max(0, Math.min(MOST_COORDINATE, Math.round(x)));
-        this._y = Math.max(0, Math.min(MOST_COORDINATE, Math.round(y)));
+    _reported(glass, size, scale = 1, offset = 0) {
+        const most = Number.isFinite(size) ? size - 1 : MOST_COORDINATE;
+        const reported = (glass - offset) / scale;
+        return Math.max(0, Math.min(most, Math.round(reported)));
+    }
+
+    /**
+     * A finger at 'point' { x, y, width, height } of the glass: one point in
+     * the registers, the interrupt low.
+     */
+    _touch(event, point) {
+        // where it is, and what the chip reports there (12 bits)
+        this._x = Math.round(point.x);
+        this._y = Math.round(point.y);
+        const calibration = this.config.calibration ?? {};
+        const x = this._reported(point.x, point.width, calibration.scaleX, calibration.offsetX);
+        const y = this._reported(point.y, point.height, calibration.scaleY, calibration.offsetY);
+
+        // the point
         this._pressed = true;
         this._registers.set(REG_POINTS, 1);
         this._registers.set(REG_POINT_1, [
-            (event << 6) | (this._x >> 8),
-            this._x & 0xff,
-            (FINGER_ID << 4) | (this._y >> 8),
-            this._y & 0xff,
+            (event << 6) | (x >> 8),
+            x & 0xff,
+            (FINGER_ID << 4) | (y >> 8),
+            y & 0xff,
             WEIGHT,
             0,
         ]);
+        this._reportedX = x;
 
         // the program told: the interrupt low while touched
         this._interrupt?.drive(0);
@@ -136,7 +159,7 @@ export default class Ft6336 extends Part {
 
         this._pressed = false;
         this._registers.set(REG_POINTS, 0);
-        this._registers.set(REG_POINT_1, (EVENT_UP << 6) | (this._x >> 8));
+        this._registers.set(REG_POINT_1, (EVENT_UP << 6) | (this._reportedX >> 8));
         this._interrupt?.drive(null);
         this._publishState();
     }

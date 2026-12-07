@@ -457,6 +457,11 @@ static __exception int js_parse_import(JSParseState *s)
                     goto fail;
                 JS_FreeAtom(ctx, local_name);
                 JS_FreeAtom(ctx, import_name);
+                /* qjsx: its text, with the comma that follows it if any, for
+                   the outline (engine change W) */
+                if (js_outline_import_range(s, m->import_entries_count - 1, name_ptr,
+                                            s->token.val == ',' ? s->token.ptr + 1 : s->last_ptr))
+                    return -1;
                 if (s->token.val != ',')
                     break;
                 if (next_token(s))

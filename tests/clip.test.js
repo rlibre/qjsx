@@ -9,7 +9,9 @@
 // KIND_CLIP, through the module draw_test): each kind of drawing, cut to a
 // rectangle, gives inside it the same pixels as drawn whole, and the
 // background outside (a wrong row length in memory would shift the rows);
-// a clip across the edge of a band, outside it, and lifted again.
+// a clip across the edge of a band, outside it, and lifted again. Also the
+// polyline (KIND_POLYLINE): the pixels of its lines, its offset, one point,
+// the command after it read at the right place.
 // Run with: bin/Debug/qjsx-tests run -A tests/clip.test.js
 import { encodeImage } from "qjsx:image";
 import { renderList } from "draw_test";
@@ -22,6 +24,7 @@ const ARC = 3;
 const ROUND_RECT = 4;
 const IMAGE = 5;
 const CLIP = 6;
+const POLYLINE = 7;
 
 const WIDTH = 40;
 const HEIGHT = 30;
@@ -49,6 +52,7 @@ const DRAWINGS = {
     "a filled rounded rectangle": [ROUND_RECT, RED, 2, 3, 34, 22, 6, 0],
     "a rounded outline": [ROUND_RECT, RED, 2, 3, 34, 22, 6, 3],
     "an image": [IMAGE, 0, 10, 8, 0, 0],
+    "a polyline": [POLYLINE, RED, 1, 2, 4, 0, 0, 0, 30, 5, 10, 25, 38, 27],
 };
 
 // The pixel at (x, y) of rendered bytes, as its 16 bits.
@@ -124,6 +128,24 @@ for (const [name, drawing] of Object.entries(DRAWINGS)) {
     ]);
     check(pixelAt(bytes, WIDTH, 5, 5) === BACKGROUND && pixelAt(bytes, WIDTH, 25, 25) === RED,
         "a second clip replaces the first");
+}
+
+// 5. a polyline: the pixels of a line() from each point to the next, moved
+// by its offset; one point is its pixel; the command after its points is
+// read at the right place
+{
+    const points = [0, 0, 30, 5, 10, 25, 38, 27];
+    const lines = [];
+    for (let at = 2; at < points.length; at += 2) {
+        lines.push([LINE, RED, points[at - 2] + 1, points[at - 1] + 2, points[at] + 1, points[at + 1] + 2]);
+    }
+    const byLines = render(lines);
+    const byPolyline = render([[POLYLINE, RED, 1, 2, 4, 0, ...points]]);
+    check(isCutTo(byLines, byPolyline, 0, 0, WIDTH, HEIGHT), "a polyline: the pixels of its lines, moved by its offset");
+
+    const single = render([[POLYLINE, RED, 5, 6, 1, 0, 3, 4], [FILL_RECT, BLUE, 30, 20, 2, 2]]);
+    check(pixelAt(single, WIDTH, 8, 10) === RED, "a polyline of one point: its pixel");
+    check(pixelAt(single, WIDTH, 31, 21) === BLUE, "the command after a polyline is read after its points");
 }
 
 report("clip");

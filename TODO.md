@@ -6,7 +6,37 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
 
 ## Où on en est
 
-- Derniers travaux (18/11, soir) : **carte sous Linux**, la STM32MP157-DK2 (OpenSTLinux,
+- (07/12, soir) : **changement moteur AB**, 21 corrections reprises de QuickJS amont
+  et de PrimJS (`doc/engine-changes.md` AB) ; l'itérateur d'un tableau dense lu
+  directement (`for...of` −40 %) ; `BigInt.asUintN` (AA) ; `doc/upstream-watch.md` ;
+  `device/board` `description()` ; `stdlib/touch` `calibration` ; démos `demos/`
+  (calculatrice de la Tab5, thermostat de l'Open Nextion). Reste : AB sur une carte.
+- Derniers travaux (07/12) : **`stdlib/ui` écrit et essayé** (jumeau de l'Open Nextion
+  et la carte, démo `temp/onx35/uitest` ; `tests/ui.test.js` 82 contrôles ; guide
+  `guides/ui.md` du manuel ; `doc/architecture.md` 5.4). **`Display.polyline()`**
+  (commande `KIND_POLYLINE` 7 de `sys/draw`, firmware de l'Open Nextion reflashé ;
+  `tests/clip.test.js` 15). `Display.rect()` tient compte de l'origine. Outil d'essai
+  `temp/onx35/twinshot.js` : captures PNG de l'écran du jumeau et doigts joués, sans
+  navigateur. Choix validés par l'utilisateur : `onChange(valeur, composant)`,
+  `List.onClick(e)` avec `e.index` / `e.item`, `textAlign`, option `children`, `Canvas`
+  `draw(ctx, width, height)` en coordonnées locales. Corrigé le même jour : l'élagage
+  du build cassait un nom importé et non utilisé (`doc/history.md` 07/12 ; complément
+  du changement W du moteur). Les tests d'origine du moteur tournent de nouveau
+  (`C:\temp\qjs-engine-test` reconfiguré, lien avec `LDFLAGS=-static`).
+- (05/12) : version 0.3.2 en cours. Neuvième carte, l'**ITEAD Open Nextion 3.5**
+  (ESP32-S3, ST7796 + CST826 lu comme un FT6336, COM38) et son jumeau ;
+  **`stdlib/scroll`** (`ScrollView` avec élan, `Display.setOrigin` / `setClip`) ;
+  tactile sondé à 10 lectures / s au repos ; conversions de nombres de jsbind lisant le
+  tag directement.
+- (01/12) : **release 0.3.1** ; outil Linux x86-64 et Arm 64 bits construit et testé
+  là-bas ; **ESP32-C6**, première puce à un cœur (carte du client, hors git) et son
+  jumeau ; nombre de bus I2C et de canaux RMT donnés par la carte dans le jumeau.
+- (19/11) : **release 0.3.0** (première, pour testeurs : flux de release GitHub par tag,
+  mentions des licences, outil Windows en UCRT64 + gcc 16.2, `tools/release.sh`,
+  CHANGELOG.md) ; **`qjsx flash`** (flasheur ESP32 en JS, `serial.setSignals` /
+  `setBaudRate`) ; `platform::Signal` réveille tous les fils (blocage I2C corrigé) ;
+  cartes sous Linux (DRM, tactile du noyau) ; kit Waveshare ESP32-P4 7" ; `capHeight`.
+- (18/11, soir) : **carte sous Linux**, la STM32MP157-DK2 (OpenSTLinux,
   armv7l). Pas de firmware : l'outil `qjsx` compilé en croisé (`premake5 ... --cross=linux-arm`,
   `bin/linux-arm/Release/qjsx`, statique) y tourne en `qjsx agent --screen /dev/dri/card0
   --touch /dev/input/event1` : écran par DRM, tactile du noyau, `Display` et `Touch` de
@@ -84,6 +114,14 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
 
 ## Moteur et vitesse
 
+- [ ] **Veille des corrections de QuickJS et de ses forks** (utilisateur, 07/12) : de
+      temps en temps (tous les quelques mois, avant une release), selon
+      `doc/upstream-watch.md` ; le journal des revues est à la fin de ce fichier.
+      Revue du 07/12 faite (changements AA et AB, amont jusqu'au 28/11/2026, PrimJS
+      jusqu'à #581). Reste d'AB : `tests/upstream.test.js` sur une carte (Open Nextion,
+      firmware à recompiler et flasher : cas de 2^29 + 1 éléments), puis reflasher les
+      cartes à écran (la Tab5 n'a ni AA ni AB). Écartées « pour plus tard » : n° 11, 20,
+      24-29 de la liste du 07/12 (leurs intitulés n'ont pas été gardés).
 - [ ] **jsbind, chemin d'un appel sans `thread_local`** (≈ 5 accès par appel, coûteux sur
       la Teensy), valeur empruntée pour les arguments `js::Value` ; mesuré
       (`temp/bindbench`), pas fait. Autres pistes vues sur `device/gpio` (`write` 2,6 µs
@@ -160,6 +198,54 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
       une livraison (à vérifier sur le firmware actuel).
 
 ## Outil, paquets et bibliothèques
+
+- [ ] **Modules natifs chargeables** (utilisateur, 07/12 ; discuté, rien de fait, à
+      concevoir avant tout code). Idée : le firmware de base ne contient rien de l'écran ;
+      quand un programme en a besoin, on ajoute le code C (pilote, `sys/draw`...).
+      - **Buts (tous, utilisateur)** : moins de firmwares à construire et livrer (un par
+        puce + des modules par écran / carte, au lieu d'un par carte), de la flash et de
+        la RAM gagnées sur les cartes qui n'en ont pas besoin, et des modules C écrits
+        par les utilisateurs.
+      - **Les pilotes d'écran sont chargeables aussi** (utilisateur), interruptions
+        comprises (voir le stub plus bas).
+      - **Ce qui existe déjà** : le manifeste liste `natives`, l'agent annonce les siens
+        dans HELLO, `qjsx deploy` refuse un programme qui en demande un absent. À la place :
+        `deploy` envoie le module manquant dans une partition « natifs », la carte la
+        projette en mémoire d'instructions (`esp_partition_mmap(..., MMAP_INST)` ; flash
+        XIP sur RP2350 / Teensy) et appelle sa fonction d'initialisation, qui enregistre
+        le module comme le fait le firmware aujourd'hui.
+      - **Liaison** : sur le PC, à l'adresse fixe où la zone sera projetée (GCC Xtensa ne
+        fait pas de code indépendant de sa position). Deux façons d'appeler le firmware :
+        contre les symboles du firmware exact (modules de qjsx livrés avec chaque firmware
+        de la release, même commit ; `deploy` vérifie qu'ils correspondent, comme
+        BC_VERSION), ou par une table de fonctions versionnée passée au module (nécessaire
+        pour les modules des utilisateurs, qui ne doivent pas être refaits à chaque
+        firmware). Un binaire par famille : Xtensa (ESP32, S3), RISC-V (P4, C6), ARM
+        (RP2350, Teensy). Le composant `elf_loader` d'Espressif reloge sur la carte, mais en
+        RAM : à regarder.
+      - **Interruptions** : du code en flash peut servir d'interruption s'il n'est pas
+        déclaré IRAM, mais il est retenu pendant toute écriture en flash (`deploy`,
+        fichiers de `/data`, zone des natifs). Acceptable pour le tactile, les GPIO, un SPI
+        qui attend ; PAS pour le DSI des P4 (le DMA vidéo est relancé dans l'interruption
+        de fin d'image : la vidéo décroche). Idée de l'utilisateur : un **stub
+        d'interruptions** en IRAM dans le firmware de base, des gestionnaires génériques
+        pilotés par des données que le module remplit (donner un sémaphore / réveiller une
+        tâche, poster un événement, écrire une broche, relancer un canal DMA avec une liste
+        de descripteurs : une variante par famille de DMA) ; la logique reste dans une
+        tâche du module. SRAM / ITCM pour le stub sur RP2350 / Teensy.
+      - **À régler** : les pilotes d'ESP-IDF embarqués dans un module (`esp_lcd`,
+        `spi_master`) enregistrent leurs propres gestionnaires : les compiler sans
+        « ISR IRAM-safe » et faire passer les seuls critiques par le stub, ou écrire nos
+        pilotes au niveau du hal ; constructeurs statiques et allocations par le firmware ;
+        aucune protection (un bug plante la puce) ; débogage (GDB avec les symboles à la
+        bonne adresse) ; un compilateur par cible sur le PC pour les modules des
+        utilisateurs (qjsx n'en demande aucun aujourd'hui).
+      - **Variante à étudier** : WebAssembly compilé d'avance (WAMR AOT) : un module isolé
+        (un bug ne plante pas la puce), le même source pour toutes les puces, vitesse
+        proche du natif ; dépendance à examiner (licence, taille, interruptions).
+      - **Rappel de mesure** (07/12, jauge sur l'Open Nextion) : 83 ms par image dont 42 de
+        `show()` (déjà en C) ; le fil SPI à 40 MHz est un plancher (~27 ms pour 68 000
+        pixels) : passer la bibliothèque ui en C gagnerait au mieux ~40 ms par image.
 
 - [ ] **FILE_LIST paginé** : un dossier de beaucoup de fichiers dépasse un message de
       8 Ko (« answer too large »).
@@ -326,6 +412,139 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
 
 ## Modules matériels et bibliothèque standard
 
+- [ ] **Framework d'interface** (utilisateur, 05/12 ; v1 ÉCRITE le 07/12, voir
+      `doc/architecture.md` 5.4 « stdlib/ui » ; reste : mesurer le tas JS sur une carte
+      sans PSRAM, saisie de texte, retour à la ligne des `Label`, grille) : boutons, cases à cocher, listes,
+      panneaux, etc., sur `stdlib/display` + `stdlib/touch` (et `stdlib/scroll`).
+      Besoin discuté le 07/12 (rien de conçu en détail, rien d'écrit) :
+      - pour tous les utilisateurs de qjsx (doc dans le manuel), interface générique ;
+        carte de référence : l'Open Nextion 3.5 (SPI, 320 x 480) ;
+      - en JS, INSPIRÉ du modèle de LVGL (la technique, pas son code ni ses noms ; LVGL
+        embarqué en C écarté) ; noms dans l'esprit de x4js (`Component`, `VBox` /
+        `HBox`, options en objet) ; arbre de composants qui persistent, construit par
+        code ;
+      - le framework possède le `Touch` : composant sous le doigt à l'appui, qui reçoit
+        les mouvements jusqu'au lever ; un conteneur qui défile le prend au-delà du
+        seuil sauf si le composant l'a saisi (règle `grab` de `ScrollView`) ;
+      - redessin des seules zones changées : zones sales réunies en quelques
+        rectangles, `setClip` + redessin des composants touchés + `show()` par
+        rectangle ; une zone arrivée pendant un envoi attend l'image suivante ;
+      - RÈGLE (utilisateur, 07/12) : « mapper le web le plus possible » ; React Native
+        comme référence quand le web ne suffit pas (ses idées, pas son code) ;
+      - disposition : flexbox partout (colonne par défaut, comme React Native) +
+        `position: "absolute"` ; grille plus tard ; réglable dans le style (comme
+        LVGL) ;
+      - styles en OBJETS JS : propriétés attachées avec un sélecteur partie | état,
+        empilables (le dernier l'emporte), surcharge locale, police et couleur du texte
+        héritées du parent, thème par défaut ; résolus aux changements d'état, jamais à
+        chaque image. Mini-CSS converti par `qjsx build` : remis à plus tard (à
+        reconsidérer après une vraie interface écrite en JS) ;
+      - première version : `Label`, `Button`, `Switch`, `Checkbox`, `Slider`, `List`
+        (qui défile), `Image`, `VBox` / `HBox`, navigation entre pages ; saisie de texte
+        (champ + clavier virtuel) plus tard ;
+      - polices : le thème n'en fournit pas, le PROGRAMME donne les siennes ;
+      - icônes du framework (coche, flèches...) par une police d'icônes, dessinées avec
+        `text()` ; rails et poignées (`Switch`, `Slider`) par les primitives ; licence de
+        la police d'icônes à vérifier (MIT / Apache / OFL, pas CC BY), téléchargement
+        avec l'accord de l'utilisateur. Une petite police d'icônes À PART, fournie par
+        le framework (une par taille, ~1-2 Ko chacune), pas fusionnée dans les polices
+        de texte (le programme donne les siennes) ;
+      - police d'icônes : Phosphor 2.1.2 graisse BOLD (MIT, « Copyright (c) 2020-2021
+        Phosphor Icons ») TÉLÉCHARGÉE le 07/12 avec l'accord de l'utilisateur :
+        archive npm `@phosphor-icons/web` 2.1.2 (sha512 vérifié contre le registre),
+        seuls `tools/fonts/phosphor/Phosphor-Bold.ttf` (sha256 10a0a1cb...) et
+        `LICENSE.txt` gardés ; codes : check e182, caret up / down / left / right
+        e13c / e136 / e138 / e13a, x e4f6, plus e3d4, minus e32a, list (menu) e2f0,
+        arrow-left (retour) e058 ; ces 10 icônes, 4 bits, sans compression :
+        744 octets en 16 px, 1412 en 24 px (essai dans temp/phosphor-dl) ; icônes en 16 et 24 px (les tailles d'Inter de
+        stdlib), le thème prend la plus proche de la police du rôle, un programme peut
+        fournir le même jeu à une autre taille (mêmes codes ; le guide donne la
+        commande `lv_font_conv`) ; version 1 : coche, chevrons (4 sens), fermer, plus,
+        moins, menu, retour. Mentions des tiers : le manuel doit dire que les polices
+        de stdlib (Inter OFL, Phosphor MIT) demandent leur notice dans ce que
+        l'utilisateur livre (rien n'est dit aujourd'hui pour Inter) ;
+      - un objet `Ui({ display, touch, theme })` possède l'écran, le tactile et le thème
+        (le thème reçoit les polices du programme par rôles : `normal`, `title`...) ;
+        une image seulement quand quelque chose a changé, plafonnée (~30 / s) ; une
+        animation demande ses images ; au repos rien ne tourne ;
+      - navigation : pile `ui.push(page)` / `ui.pop()`, `ui.show(page)` remplace tout ;
+        onglets = un composant `Tabs` ; pas de transition animée en version 1 ;
+      - `push(page)` garde la page et son état, `push(() => makePage())` la recrée à
+        chaque ouverture et la libère à la fermeture (estimation : 5-10 Ko par page de
+        30 composants sur 32 bits, non mesuré) ;
+      - API, 1re partie (07/12, noms du web) : module `stdlib/ui` ; `Component`
+        (options `kind` (variante), `style` (style local), `disabled`, événements ;
+        `box`, `add`, `remove`, `invalidate`, `addStyle(style, { part, state })` ;
+        sous-classe : `draw(ctx)`, `onPointerDown / onPointerMove / onPointerUp(e)`) ;
+        propriétés de style en camelCase du CSS : `width` / `height` (pixels, `"50%"`
+        en v1, sinon le contenu), `flex: n` (sens CSS : part au prorata EN PARTANT DE
+        ZÉRO ; remplace `grow` ; pas de shrink en v1), `flexDirection` (`column` par
+        défaut), `flexWrap`, `justifyContent` (`flex-start` / `center` / `flex-end` /
+        `space-between`), `alignItems`, `alignSelf`, `gap`, `padding`, `position:
+        "absolute"` + `left` / `top` / `right` / `bottom`, `overflowX` / `overflowY:
+        "scroll"`, `display: "none"`, `backgroundColor`, `borderColor`, `borderWidth`,
+        `borderRadius`, `color` (texte ET icônes, hérité), `font` (rôle du thème : nos
+        polices sont des fichiers à une taille), `touchAction: "none"` (garde le doigt
+        contre le défilement, comme un curseur du web) ; états `active`, `checked`,
+        `disabled` (pas de focus) ; priorité : un style à état l'emporte, sinon le
+        dernier ajouté ; pas de cascade de sélecteurs (seuls `color` et `font`
+        s'héritent) ; pas de transparence ; événements `onClick`, `onInput`,
+        `onChange` donnés SEULEMENT en options à la création (comme les props de
+        React ; pas de méthode pour les changer : l'utilisateur n'en voit pas le
+        besoin) ; cycle : invalidate -> image (maxFps 30) -> disposition -> zones
+        sales fusionnées -> setClip + dessin + `await show(rect)` ; un composant
+        `Canvas({ draw(ctx) })` en v1 (dessine avec notre `Display`, pas l'API 2D du
+        web) ;
+      - COÛT NUL sans import (firmware sans JS, module copié seulement s'il est
+        importé) ; pour que l'élagage des déclarations marche, le thème décrit ses
+        styles PAR NOM de composant et chaque classe prend les siens à sa création
+        (importer le thème ne doit pas tirer toutes les classes) ;
+      - API, 2e partie (07/12) : `Label` (une ligne en v1, retour à la ligne plus
+        tard), `Button` (text / icon / onClick), `Switch` et `Checkbox` portent leur
+        `text` (toute la ligne réagit), `Slider` (min / max / value / step, `onInput`
+        pendant le glissement, `onChange` au lever du doigt, comme le web ; parties
+        `track` / `progress` / `thumb`, les mêmes pour `Switch`), `Image`, `VBox` /
+        `HBox` (conteneurs flex en colonne / ligne), `List` = lignes DESSINÉES depuis
+        les données (`items`, `drawItem` ; des contrôles dans une ligne : une `VBox`
+        avec `overflowY: "scroll"` et de vrais composants), `Tabs` (content =
+        composant ou fonction), `Canvas`, une barre de titre `AppBar` en v1 (nom de
+        l'utilisateur ; `title` à gauche, flèche de retour AUTOMATIQUE quand la page a
+        été ouverte par `push` par-dessus une autre, qui appelle `ui.pop()`, `onBack`
+        en option la remplace, `actions` = boutons à droite ; un composant placé par
+        la page, pas ajouté par `Ui`) ; `draw(ctx)` reçoit display (déjà découpé), box,
+        `style(part)`, `icon(name, x, y, color)` ;
+      - THÈME (07/12) : `kind` -> `className` (comme `class` en HTML) ; styles écrits
+        avec de petits SÉLECTEURS CSS en clés d'objet : `Type`, `.classe`, `:état`,
+        `::partie` (`"Button.secondary:active"`, `"Slider::thumb"`), lus une fois à la
+        création du thème, sans cascade ni combinateurs ; même syntaxe pour
+        `addStyle({...}, ":active")` (le mini-CSS reporté ne serait plus qu'un fichier
+        `.css` des mêmes clés) ; `defaultTheme({ fonts, colors, dark })`, SOMBRE par
+        défaut ; rôles de couleur `primary`, `onPrimary`, `background`, `surface`,
+        `onSurface`, `outline`, `muted` ; `:active` calculé (assombri de 20 % en clair,
+        éclairci en sombre) ; rôles de police `normal` (obligatoire), `title`, `small`
+        (absent = `normal`) ; cible tactile 44 px minimum (boutons, lignes, onglets ;
+        barre de titre 48), marges 8-12, rayons 8 ; aspect : Button fond primary
+        (`.secondary` = contour), Switch rail 40 x 24 + pastille 18 qui glisse,
+        Checkbox 22 px contour 2 / rempli + coche, Slider rail 4 + pastille 20 (zone
+        44), List lignes 44 + séparateur outline + detail muted à droite + chevron en
+        option, Tabs barre surface 44 + onglet choisi primary souligné 3 px, barre de
+        titre surface + police title + retour à gauche, barre de défilement 3 px muted
+        pendant le mouvement ; classe de bouton `.text` (sans fond, pour les `actions`
+        de l'`AppBar`) ;
+      - `Ui` : `maxFps` 30 par défaut ; zones sales : deux zones qui se chevauchent ou
+        dont la réunion n'est guère plus grande que leurs surfaces fusionnent, au plus
+        4 par image (au-delà, les plus proches fusionnent) ; `pop()` sur la dernière
+        page ne fait rien et renvoie `false` ; `close()` rend le `onChange` du `Touch`
+        et libère les polices (Display et Touch restent au programme) ; un seul `Ui`
+        par écran.
+      - `Canvas` pour dessiner (utilisateur, 07/12 : « genre chart / oscillo ») : une
+        courbe de N points = N `line()` dans la liste du `Display` ; une commande native
+        « polyligne » de `sys/draw` serait plus légère (à proposer ; firmware à
+        reflasher) ;
+      - Conception terminée le 07/12 ; à reporter dans `doc/architecture.md` à la
+        réalisation. Pas encore décidé : l'ordre de réalisation, les tests (le jumeau
+        de l'Open Nextion existe : `boards/open-nextion-35.json`, écran st7796 + tactile
+        ft6336 à 0x15 sans interruption), la démo, le guide du manuel.
 - [ ] **Défilement (scrolling) à l'écran** (utilisateur, 19/11, redemandé le 05/12) :
       conçu le 05/12 (`stdlib/scroll`, `ScrollView` ; `Display.setOrigin` / `setClip`,
       commande de découpage de `sys/draw`). Plus tard : l'élan au lever du doigt (prévu

@@ -26,7 +26,7 @@
 //   board.i2c({ sda, scl }) attach(address, { onTransfer(written, readLength) }), detach(address)
 //   board.spi({ port })     attach(cs, { onTransaction(segments, device) }), detach(cs)
 //   board.rmt(pin)          onBytes(bytes => ...), onPulses(pulses => ...)
-//   board.screen(w, h)      the display built into the board: onFlush(area => ...),
+//   board.screen(w, h, ppi) the display built into the board: onFlush(area => ...),
 //                           pixels(x, y, width, height)
 //   new DirtyRects()        the areas of a screen written, as a few rectangles:
 //                           add(x0, y0, x1, y1), take()
@@ -582,18 +582,18 @@ export class Board {
 
     /**
      * The display built into the board (its image in memory, 'width' x
-     * 'height' pixels, as the panel scans it), made at the first request:
-     * sys/draw draws into it as on the board. Throws if it was made with
-     * another size.
+     * 'height' pixels, as the panel scans it; 'ppi' pixels per inch of its
+     * glass, 0: unknown), made at the first request: sys/draw draws into it
+     * as on the board. Throws if it was made with another size.
      */
-    screen(width, height) {
+    screen(width, height, ppi = 0) {
         // one display: made once, the same size asked again
         if (this._screen === null) {
             this._screen = new BuiltinScreen(width, height);
         }
 
         const isSameSize = this._screen.width === width && this._screen.height === height;
-        if (!isSameSize || !twinboard.screenStart(width, height)) {
+        if (!isSameSize || !twinboard.screenStart(width, height, ppi)) {
             throw new Error(`the board has a display of ${this._screen.width} x ${this._screen.height} already`);
         }
 

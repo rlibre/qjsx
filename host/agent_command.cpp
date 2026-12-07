@@ -874,6 +874,7 @@ int runAgentCommand(int argc, char **argv) {
                                         isTwin ? twin::chip() : nullptr,
                                         isTwin ? twin::name() : nullptr,
                                         isTwin ? twin::platform() : nullptr,
+                                        isTwin ? twin::boardJson() : nullptr,
                                         (size_t)options.maxMessage };
     if (!board::configureHost(boardOptions)) {
         return 1;

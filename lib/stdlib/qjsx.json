@@ -11,6 +11,7 @@
         "scroll": "src/scroll.js",
         "tasks": "src/tasks.js",
         "touch": "src/touch.js",
+        "ui": "src/ui.js",
         "usb": "src/usb.js"
     }
 }

@@ -124,6 +124,14 @@ declare module "sys/compiler" {
          * Byte offset of the imported name (of `*`).
          */
         position: number;
+
+        /**
+         * For a name of an import clause (`import { a, b as c }`): its text,
+         * with the comma that follows it, at [start, end). 0 and 0 otherwise
+         * (a default import, `import * as`).
+         */
+        start: number;
+        end: number;
     }
 
     /**

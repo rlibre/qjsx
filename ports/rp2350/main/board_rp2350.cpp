@@ -588,6 +588,13 @@ const char *platformName() {
 }
 
 /**
+ * No description of the board compiled into this port yet.
+ */
+const char *description() {
+    return nullptr;
+}
+
+/**
  * A real board: its programs see only its own file system.
  */
 bool confineFiles() {

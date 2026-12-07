@@ -66,6 +66,8 @@ windowsOnly() {
 check "binding library" "$BIN/qjsx-tests" run -A tests/jsbind.test.js
 check "typings: the names of every module and global match the runtime" "$BIN/qjsx-tests" run -A tests/types.test.js
 check "bytecode reader: a truncated opcode is refused" "$BIN/qjsx-tests" run tests/bytecode.test.js
+check "BigInt.asUintN / asIntN as the modular arithmetic" "$BIN/qjsx" run tests/bigint.test.js
+check "fixes of QuickJS taken from upstream and PrimJS (engine change AB)" "$BIN/qjsx" run tests/upstream.test.js
 check "debugger support of the engine" "$BIN/qjsx-tests" run -A tests/debug.test.js
 check "region heap (JS heap of a raw region)" "$BIN/qjsx-tests" run -A tests/region_heap.test.js
 check "runtime library" "$BIN/qjsx" run -A tests/runtime.test.js
@@ -117,6 +119,7 @@ check "the same without compiler" \
 check "images of the displays (PNG decoder, format, renderer, import)" "$BIN/qjsx-tests" run -A tests/image.test.js
 check "the clip of the renderer (each drawing cut to a rectangle)" "$BIN/qjsx-tests" run -A tests/clip.test.js
 check "stdlib/scroll (a display and a touch played in JS)" "$BIN/qjsx" run -A tests/scroll.test.js
+check "stdlib/ui (a display and a touch played in JS)" "$BIN/qjsx" run -A tests/ui.test.js
 IMAGE_PACKAGE=$(ls tests/fixtures/imageimport/build/packages/*.qjspkg 2>/dev/null | head -1)
 check "an image read by the program run from its sources" \
     bash -c "'$BIN/qjsx' run tests/fixtures/imageimport/src/main.js | diff --strip-trailing-cr tests/fixtures/imageimport/expected.txt -"

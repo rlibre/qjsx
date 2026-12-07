@@ -11,8 +11,8 @@
 // the page sends to the touch parts ("press", "move", "release" in pixels of
 // the glass) and checks what the program's touches report: the coordinates
 // at rotation 0, at rotation 90 through the range of a GT911, with the
-// mounting undone (swapXY, mirrorX), the threshold of a move, the rate of
-// the reads.
+// mounting undone (swapXY, mirrorX), a calibration, the threshold of a
+// move, the rate of the reads.
 //
 //   qjsx run tests/touch.test.js tcp:127.0.0.1:<agent port> <page port>
 import * as fs from "sys/fs";
@@ -78,12 +78,14 @@ await device.request(KIND.STOP);
 await upload(device, fs.readFileSync(build(PROJECT).file));
 await device.request(KIND.RUN);
 check(await printedAfter(0, "ready 2 5"), "the program opened the three touches: FT6336 2 points, GT911 5 (its configuration)");
+check(await printedAfter(0, "board WT32-SC01"), "device/board's description() is the twin's board file");
 
 // --- the FT6336 at rotation 0, and the same with its mounting undone
 let from = lines.length;
 act("touch", "press", { x: 100, y: 200, width: 320, height: 480 });
 check(await printedAfter(from, "ft 1 100,200"), "a press: one finger where the glass was touched (rotation 0)");
 check(await printedAfter(from, "mounted 1 119,100"), "... read with swapXY and mirrorX: x and y exchanged, then x mirrored");
+check(await printedAfter(from, "calibrated 1 90,190"), "... read with a calibration: x * 1.2 - 30, y - 10");
 
 from = lines.length;
 act("touch", "move", { x: 101, y: 200, width: 320, height: 480 });
@@ -98,6 +100,16 @@ check(await printedAfter(from, "mounted 1 114,110"), "... and through the mounti
 from = lines.length;
 act("touch", "release");
 check(await printedAfter(from, "ft 0 -"), "the release: no finger");
+check(await printedAfter(from, "calibrated 0 -"), "... for the calibrated touch too");
+
+// the calibration near the edge: x 280 * 1.2 - 30 = 306, x 300 -> 330 kept at 319
+from = lines.length;
+act("touch", "press", { x: 280, y: 400, width: 320, height: 480 });
+check(await printedAfter(from, "calibrated 1 306,390"), "a calibrated point near the edge");
+act("touch", "move", { x: 300, y: 400, width: 320, height: 480 });
+check(await printedAfter(from, "calibrated 1 319,390"), "... past it, kept within the screen");
+act("touch", "release");
+check(await printedAfter(from, "ft 0 -"), "... then the release");
 check(await printedAfter(from, "mounted 0 -"), "... for the polled touch too");
 
 // --- the rate: a finger moving 3 pixels every 5 ms for a second gives at

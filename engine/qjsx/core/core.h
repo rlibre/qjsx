@@ -182,6 +182,12 @@ JSValue __attribute__((format(printf, 3, 4))) __JS_ThrowTypeErrorAtom(JSContext 
 JSValue __attribute__((format(printf, 3, 4))) __JS_ThrowSyntaxErrorAtom(JSContext *ctx, JSAtom atom, const char *fmt, ...);
 int JS_ThrowTypeErrorReadOnly(JSContext *ctx, int flags, JSAtom atom);
 JSValue JS_ThrowStackOverflow(JSContext *ctx);
+/* qjsx: allocations of an element count checked for overflow (engine
+   change AB) */
+void *js_malloc_array(JSContext *ctx, size_t nmemb, size_t elem_size);
+void *js_mallocz_array(JSContext *ctx, size_t nmemb, size_t elem_size);
+void *js_realloc_elements(JSContext *ctx, void *ptr, size_t nmemb, size_t elem_size,
+                          size_t *pslack);
 JSValue JS_ThrowTypeErrorNotAnObject(JSContext *ctx);
 JSValue JS_ThrowTypeErrorNotAConstructor(JSContext *ctx,
                                                 JSValueConst func_obj);

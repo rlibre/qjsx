@@ -145,4 +145,17 @@ declare module "device/board" {
      * const average = (after.busy - before.busy) / (after.elapsed - before.elapsed);
      */
     export function load(): LoadStatus;
+
+    /**
+     * The description of the board the program runs on: the JSON of its
+     * file `boards/<board>.json` in the qjsx repository (its chip, pins,
+     * parts...), compiled into its firmware; the twin gives its own board
+     * file. `null` when the board has none (the desktop agent, the RP2350
+     * and i.MX RT1062 ports, an ESP32 board without such a file). A new
+     * object at each call.
+     *
+     * Libraries read their board settings there: `stdlib/touch` takes the
+     * `calibration` of the board's touch part.
+     */
+    export function description(): Record<string, any> | null;
 }

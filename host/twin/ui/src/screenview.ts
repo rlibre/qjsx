@@ -7,9 +7,10 @@
 
 // The view of a display part of qjsx (host/twin/parts/st7796-320x480,
 // ili9881c-720x1280): its pixels, one canvas pixel per pixel of the screen
-// (shrunk to fit the page when larger, then smoothed), and a line under them
-// (its size, asleep / off / the backlight, where the USB connector of the
-// board is).
+// (shrunk to fit the page when larger, then smoothed; or at a zoom chosen by
+// its context menu, 25 to 150 %, kept by the browser for each screen), and
+// a line under them (its size, asleep / off / the backlight, where the USB
+// connector of the board is).
 //
 // The model keeps the glass as seen with the board held USB connector at the
 // bottom, and publishes what changed: { width, height, awake, on, inverted,
@@ -27,7 +28,7 @@
 // released on it sends "press", "move" with { x, y, width, height } (the
 // pixel of the glass under the mouse, and the glass's size) and "release" to
 // that part. One finger.
-import { BoxProps, Component, isFunction, Label, VBox } from "x4js";
+import { BoxProps, Component, isFunction, Label, Menu, VBox } from "x4js";
 import type { PartHandle } from "./partview";
 import { tx } from "./texts";
 import { isTouchable, touchScreen } from "./touchlink";
@@ -40,6 +41,10 @@ interface ScreenRect {
     height: number;
     pixels: string;     // base64: 16 bits a pixel, high byte first
 }
+
+// The zooms of the context menu, in %; 0: fitted to the page.
+const ZOOMS = [25, 50, 75, 100, 125, 150];
+const FIT = 0;
 
 // What the model publishes.
 interface ScreenState {
@@ -89,6 +94,7 @@ export class ScreenView extends VBox {
     private _whole = false;                     // the whole glass came at least once
     private _askedAt = 0;                       // Date.now() of the last ask for it
     private _pressed = false;                   // the mouse down on it, a touch part told
+    private _view: { zoom: number };            // the zoom chosen, in % (FIT: to the page); kept by the browser
 
     /**
      * An empty screen; the model is asked for all its pixels.
@@ -107,9 +113,13 @@ export class ScreenView extends VBox {
         part.onState(state => this._show(state as unknown as ScreenState));
         this._askWhole();
 
+        // its zoom, kept for this screen
+        this._view = this.loadPState(`screen-${part.id}`, { zoom: FIT });
+
         // the mouse: a finger on the touch panel over it, if any; shown
-        // smaller than its pixels: smoothed
+        // smaller than its pixels: smoothed; its context menu: the zoom
         const canvas = this._screen.dom as HTMLCanvasElement;
+        canvas.addEventListener("contextmenu", event => this._showZoomMenu(event));
         new ResizeObserver(() => this._markScaled()).observe(canvas);
         canvas.addEventListener("pointerdown", event => this._onPress(event));
         canvas.addEventListener("pointermove", event => this._onMove(event));
@@ -118,8 +128,44 @@ export class ScreenView extends VBox {
     }
 
     /**
+     * The menu of a right click on the screen: fitted to the page, or a zoom.
+     * Its own: the menu of the panels (twinview.ts) does not open too.
+     */
+    private _showZoomMenu(event: MouseEvent) {
+        // neither the menu of the browser nor that of the panels
+        event.preventDefault();
+        event.stopPropagation();
+
+        // fitted, then each zoom; the one chosen checked
+        const choose = (zoom: number) => () => {
+            this._view.zoom = zoom;
+            this._applyZoom();
+        };
+        const items = [
+            { text: tx.twin.screen_fit, checked: this._view.zoom === FIT, click: choose(FIT) },
+            ...ZOOMS.map(zoom => ({ text: `${zoom} %`, checked: this._view.zoom === zoom, click: choose(zoom) })),
+        ];
+        new Menu({ items }).displayAt(event.clientX, event.clientY);
+    }
+
+    /**
+     * The size the canvas is shown at: fitted (the page's rules: never
+     * larger than its pixels, shrunk to the room), or its pixels times the
+     * zoom (class "zoomed": no limit, the view scrolls).
+     */
+    private _applyZoom() {
+        const canvas = this._screen.dom as HTMLCanvasElement;
+        const zoom = this._view.zoom;
+        const isFitted = zoom === FIT;
+        canvas.classList.toggle("zoomed", !isFitted);
+        canvas.style.width = isFitted ? "" : `${Math.round((canvas.width * zoom) / 100)}px`;
+        canvas.style.height = isFitted ? "" : `${Math.round((canvas.height * zoom) / 100)}px`;
+        this._markScaled();
+    }
+
+    /**
      * The canvas is shown smaller than its pixels (the page shrinks it to
-     * fit): class "scaled", smoothed.
+     * fit, or a zoom under 100 %): class "scaled", smoothed.
      */
     private _markScaled() {
         const canvas = this._screen.dom as HTMLCanvasElement;
@@ -294,7 +340,7 @@ export class ScreenView extends VBox {
         if (canvas.width !== width || canvas.height !== height) {
             canvas.width = width;
             canvas.height = height;
-            this._markScaled();
+            this._applyZoom();
         }
 
         // black: asleep, off, or no light

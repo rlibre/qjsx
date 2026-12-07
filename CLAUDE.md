@@ -1776,6 +1776,15 @@ in the include path (no two headers share a name; keep it so).
   opcode of a function read 4 bytes past the buffer (JS_ReadFunctionBytecode, and
   bc_byte_swap); now a SyntaxError "truncated opcode"; tests/bytecode.test.js (qjsx-tests
   `readBytecode`); Bellard's tests 0 failure; microbench not run (reader only).
+- Fixes of QuickJS taken from elsewhere (user, 2026-12-07; procedure in
+  `doc/upstream-watch.md`, its log at the end): engine change AA (`BigInt.asUintN`,
+  technique of PrimJS #462) and AB (21 fixes of upstream 3d5e064..1febd3c and of PrimJS up
+  to #581, chosen by the user from a numbered list; set aside "later": nos. 11, 20, 24-29,
+  their titles not kept). PrimJS (Apache-2.0): technique only, no code. The array
+  iterator reads a dense array directly (the guard of PrimJS #528 cost 30 % on a
+  for-of; now −40 % against before AB). Tested on the PC (`tests/upstream.test.js`);
+  NOT yet on a board (Open Nextion: sizes of 2^29 + 1). Microbench: when the compiler
+  changed, compare against the same engine without the changes (upstream-watch.md 4.6).
 - Fifth board, first ORIGINAL ESP32 (user, 2026-11-17): Wireless-Tag WT32-SC01 v3.2,
   ESP32-WROVER-B (ESP32-D0WD chip REVISION v1.0: PSRAM cache bug worked around by
   ESP-IDF), 4 MB flash XMC 3.3 V (DIO), 4 MB of PSRAM seen, 3.5" display on SPI and

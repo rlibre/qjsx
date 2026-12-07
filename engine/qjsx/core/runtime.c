@@ -674,6 +674,50 @@ void *js_realloc2(JSContext *ctx, void *ptr, size_t size, size_t *pslack)
     return ret;
 }
 
+/* qjsx: allocations of 'nmemb' elements of 'elem_size' bytes, the
+   multiplication checked: an element count that comes from JS (an array
+   length, the keys of a Proxy) times the size of an element wrapped around
+   on a 32-bit device, a small block was allocated and then written as a
+   large one (upstream 2519774, issues #535 / #536, technique only: upstream
+   rewrote every allocation; engine change AB). Out of memory thrown. The
+   slack of js_realloc_elements is in elements. */
+static BOOL js_array_size_overflows(size_t nmemb, size_t elem_size)
+{
+    return elem_size != 0 && nmemb >= ((SIZE_MAX - 4096) / elem_size);
+}
+
+void *js_mallocz_array(JSContext *ctx, size_t nmemb, size_t elem_size)
+{
+    if (js_array_size_overflows(nmemb, elem_size)) {
+        JS_ThrowOutOfMemory(ctx);
+        return NULL;
+    }
+    return js_mallocz(ctx, nmemb * elem_size);
+}
+
+void *js_malloc_array(JSContext *ctx, size_t nmemb, size_t elem_size)
+{
+    if (js_array_size_overflows(nmemb, elem_size)) {
+        JS_ThrowOutOfMemory(ctx);
+        return NULL;
+    }
+    return js_malloc(ctx, nmemb * elem_size);
+}
+
+void *js_realloc_elements(JSContext *ctx, void *ptr, size_t nmemb, size_t elem_size,
+                          size_t *pslack)
+{
+    void *ret;
+    if (js_array_size_overflows(nmemb, elem_size)) {
+        JS_ThrowOutOfMemory(ctx);
+        return NULL;
+    }
+    ret = js_realloc2(ctx, ptr, nmemb * elem_size, pslack);
+    if (ret && pslack && elem_size != 0)
+        *pslack /= elem_size;
+    return ret;
+}
+
 size_t js_malloc_usable_size(JSContext *ctx, const void *ptr)
 {
     return js_malloc_usable_size_rt(ctx->rt, ptr);

@@ -562,6 +562,12 @@ JSValue js_array_every(JSContext *ctx, JSValueConst this_val,
     n = 0;
 
     for(k = 0; k < len; k++) {
+        /* qjsx: the interrupt handler polled in the loops of every, reduce,
+           includes, indexOf, lastIndexOf and find: a huge length could not
+           be stopped (agent, debugger, yieldIfDue; upstream fa8665b; engine
+           change AB) */
+        if (js_poll_interrupts(ctx))
+            goto exception;
         if (special & special_TA) {
             val = JS_GetPropertyInt64(ctx, obj, k);
             if (JS_IsException(val))
@@ -682,6 +688,9 @@ JSValue js_array_reduce(JSContext *ctx, JSValueConst this_val,
         acc = JS_DupValue(ctx, argv[1]);
     } else {
         for(;;) {
+            /* qjsx: polled (upstream fa8665b; engine change AB) */
+            if (js_poll_interrupts(ctx))
+                goto exception;
             if (k >= len) {
                 JS_ThrowTypeError(ctx, "empty array");
                 goto exception;
@@ -703,6 +712,9 @@ JSValue js_array_reduce(JSContext *ctx, JSValueConst this_val,
         }
     }
     for (; k < len; k++) {
+        /* qjsx: polled (upstream fa8665b; engine change AB) */
+        if (js_poll_interrupts(ctx))
+            goto exception;
         k1 = (special & special_reduceRight) ? len - k - 1 : k;
         if (special & special_TA) {
             val = JS_GetPropertyInt64(ctx, obj, k1);
@@ -799,6 +811,11 @@ JSValue js_array_includes(JSContext *ctx, JSValueConst this_val,
                 goto exception;
         }
         if (js_get_fast_array(ctx, obj, &arrp, &count)) {
+            /* qjsx: not past the length read before fromIndex was converted (its
+               valueOf may grow the array; upstream 5e0646c, issue #632; engine
+               change AB) */
+            if (count > len)
+                count = len;
             for (; n < count; n++) {
                 if (js_strict_eq2(ctx, JS_DupValue(ctx, argv[0]),
                                   JS_DupValue(ctx, arrp[n]),
@@ -809,6 +826,9 @@ JSValue js_array_includes(JSContext *ctx, JSValueConst this_val,
             }
         }
         for (; n < len; n++) {
+            /* qjsx: polled (upstream fa8665b; engine change AB) */
+            if (js_poll_interrupts(ctx))
+                goto exception;
             val = JS_GetPropertyInt64(ctx, obj, n);
             if (JS_IsException(val))
                 goto exception;
@@ -848,6 +868,11 @@ JSValue js_array_indexOf(JSContext *ctx, JSValueConst this_val,
                 goto exception;
         }
         if (js_get_fast_array(ctx, obj, &arrp, &count)) {
+            /* qjsx: not past the length read before fromIndex was converted (its
+               valueOf may grow the array; upstream 5e0646c, issue #632; engine
+               change AB) */
+            if (count > len)
+                count = len;
             for (; n < count; n++) {
                 if (js_strict_eq2(ctx, JS_DupValue(ctx, argv[0]),
                                   JS_DupValue(ctx, arrp[n]), JS_EQ_STRICT)) {
@@ -857,6 +882,9 @@ JSValue js_array_indexOf(JSContext *ctx, JSValueConst this_val,
             }
         }
         for (; n < len; n++) {
+            /* qjsx: polled (upstream fa8665b; engine change AB) */
+            if (js_poll_interrupts(ctx))
+                goto exception;
             int present = JS_TryGetPropertyInt64(ctx, obj, n, &val);
             if (present < 0)
                 goto exception;
@@ -897,6 +925,9 @@ JSValue js_array_lastIndexOf(JSContext *ctx, JSValueConst this_val,
         }
         /* XXX: should special case fast arrays */
         for (; n >= 0; n--) {
+            /* qjsx: polled (upstream fa8665b; engine change AB) */
+            if (js_poll_interrupts(ctx))
+                goto exception;
             present = JS_TryGetPropertyInt64(ctx, obj, n, &val);
             if (present < 0)
                 goto exception;
@@ -950,6 +981,9 @@ JSValue js_array_find(JSContext *ctx, JSValueConst this_val,
 
     // TODO(bnoordhuis) add fast path for fast arrays
     for(; k != end; k += dir) {
+        /* qjsx: polled (upstream fa8665b; engine change AB) */
+        if (js_poll_interrupts(ctx))
+            goto exception;
         index_val = JS_NewInt64(ctx, k);
         if (JS_IsException(index_val))
             goto exception;
@@ -1902,13 +1936,48 @@ JSValue js_create_array_iterator(JSContext *ctx, JSValueConst this_val,
     return JS_EXCEPTION;
 }
 
+/* qjsx: the result of a step that read an element: the value itself, or
+   the pair [index, value] (engine change AB). Takes val over. */
+static JSValue js_array_iterator_result(JSContext *ctx, int kind,
+                                        int64_t idx, JSValue val)
+{
+    JSValueConst args[2];
+    JSValue num, obj;
+
+    if (kind == JS_ITERATOR_KIND_VALUE)
+        return val;
+    num = JS_NewInt64(ctx, idx);
+    args[0] = num;
+    args[1] = val;
+    obj = js_create_array(ctx, 2, args);
+    JS_FreeValue(ctx, val);
+    JS_FreeValue(ctx, num);
+    return obj;
+}
+
 JSValue js_array_iterator_next(JSContext *ctx, JSValueConst this_val,
                                       int argc, JSValueConst *argv,
                                       BOOL *pdone, int magic)
 {
+    /* qjsx: three changes (engine change AB):
+       - the length read on 64 bits: {length: -1} (2^32 - 1 on 32 bits) made
+         4 billion steps, and lengths past 2^32 were cut (upstream e25861c,
+         issue #597);
+       - the object held by a reference of its own while JS may run (the
+         read of its length, of an element): a reentrant next() that ended
+         the iteration freed it (its only reference was it->obj), a Proxy
+         then read its freed data (a use after free found by PrimJS, pull
+         request #528; technique only, no code taken). After the length is
+         read, the iterator is checked again;
+       - that reference and that second check cost 30 % on a for-of over an
+         array (microbench array_for_of, 20.6 -> 28.1 ns a step): a dense
+         array whose index is below its count of elements is read
+         directly, since no JS can run there (its length is a plain value,
+         its element is in its table). Every other case takes the guarded
+         path. */
     JSArrayIteratorData *it;
-    uint32_t len, idx;
-    JSValue val, obj;
+    int64_t len, idx;
+    JSValue val, held;
     JSObject *p;
 
     it = JS_GetOpaque2(ctx, this_val, JS_CLASS_ARRAY_ITERATOR);
@@ -1916,25 +1985,45 @@ JSValue js_array_iterator_next(JSContext *ctx, JSValueConst this_val,
         goto fail1;
     if (JS_IsUndefined(it->obj))
         goto done;
+
+    /* dense array: nothing below runs JS */
     p = JS_VALUE_GET_OBJ(it->obj);
+    idx = it->idx;
+    if (p->class_id == JS_CLASS_ARRAY && p->fast_array &&
+        idx < p->u.array.count) {
+        it->idx = idx + 1;
+        *pdone = FALSE;
+        if (it->kind == JS_ITERATOR_KIND_KEY)
+            return JS_NewInt64(ctx, idx);
+        val = JS_DupValue(ctx, p->u.array.u.values[idx]);
+        return js_array_iterator_result(ctx, it->kind, idx, val);
+    }
+
+    /* any other object: held while its length and element are read */
+    held = JS_DupValue(ctx, it->obj);
+    p = JS_VALUE_GET_OBJ(held);
     if (p->class_id >= JS_CLASS_UINT8C_ARRAY &&
         p->class_id <= JS_CLASS_FLOAT64_ARRAY) {
         if (typed_array_is_oob(p)) {
             JS_ThrowTypeErrorArrayBufferOOB(ctx);
-            goto fail1;
+            goto fail;
         }
         len = p->u.array.count;
     } else {
-        if (js_get_length32(ctx, &len, it->obj)) {
-        fail1:
-            *pdone = FALSE;
-            return JS_EXCEPTION;
-        }
+        if (js_get_length64(ctx, &len, held))
+            goto fail;
+    }
+
+    /* ended meanwhile by a reentrant next() */
+    if (JS_IsUndefined(it->obj)) {
+        JS_FreeValue(ctx, held);
+        goto done;
     }
     idx = it->idx;
     if (idx >= len) {
         JS_FreeValue(ctx, it->obj);
         it->obj = JS_UNDEFINED;
+        JS_FreeValue(ctx, held);
     done:
         *pdone = TRUE;
         return JS_UNDEFINED;
@@ -1942,23 +2031,18 @@ JSValue js_array_iterator_next(JSContext *ctx, JSValueConst this_val,
     it->idx = idx + 1;
     *pdone = FALSE;
     if (it->kind == JS_ITERATOR_KIND_KEY) {
-        return JS_NewUint32(ctx, idx);
+        JS_FreeValue(ctx, held);
+        return JS_NewInt64(ctx, idx);
     } else {
-        val = JS_GetPropertyUint32(ctx, it->obj, idx);
+        val = JS_GetPropertyInt64(ctx, held, idx);
+        JS_FreeValue(ctx, held);
         if (JS_IsException(val))
             return JS_EXCEPTION;
-        if (it->kind == JS_ITERATOR_KIND_VALUE) {
-            return val;
-        } else {
-            JSValueConst args[2];
-            JSValue num;
-            num = JS_NewUint32(ctx, idx);
-            args[0] = num;
-            args[1] = val;
-            obj = js_create_array(ctx, 2, args);
-            JS_FreeValue(ctx, val);
-            JS_FreeValue(ctx, num);
-            return obj;
-        }
+        return js_array_iterator_result(ctx, it->kind, idx, val);
     }
+ fail:
+    JS_FreeValue(ctx, held);
+ fail1:
+    *pdone = FALSE;
+    return JS_EXCEPTION;
 }

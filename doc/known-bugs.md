@@ -6,6 +6,11 @@ by severity. There is no open "serious" defect any more. The fixed defects are i
 
 ## Medium
 
+- **`buffers: 2` gives a black screen on the two ESP32-P4 boards** (seen by the user on
+  2026-12-07): `dsiscreen::setImages` (`ports/esp32/main/dsi_screen.h`) closes the whole
+  DSI link (`hal::dsi::close()`) and starts it again with two images, then a software
+  reset of the ILI9881C; the panel stays black after it. The demos use `buffers: 1`.
+  Proposed, not decided: make the two images at boot and never start the link again.
 - **Fixes not compiled on POSIX / macOS**: the POSIX / macOS branches of the fixes of the
   "medium" defects were only reread, not compiled (`pthread_condattr_setclock`, `poll`,
   `fseeko`, `MSG_NOSIGNAL`...).
@@ -262,6 +267,19 @@ board has no file system; but when it gets its `/data` in LittleFS, `_fstat` mus
 `st_mode` (`S_IFREG`) and `st_size` for a real file, or every read of a file will fail with
 `EBADF`. The RP2350 takes its `_fstat` from the pico-sdk (the firmware links), and has the
 same thing to check when it gets its files.
+
+### The JS load of `qjsx device info` stays stale while the loop sleeps (2026-12-07)
+
+Seen on the M5Stack Tab5 with the `stdlib/ui` demo: "JS load: 33.3 % (last second)" read
+three times in 10 s while nothing ran, which looked like a frozen JS thread (the sign
+noted on 2026-11-19); a trace showed the program alive and idle. Cause: `LoadMeter`
+(`common/runtime/loop.cpp`) publishes the load for the agent only in `waitBegins()`; a
+loop that waits with no timer and no event (the touch read on its interrupt pin, no
+finger) publishes nothing more, so INFO repeats the load of its last busy second.
+`device/board` `load()` is right (it calls `stats()` on the JS thread). Not fixed: the
+agent could compute it from the published `busyMs` / time instead, or the loop could
+wake once a second. Until then a stuck value means "frozen OR asleep": check with a
+trace or a timer.
 
 ## Minor and differences with Node or the web
 

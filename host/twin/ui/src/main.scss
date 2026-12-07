@@ -742,6 +742,8 @@ html:not(.x4theme-dark) {
 	align-items: flex-start;
 	gap: 4px;
 	padding: 4px 0 8px;
+	max-width: 100%;
+	overflow: auto;
 
 	// shrunk to fit the page when larger, never enlarged
 	.screen {
@@ -757,6 +759,12 @@ html:not(.x4theme-dark) {
 	// shrunk: smoothed (pixelated would drop whole rows and columns)
 	.screen.scaled {
 		image-rendering: auto;
+	}
+
+	// a zoom chosen by its context menu: its own size, the view scrolls
+	.screen.zoomed {
+		max-width: none;
+		max-height: none;
 	}
 
 	.caption {

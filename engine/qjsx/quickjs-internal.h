@@ -1524,7 +1524,7 @@ enum {
 typedef struct JSArrayIteratorData {
     JSValue obj;
     JSIteratorKindEnum kind;
-    uint32_t idx;
+    int64_t idx; /* qjsx: 64 bits (upstream e25861c; engine change AB) */
 } JSArrayIteratorData;
 
 /* Iterator Wrap */

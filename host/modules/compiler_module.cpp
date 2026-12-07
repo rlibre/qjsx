@@ -281,7 +281,8 @@ JSValue outlineStatementsToJs(JSContext *ctx, const JSModuleOutline *outline) {
 }
 
 /**
- * The imports as an array of { module, imported, local, position }.
+ * The imports as an array of { module, imported, local, position, start, end }
+ * ('start' / 'end' 0 but for a name of an import clause).
  */
 JSValue outlineImportsToJs(JSContext *ctx, const JSModuleOutline *outline) {
     JSValue array = JS_NewArray(ctx);
@@ -293,6 +294,8 @@ JSValue outlineImportsToJs(JSContext *ctx, const JSModuleOutline *outline) {
         JS_SetPropertyStr(ctx, record, "imported", JS_AtomToString(ctx, imported->imported));
         JS_SetPropertyStr(ctx, record, "local", JS_AtomToString(ctx, imported->local));
         setNumber(ctx, record, "position", imported->position);
+        setNumber(ctx, record, "start", imported->start);
+        setNumber(ctx, record, "end", imported->end);
         JS_SetPropertyUint32(ctx, array, i, record);
     }
 

@@ -35,6 +35,7 @@ your project for VS Code.
 | `stdlib/scroll` | — | ✓ boards with a display ⁴ | — | — | ✓ ⁵ |
 | `stdlib/tasks` | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `stdlib/touch` | — | ✓ boards with a touch controller ⁶ | — | — | ✓ ⁶ |
+| `stdlib/ui` | — | ✓ boards with a display ⁴ | — | — | ✓ ⁵ |
 | `stdlib/usb` | — | ✓ S2, S3, P4 | — | — | ✓ |
 
 ¹ The module is there, but the RP2350 and the i.MX RT1062 have no file system yet: every

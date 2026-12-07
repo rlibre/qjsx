@@ -16,6 +16,7 @@ namespace ili9881c {
 namespace {
 
 // Commands every such controller has (MIPI DCS).
+const uint8_t SOFTWARE_RESET = 0x01;
 const uint8_t SLEEP_OUT = 0x11;
 const uint8_t DISPLAY_ON = 0x29;
 const uint8_t MEMORY_ACCESS = 0x36;
@@ -23,6 +24,7 @@ const uint8_t PIXEL_FORMAT = 0x3A;
 
 const uint8_t PIXEL_FORMAT_16_BITS = 0x55;  // 5 bits of red, 6 of green, 5 of blue
 const int     AFTER_SLEEP_OUT_MS = 120;     // the controller wakes up
+const int     AFTER_RESET_MS = 120;         // after its software reset
 const int     AFTER_DISPLAY_ON_MS = 20;
 
 } // namespace
@@ -482,6 +484,15 @@ const Command WAVESHARE_7A_COMMANDS[] = {
 };
 
 const Panel WAVESHARE_7_DSI_TOUCH_A = { WAVESHARE_7A_COMMANDS, sizeof(WAVESHARE_7A_COMMANDS) / sizeof(WAVESHARE_7A_COMMANDS[0]) };
+
+bool reset(SendCommand *send) {
+    if (!send(SOFTWARE_RESET, nullptr, 0)) {
+        return false;
+    }
+
+    platform::sleepMs(AFTER_RESET_MS);
+    return true;
+}
 
 bool start(const Panel *panel, SendCommand *send) {
     // the table of the panel (it ends on page 0, where the commands of

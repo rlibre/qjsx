@@ -22,13 +22,23 @@
 //      (followed through re-exports); 'import * as ns' uses every export of
 //      the module, however ns is used;
 //   3. what remains of the removable declarations is unused.
+// An import names an export the other module must still have when the
+// program starts, used or not: a name of an import clause 'import { a, b }'
+// the module does not use is left out with the declarations; a default
+// import ('import x from'), which cannot be left out without breaking the
+// syntax, keeps the export it names even when x is unused ('import * as ns'
+// needs no export: nothing is kept for it). The same for a name of an
+// import clause whose outline has no range (a library made before them).
 // A module with a direct eval(), or without outline, keeps everything. A
 // top-level declaration is only reachable by its name, written in the code
 // (modules do not put their names on globalThis): an object holding a
 // function names it, so x["name"]() never reaches a declaration left out.
 //
 // Leaving out: the text of the declaration (and of a name of an export
-// clause nothing imports) is replaced by spaces, line ends kept, and the
+// clause nothing imports, of a name of an import clause the module does not
+// use: with the comma after it, so the clause stays valid, 'import {} from'
+// at worst, which still runs the module) is replaced by spaces, line ends
+// kept, and the
 // module is compiled again: the positions of everything else are unchanged,
 // the debugger reads the original source.
 import { normalizeImport } from "qjsx:compile";
@@ -39,6 +49,14 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 // ### Exports ##################################################################
+
+/**
+ * True if the import entry 'entry' of an outline is a name of an import
+ * clause with its range, which can be left out.
+ */
+function isClauseImport(entry) {
+    return entry.end > entry.start;
+}
 
 /**
  * The exports of a module by exported name, and its 'export * from'
@@ -217,6 +235,16 @@ class UseWalk {
                 for (const imported of use.outline.imports) {
                     this.useName(use, imported.local);
                 }
+                continue;
+            }
+
+            // an import that stays even unused: its export must stay too
+            // ('import * as' needs none)
+            for (const imported of use.outline.imports) {
+                const staysUnused = !isClauseImport(imported) && imported.imported !== "*";
+                if (staysUnused) {
+                    this.useImport(use, imported);
+                }
             }
         }
     }
@@ -253,15 +281,23 @@ class UseWalk {
             this.keepStatement(use, declaration);
         }
 
-        // imported: the export it names (all of them for 'import * as')
+        // imported: the export it names
         const imported = use.importOf.get(name);
         if (imported !== undefined) {
-            const target = normalizeImport(use.name, imported.module);
-            if (imported.imported === "*") {
-                this.useAllExports(target);
-            } else {
-                this.useExport(target, imported.imported);
-            }
+            this.useImport(use, imported);
+        }
+    }
+
+    /**
+     * The import entry 'imported' of a module is used: the export it names
+     * (all of them for 'import * as').
+     */
+    useImport(use, imported) {
+        const target = normalizeImport(use.name, imported.module);
+        if (imported.imported === "*") {
+            this.useAllExports(target);
+        } else {
+            this.useExport(target, imported.imported);
         }
     }
 
@@ -337,8 +373,9 @@ class UseWalk {
 
 /**
  * The ranges [start, end) of a module to replace by spaces: its removable
- * statements not kept, and the names of its export clauses nothing imports.
- * Each range comes with what it removes, for the report.
+ * statements not kept, the names of its export clauses nothing imports and
+ * the names of its import clauses it does not use. Each range comes with
+ * what it removes, for the report.
  */
 function unusedRanges(use) {
     const ranges = [];
@@ -355,6 +392,14 @@ function unusedRanges(use) {
     for (const entry of use.outline.exports) {
         const isClauseName = entry.end > entry.start;
         if (isClauseName && !use.usedExports.has(entry.exported)) {
+            ranges.push({ start: entry.start, end: entry.end, names: [] });
+        }
+    }
+
+    // the names of import clauses the module does not use: else it would
+    // still ask the other module for an export that may be left out
+    for (const entry of use.outline.imports) {
+        if (isClauseImport(entry) && !use.usedNames.has(entry.local)) {
             ranges.push({ start: entry.start, end: entry.end, names: [] });
         }
     }

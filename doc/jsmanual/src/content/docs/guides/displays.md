@@ -139,6 +139,26 @@ a filled one. `fillRoundRect(x, y, width, height, radius, color)` and `roundRect
 width, height, radius, thickness, color)` (its outline, inside its box) have the same
 radius at the four corners, at most half the smaller side.
 
+## Curves
+
+A curve of a chart or an oscilloscope trace is many short lines. `polyline(points,
+color)` draws them as ONE command of the list: 2 items per point, against 6 for each
+`line()`, so a trace of 300 points takes 600 items instead of 1800 (and fits the default
+list of 256 commands). `points` holds x, y of each point; an `Int16Array` is copied in
+one go, so keep one and refill it:
+
+```js
+const trace = new Int16Array(2 * 300);
+for (let i = 0; i < 300; i++) {
+    trace[2 * i] = 10 + i;
+    trace[2 * i + 1] = 160 + Math.round(80 * Math.sin(i / 20));
+}
+lcd.polyline(trace, 0x30e070);
+```
+
+The lines are one pixel thick, not smoothed. A firmware older than qjsx 0.3.2 does not
+know this command: flash the board again before using it.
+
 ## Text
 
 ### Make a font file
@@ -254,6 +274,18 @@ it: the program goes on meanwhile, as with a display on SPI. Measured on the Tab
 whole screen in about 120 ms, an area of 300 x 60 shown again and again 189 times a second
 (the JS thread busy 60 % of the time). `"builtin"` on a board without such a display is a
 `RangeError`.
+
+The panel reads that image again and again, 60 times a second, while it is being drawn:
+something that moves fast (a needle, digits that change) may show for a moment a row
+half old, half new. `buffers: 2` keeps a second image (1.8 MB of PSRAM on the Tab5): the
+program draws into the one the panel does not show, and each `show()` waits for the
+panel to start a frame (at most about 17 ms) before switching. Give `show()` several
+areas at once, `lcd.show([area1, area2])`, to switch once for all of them (`stdlib/ui`
+does).
+
+```js
+const lcd = new Display({ type: "builtin", backlight: 22, rotation: 90, buffers: 2 });
+```
 
 ### On a Linux board
 

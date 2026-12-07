@@ -4,6 +4,81 @@ A fixed defect leaves `known-bugs.md` and arrives here, with what was done. The 
 one comes first. The section "Measures and findings" at the end keeps the results of
 measurements that changed no code but settle a question.
 
+## 2026-12-07
+
+### Fixes of QuickJS taken from upstream and PrimJS (engine change AB)
+
+A review of what was fixed elsewhere since our base (`doc/upstream-watch.md`): upstream
+QuickJS from the release 2026-06-04 (3d5e064) to the master of 2026-11-28 (1febd3c),
+164 commits, and PrimJS up to its pull request #581. The user chose 21 of them: memory
+safety reachable from JS (allocation sizes that wrapped around on 32 bits, a view of a
+shrunk ArrayBuffer, stack overflows through iterator chains and bound functions, a use
+after free of the array iterator through a Proxy, `JSON.stringify` with a rope
+`space`, `Promise.withResolvers`, `build_backtrace`, `for-in`, the RegExp compiler out
+of memory), and wrong results or hangs (a concatenation in place on an atom,
+`unicode_script`, interrupts in long array functions, `JS_AutoInitProperty`, class
+elements after a line break, `{..."ab"}`, `export const [a, b]`, `-0.5 < -1n`,
+truncation of an array with holes, lengths on 64 bits, `includes` / `indexOf`). Each
+one and its source: `doc/engine-changes.md` AB.
+
+The microbench, against the same engine without the changes built by the same
+compiler, showed the fix of PrimJS for the array iterator (a reference held at each
+step) costing 30 % on a `for...of` over an array and 15 % on array destructuring. A
+dense array whose index is below its count of elements is now read directly (no JS can
+run there), the other objects keep the guarded path: `for...of` 20.2 -> 12.0 ns a step,
+destructuring −10 %, total −0.1 %. `tests/upstream.test.js` (23 checks; the sizes of
+2^29 + 1 only on a device: not run on a board yet), Release suite 138 OK, QuickJS's own
+tests 0 failure. Bytecode unchanged.
+
+### `BigInt.asUintN` of a negative value at a wide width (engine change AA)
+
+Found by the calculator demo: `BigInt.asUintN(64, -256n)` gave `-256n` instead of
+`2^64 - 256`; on a device (limbs of 32 bits) every width of 32 bits and more was wrong,
+positive values too (`asUintN(64, 2n ** 63n)` negative): 78 of the 308 cases of the new
+test on the Open Nextion. Upstream QuickJS has it (bellard/quickjs issue #557, fixed on
+2026-09-26 by commit c17f7fc1db). Asked by the user: done as PrimJS did (its pull
+request #462, Apache-2.0, technique read from its commit message, no code taken):
+sign extension to the width, the top limb cut, one more limb for the sign, normalized;
+a RangeError for a width past the largest BigInt. `doc/engine-changes.md` AA,
+`tests/bigint.test.js` (12 checks, 308 cases) on the PC and on the Open Nextion;
+QuickJS's own tests 0 failure; microbench 4448 / 4499 (noise).
+
+### `Display.rect()` ignored the origin
+
+Seen while reading `lib/stdlib/src/display.js` for `stdlib/ui`: `rect()` added its four
+sides without `#originX` / `#originY`, unlike every other drawing call, so after
+`setOrigin()` (a `Canvas` of `stdlib/ui`, a `ScrollView`) the outline was drawn at the
+wrong place. Fixed by the user's request: the origin added once, at the top of
+`rect()`.
+
+### Pruning broke an imported name nothing uses
+
+Reported by the user (seen in another project that took `host/js/prune.js` from qjsx).
+`b.js` imported `{ foo, bar }` from `a.js` and re-exported them by `export { foo, bar }`,
+the program took only `foo`: the build left `bar` out of `a.js`, the package refused to
+start with `SyntaxError: Could not find export 'bar' in module 'src/a.js'`. The same
+with an import `b.js` never used, or used only in a declaration left out.
+
+- **Cause**: an export was kept only when a used name led to it, but the import
+  declaration was never touched: `b.js` still asked `a.js` for `bar` when linking.
+- **Fix** (option B, chosen by the user): the outline (engine change W) gives the range
+  of each name of an import clause with the comma after it (`JSOutlineImport.start /
+  end`, `js_outline_import_range` called by `js_parse_import`; `start` / `end` of the
+  imports of `compile(..., { outline: true })`); `prune.js` replaces by spaces the names
+  of import clauses the module does not use (`import {} from` at worst, which still
+  runs the module), as it did for export clauses. A default import cannot be left out
+  without breaking the syntax: it keeps the export it names; an unused `import * as`
+  needs no export. An outline without import ranges (a library made before) keeps the
+  exports its imports name.
+- **Tests**: `tests/prune.test.js` 24 checks (the ranges of an import clause; the
+  fixture gained `relay.js` / `relayed.js`: names first and last of a clause, renamed,
+  re-exported by `export { }`, a default import and an `import * as` unused), the
+  fixture run from its sources, its package and with `qjsx-target`; tools, link,
+  bytes, modconst and types tests; Bellard's tests 0 failure (the engine-test build had
+  to be configured again: its makefiles named the former folder `C:/Sandbox/espjs`, and
+  linked with `LDFLAGS=-static`, else the executables need `libwinpthread-1.dll`);
+  microbench not run (only the parse of `import { }` while an outline is collected).
+
 ## 2026-11-19
 
 ### An archive of a release delivered a board that is not in the repository

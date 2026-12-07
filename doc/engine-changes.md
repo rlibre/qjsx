@@ -903,7 +903,8 @@ changes on the devices, the bytecode format neither.
   the collector gets a `JSModuleOutline` once the module is parsed (nothing on a syntax
   error): the top-level statements (`JSOutlineStatement`: byte range, `removable`, the
   names declared, the names used), the imports (`JSOutlineImport`: module, imported name,
-  local name, position of the imported name), the exports (`JSOutlineExport`: exported
+  local name, position of the imported name, range of a name of an import clause with
+  its comma: added 2026-12-07), the exports (`JSOutlineExport`: exported
   name, local name, module of a re-export, range of a name of an export clause with its
   comma) and `has_eval`. Host: option `outline: true` of `compile()` (sys/compiler).
 - **Collection** (`compiler/outline.c`, new; `JSParseState.outline`):
@@ -925,13 +926,21 @@ changes on the devices, the bytecode format neither.
     it kept. Accepted: a getter that a left-out declaration would have run (key of a
     computed method, property read) is not run;
   - imports: `add_import` (`parser-module.c`) gets the position of the imported name;
-    exports: the range of each name of an export clause, with its comma;
+    `js_parse_import` gives the range of each name of an import clause `import { a,
+    b as c }`, with its comma (`js_outline_import_range`, 2026-12-07: the tool leaves
+    out the names a module does not use, see below); a default import and `import *
+    as` have none; exports: the range of each name of an export clause, with its comma;
   - a direct `eval` (`js_compile_warning`, kind EVAL) sets `has_eval`.
 - **In the tool**: see `doc/architecture.md` 4.5 and `host/js/prune.js`: the names used are
   followed from every statement that is kept, through imports, re-exports and
   `export * from`; `import * as ns` uses every export of the module; a module with
   `eval` keeps everything. What is unused is replaced by spaces (line ends kept: same
   positions), the module compiled again; the package keeps the original source.
+  Fixed 2026-12-07 (`doc/history.md`): an imported name the module does not use (an
+  import too many, or a name imported then re-exported by `export { }` that nobody
+  takes) still asked the other module for an export left out, and the package refused
+  to start; now such a name of an import clause is left out too, and a default import
+  (which cannot be) keeps the export it names.
 - **Measured** on the Teensy 4.0 (`temp/deadfn`, JS heap after start): 99 unused
   functions and a class of 20 methods 98,696 -> 65,344 bytes (the same bytecode as the
   source without them); `import { Mutex } from "stdlib/tasks"` 82,320 -> 67,016 bytes.
@@ -1029,6 +1038,112 @@ buffer overflow, a 4-byte read, on a 17-byte input whose byte_code is a lone
 - Test: `tests/bytecode.test.js` (qjsx-tests, function `readBytecode` of
   `tests/native/test_module.cpp`): a whole `OP_push_atom_value` is read, the same cut
   after its opcode byte or after 3 operand bytes is refused.
+
+## AA. BigInt.asUintN of a negative value at a wide width
+
+2026-12-07, found by the calculator demo (`demos/tab5-calculator`), asked by the user.
+`js_bigint_asUintN` (`builtins/bigint.c`) returned the BigInt as it was whenever the
+width covered all its limbs (`bits >= JS_SHORT_BIG_INT_BITS` for a short one, `bits >=
+len * JS_LIMB_BITS` for a long one). Right for `asIntN`, wrong for `asUintN` of a
+negative value: `BigInt.asUintN(64, -1n)` was `-1n` instead of `2^64 - 1`, and a long
+value whose cut top limb had its high bit set came back negative after normalization
+(`asUintN(64, 2n ** 63n)`). On a device (limbs of 32 bits) every width of 32 bits and
+more was concerned: 78 of the 308 cases of the test were wrong on the Open Nextion.
+Upstream QuickJS has it (issue #557, fixed on 2026-09-26 by commit c17f7fc1db, after our
+2026-06-04).
+
+- **Rewritten** after the technique PrimJS described (lynx-family/primjs pull request
+  #462, Apache-2.0: its commit message was read, no code taken): the value is returned
+  as it is only when it already fits (`asIntN`, or a non-negative value for `asUintN`);
+  otherwise its limbs (a short one seen as a one-limb BigInt) are sign-extended to the
+  width, the top limb cut to `bits` bits, and one limb added above, 0 for `asUintN` (a
+  top bit set is not a sign) or the sign of the cut value for `asIntN`; then
+  normalized and compacted. A negative value at a width past the largest BigInt is a
+  `RangeError` ("BigInt is too large to allocate") instead of an allocation that cannot
+  be made.
+- Bytecode unchanged, `BC_VERSION` not bumped.
+- Test: `tests/bigint.test.js` (`qjsx run`): every value of a list (short, long, both
+  signs, around 2^31, 2^32, 2^63, 2^64, 2^100, 2^130) at every width of a list (1 to 200,
+  around 32 and 64) against the definitions by modular arithmetic, the cases of issue
+  #557, widths 0 and huge. Run on the PC (limbs of 64 bits) and on the Open Nextion
+  (limbs of 32 bits).
+
+## AB. Fixes taken from upstream QuickJS and from PrimJS
+
+2026-12-07, asked by the user after a review of what was fixed elsewhere since our base
+(`doc/upstream-watch.md`): upstream QuickJS from the release 2026-06-04 (commit 3d5e064)
+to the master of 2026-11-28 (commit 1febd3c), 164 commits, and PrimJS
+(lynx-family/primjs, Apache-2.0) up to its pull request #581. 21 fixes taken, numbered as
+in the list given to the user; each place is commented `qjsx: ... (upstream <commit>;
+engine change AB)`. For PrimJS, and for no. 1, only the technique was taken, no code.
+
+Memory safety reachable from JS:
+
+1. **Allocation sizes checked** (upstream 2519774, issues #535 / #536: overflow checks
+   for array allocations): on a 32-bit device `count * sizeof(JSValue)` wrapped around.
+   New `js_malloc_array`, `js_mallocz_array`, `js_realloc_elements` (`core/runtime.c`,
+   `core/core.h`) used where the count comes from JS: `expand_fast_array` and the list
+   of property names (`core/properties.c`), `ownKeys` of a Proxy (`builtins/proxy.c`).
+   Not the whole rewrite of 2519774 (technique only).
+2. **A view of an ArrayBuffer that shrank** (56d38b8, #608): its length of now
+   (`builtins/typedarray.c`).
+3. **Stack of a chain of iterators** (d28175a): the native fast path of
+   `JS_IteratorNext` checks the stack (`core/iteration.c`).
+4. **Stack of `instanceof` through bound functions** (557d843, `core/properties.c`).
+5. **`JSON.stringify` with a rope string as `space`** (PrimJS #528, `builtins/json.c`).
+6. **Array iterator**: the object held while JS may run, the iterator checked again
+   after its length is read (PrimJS #528, a use after free through a reentrant `next()`
+   on a Proxy; `builtins/array.c`). That reference cost 30 % on a `for...of` over an
+   array (microbench `array_for_of`, 20.6 -> 28.1 ns a step): a dense array
+   (`fast_array`) whose index is below its count of elements is now read directly,
+   since no JS can run there; every other object takes the guarded path. Result:
+   20.2 -> 12.0 ns a step, faster than before AB.
+7. **`Promise.withResolvers`**: a double free on an error (0943061, its withResolvers
+   part only; `builtins/promise.c`).
+8. **`build_backtrace` out of memory**: a use after free (cd97c2b, #529; `core/errors.c`).
+9. **`for-in` of a value whose conversion throws**: the exception used as an object
+   (3579302, `core/iteration.c`).
+10. **RegExp compiler out of memory**: `dbuf_error` tested before each patch and each
+    parse step (PrimJS #521, `libregexp.c`).
+
+Wrong results or hangs:
+
+12. **Concatenation in place on a string that is an atom** (b50e8fc, `core/strings.c`).
+13. **Endless loop in `unicode_script`** (817509a, `libunicode.c`).
+14. **Interrupts polled** in `every`, `reduce`, `includes`, `indexOf`, `lastIndexOf`,
+    `find` (fa8665b, `builtins/array.c`): a long call can be stopped (debugger pause,
+    stop, deploy).
+15. **`JS_AutoInitProperty` out of memory** (5febaaa, #580, `core/properties.c`).
+16. **Class elements after a line break** following `get`, `set` or `static` (55c5f0b,
+    #567; `compiler/parser-expr.c`, `compiler/parser-class.c`).
+17. **`{..."ab"}`** gave `{}` (b19b2ec, #611; only `JS_CopyDataProperties`,
+    `core/iteration.c`).
+18. **`export const [a, b] = ...`** exported nothing (ef661c3, `compiler/parser-expr.c`).
+    The outline (W) sees these names: a package that imports them is pruned and runs as
+    its sources (checked with `qjsx build`).
+19. **`-0.5 < -1n`** was true (7852f3a, #583, `core/bigint-arith.c`).
+21. **Truncation of an array with holes** (3c4c6ed, #585: `delete_property_no_move`,
+    `core/properties.c`).
+22. **Lengths on 64 bits** (e25861c, #597): the array iterator (`JSArrayIteratorData.idx`
+    an `int64_t`, `quickjs-internal.h`; `{length: -1}` made 2^32 - 1 steps),
+    `RegExp[Symbol.replace]` (`builtins/regexp.c`), `ownKeys` (`builtins/proxy.c`).
+23. **`includes` / `indexOf`** bounded by the length read before `fromIndex` (5e0646c,
+    #632; `builtins/array.c`).
+
+Not taken for now ("later", user): no. 11, 20 and 24-29 of the list, and the fixes of
+low importance; `doc/upstream-watch.md` lists them.
+
+- Bytecode unchanged, `BC_VERSION` not bumped. The firmwares must be flashed again to
+  get these fixes.
+- Test: `tests/upstream.test.js` (`qjsx run`, fixture `tests/fixtures/upstream/exports.js`):
+  each fix by the JS that showed it, except the ones reached only out of memory; the
+  iterator of a dense array (keys, entries, an array that grows, shrinks, has holes
+  read through its prototype, becomes sparse while iterated); on a 32-bit device,
+  `toReversed` and `ownKeys` with a length of 2^29 + 1.
+- Bellard's tests: 0 failure. Microbench, against the same engine without AA and AB,
+  both built by gcc 16.2 (UCRT64), 2 passes: total −0.1 %; `array_for_of` −40 %,
+  `local_destruct` / `global_destruct` −10 % (the dense array path); nothing else past
+  ±5 %.
 
 ## Limits and items not done
 
@@ -1129,3 +1244,5 @@ Measurements of 2026-11-10:
 | `compiler/outline.c` (new), `quickjs-debug.h`, `quickjs-internal.h`, `compiler/compiler.h`, `compiler/eval.c`, `compiler/emitter.c`, `compiler/parser-func.c`, `compiler/parser-expr.c`, `compiler/parser-module.c`, `compiler/debug-info.c` (also) | outline of a module: statements, names declared and used, imports, exports (W) |
 | `quickjs-debug.h`, `compiler/outline.c`, `compiler/compiler.h`, `compiler/parser-module.c` (also) | requests of a module in the outline: import attributes and position (Y) |
 | `bytecode/reader.c`, `bytecode/writer.c` (also) | a truncated opcode refused before its operand is read (Z) |
+| `builtins/bigint.c` | `BigInt.asUintN` / `asIntN` rewritten: a negative value at a wide width (AA) |
+| `core/runtime.c`, `core/core.h`, `core/properties.c`, `core/iteration.c`, `core/errors.c`, `core/strings.c`, `core/bigint-arith.c`, `builtins/array.c`, `builtins/json.c`, `builtins/promise.c`, `builtins/proxy.c`, `builtins/regexp.c`, `builtins/typedarray.c`, `compiler/parser-expr.c`, `compiler/parser-class.c`, `libregexp.c`, `libunicode.c`, `quickjs-internal.h` (also) | fixes taken from upstream QuickJS and PrimJS; dense array path of the array iterator (AB) |

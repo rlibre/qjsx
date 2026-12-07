@@ -169,7 +169,11 @@ JSValue JS_GetTypedArrayBuffer(JSContext *ctx, JSValueConst obj,
     if (pbyte_offset)
         *pbyte_offset = ta->offset;
     if (pbyte_length)
-        *pbyte_length = ta->length;
+        /* qjsx: the length of now, not ta->length, which a length-tracking
+           view of a resizable buffer keeps after the buffer shrank: the
+           natives that write these bytes wrote past it (upstream 56d38b8,
+           issue #608; engine change AB) */
+        *pbyte_length = (size_t)p->u.array.count << typed_array_size_log2(p->class_id);
     if (pbytes_per_element) {
         *pbytes_per_element = 1 << typed_array_size_log2(p->class_id);
     }

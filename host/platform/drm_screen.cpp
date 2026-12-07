@@ -479,7 +479,7 @@ bool openDrm(const char *path, int width, int height) {
     size_t bytes = (size_t)imageWidth * (size_t)imageHeight * sizeof(uint16_t);
     uint16_t *pixels = (uint16_t *)memory::allocate(bytes);
     memset(pixels, 0, bytes);
-    image = board::Screen{ pixels, imageWidth, imageHeight };
+    image = board::Screen{ pixels, imageWidth, imageHeight, 0 };
 
     // the display of the board from now (the device stays open: closing it
     // would drop the master)

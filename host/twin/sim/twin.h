@@ -697,9 +697,10 @@ enum class BridgeEvent {
 
 /**
  * Makes the image of the display, 'width' x 'height', black (twin's thread,
- * when the part is built). False if there is one already, of another size.
+ * when the part is built), 'ppi' pixels per inch of its glass (0: unknown).
+ * False if there is one already, of another size.
  */
-bool screenStart(int width, int height);
+bool screenStart(int width, int height, int ppi);
 
 /**
  * Copies the pixels of the area (x, y, width, height) of the image into

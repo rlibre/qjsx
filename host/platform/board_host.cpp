@@ -527,6 +527,14 @@ void identity(Identity *identity) {
 }
 
 /**
+ * The description of the board of a twin (its board file); none for the
+ * desktop agent.
+ */
+const char *description() {
+    return state.options.description;
+}
+
+/**
  * The desktop system, named like Node's process.platform, or the platform of
  * the board of a twin.
  */

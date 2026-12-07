@@ -25,6 +25,7 @@ struct HostOptions {
     const char *chip;       // chip of the board ("ESP32-S3")
     const char *board;      // name of the board ("YD-ESP32-S3")
     const char *platform;   // process.platform of the board ("esp32")
+    const char *description;// JSON text of the board's file (board::description()); static
     size_t      maxMessage; // largest message of the agent's link (board::agentMaxMessage); 0: 64 KB
 };
 
