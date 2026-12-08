@@ -6,6 +6,40 @@ measurements that changed no code but settle a question.
 
 ## 2026-12-08
 
+### A DEBUG_DETACH arriving while the program ended was lost
+
+Found while running the debugger suites on the M5Stack Tab5 (after the fix of the USB
+Serial/JTAG link): `tests/proxy.test.js` sends STOP then DEBUG_DETACH; on the PC the run
+had ended before the detach arrived (applied at once, `applyWithoutRuntime`), on the board
+the detach was queued for the JS thread of the run that was ending, and `finish()`
+answered every queued request "the program has ended": the detach was never applied
+(`_attached` stayed true; the same for DEBUG_ATTACH and SET_EXCEPTIONS). The next run
+would wait at its first module for a debugger gone (with `qjsx debug` still connected
+and no VS Code: for good). Done (`common/agent/debugger.cpp`): `answerOrphan()`, the
+queued requests that only change the debugging state (`isStateRequest`) are applied as
+without a run and answered; the others still get the error. Not reproducible on the PC
+(the race does not happen there): `tests/debugger.test.js` (78) sends STOP and
+DEBUG_DETACH without waiting and checks the next run is not held, as a guard; shown on
+the Tab5: proxy 68/68 there (it stopped on that error before), debugger 78/78, cdp 62/62.
+
+### Frames larger than 4 KB lost on the USB Serial/JTAG link (Tab5, Waveshare P4, C6)
+
+Found while running the debugger suites on the M5Stack Tab5 after the reflash of the day.
+The boards whose agent link is the chip's USB Serial/JTAG wrote each frame in ONE
+`usb_serial_jtag_write_bytes` call, with a transmit buffer of 4,096 bytes, while their
+messages may be 64 KB: a larger frame never came out (measured: a CALL answer of 4,060
+characters arrived, one of 4,100 never; the Open Nextion, on a UART, passed 9,000).
+Unseen before: no test made an answer that large on such a board (the long strings of
+points 9 and 12 did). Every answer or event over 4 KB was lost there: long strings, pages
+of variables / stack / properties, probably `qjsx device read` of a file over 4 KB. Done
+(`ports/esp32/main/board_esp32.cpp`): `writeLink` writes in pieces of half the buffer
+(`LINK_WRITE_PIECE`), each waiting for room, a piece partly taken ending the write (a
+host that reads nothing). A log line of ESP-IDF from another task could now fall between
+two pieces of a frame (the host drops it, an answer comes again); the program's output
+travels in LOG frames during a session. Tried on the Tab5: 9,000 characters and long
+strings arrive; debugger 77/77, cdp 62/62. The Waveshare P4 and the C6 board need the
+new firmware too.
+
 ### Evaluations that must have no side effect ran on the device
 
 Found by the review of the debugger (`working_on.md`, point 24). Read in js-debug's sources

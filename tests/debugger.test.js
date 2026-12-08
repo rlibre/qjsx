@@ -342,8 +342,24 @@ await device.hello();
 const listed = await device.request(KIND.LIST_SCRIPTS, {}, { timeout: 2000, attempts: 1 });
 equal(listed.get(KEY.SCRIPTS)?.join(","), "src/main.js,src/shapes.js",
     "a request with the id of a waiting request of the previous host is answered");
+// --- a DEBUG_DETACH that arrives while the program ends (sent right after
+// STOP, queued for the JS thread of a run that stops): applied all the same,
+// so the next run does not wait at its first module for a debugger gone
+await device.request(KIND.DEBUG_ATTACH);
+const stopping = device.request(KIND.STOP);
+const detaching = device.request(KIND.DEBUG_DETACH);
+await stopping;
+let detachError = "";
+try {
+    await detaching;
+} catch (error) {
+    detachError = error.message;
+}
+equal(detachError, "", "a DEBUG_DETACH sent while the program ends is answered");
+output.length = 0;
+await device.request(KIND.RUN);
+await expectOutput("area 12\n", "it was applied: the next run goes on without waiting for the debugger");
 await device.request(KIND.STOP);
-await expectEvent(KIND.EXITED, "spinning program stopped");
 
 await device.request(KIND.DEBUG_DETACH);
 device.close();

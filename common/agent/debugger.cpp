@@ -409,6 +409,50 @@ void Debugger::post(const uint8_t *message, size_t size) {
 }
 
 /**
+ * A request left in the queue when the run ended: its fields decoded again,
+ * applied under _signal when it only changes the debugging state (the run
+ * is no longer active: the next start() reads that state), answered.
+ */
+void Debugger::answerOrphan(const Request *request) {
+    // the others need the program
+    if (!isStateRequest(request->kind)) {
+        _agent->answerDebugError(request->id, request->session, "the program has ended");
+        return;
+    }
+
+    // its fields (post() kept only kind and id)
+    cbor::Reader reader(request->data, request->size);
+    int64_t kind = 0;
+    int64_t id = 0;
+    Fields fields;
+    if (!readHeader(&reader, &kind, &id) || !fields.parse(&reader)) {
+        _agent->answerDebugError(request->id, request->session, "the program has ended");
+        return;
+    }
+
+    // applied as without a run, then answered
+    _signal.lock();
+    const char *error = applyWithoutRuntime(kind, &fields);
+    _signal.unlock();
+
+    if (error != nullptr) {
+        _agent->answerDebugError(request->id, request->session, error);
+    } else {
+        cbor::Writer empty;
+        _agent->answerDebugRequest(request->id, request->session, &empty, 0);
+    }
+}
+
+/**
+ * True for the requests that only change the debugging state: they need no
+ * program (applyWithoutRuntime).
+ */
+bool Debugger::isStateRequest(int64_t kind) {
+    bool isAttach = kind == KIND_DEBUG_ATTACH || kind == KIND_DEBUG_DETACH;
+    return isAttach || kind == KIND_SET_EXCEPTIONS;
+}
+
+/**
  * No program is running (transport thread, _signal held): only the
  * debugging state can change; the next start() reads it (and installs the
  * hook if attached).
@@ -558,11 +602,14 @@ void Debugger::finish() {
     _mailbox = nullptr;
     _signal.unlock();
 
-    // outside the lock: answer the orphan requests with an error
+    // the orphan requests: those that only change the debugging state
+    // (DEBUG_ATTACH / DETACH, SET_EXCEPTIONS) are applied as without a run (a
+    // DEBUG_DETACH lost here would leave the next run waiting at its first
+    // module for a debugger gone); the others get an error
     while (orphans != nullptr) {
         Request *request = orphans;
         orphans = request->next;
-        _agent->answerDebugError(request->id, request->session, "the program has ended");
+        answerOrphan(request);
         memory::release(request->data);
         memory::release(request);
     }

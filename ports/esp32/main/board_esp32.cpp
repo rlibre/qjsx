@@ -495,6 +495,7 @@ const int    READ_TIMEOUT_MS = 20;       // the reader gives what came after tha
 
 const char LINK_NAME[] = "USB Serial/JTAG";   // in the message of startLinks
 const int  LINK_WRITE_TIMEOUT_MS = 100;       // a host that reads nothing: the rest of a write is dropped
+const size_t LINK_WRITE_PIECE = LINK_TX_BUFFER / 2;   // bytes given to the driver at once (writeLink)
 
 /**
  * Installs the driver of the USB Serial/JTAG; stdout / stderr go through it.
@@ -514,10 +515,31 @@ bool installLink() {
 /**
  * Writes bytes to the host; returns how many went into the driver (fewer
  * when the host has read nothing for LINK_WRITE_TIMEOUT_MS: USB is not a
- * wire that always takes the bytes).
+ * wire that always takes the bytes). In pieces of at most LINK_WRITE_PIECE
+ * bytes: the driver never takes a write larger than its transmit buffer
+ * (measured on the M5Stack Tab5, 2026-12-08: an answer of 4,100 bytes never
+ * came out, one of 4,060 did), while a message of the agent may be 64 KB.
  */
 int writeLink(const uint8_t *data, size_t size) {
-    return usb_serial_jtag_write_bytes(data, size, pdMS_TO_TICKS(LINK_WRITE_TIMEOUT_MS));
+    size_t written = 0;
+
+    // piece by piece, each waiting for room in the transmit buffer; a piece
+    // only partly taken (the host reads nothing) ends the write
+    while (written < size) {
+        size_t left = size - written;
+        size_t piece = left < LINK_WRITE_PIECE ? left : LINK_WRITE_PIECE;
+        int taken = usb_serial_jtag_write_bytes(data + written, piece, pdMS_TO_TICKS(LINK_WRITE_TIMEOUT_MS));
+        if (taken <= 0) {
+            break;
+        }
+
+        written += (size_t)taken;
+        if ((size_t)taken < piece) {
+            break;
+        }
+    }
+
+    return (int)written;
 }
 
 /**
@@ -576,9 +598,12 @@ void waitLinkSent(int timeoutMs) {
 #endif
 
 // agent::Link over the console. The console (printf, IDF logs) shares the
-// link: every write goes through the driver, one call at a time, so a frame
-// is never cut by text, and the host takes the bytes outside frames as
-// console.
+// link: every write goes through the driver, and the host takes the bytes
+// outside frames as console. A frame is one driver call on a UART; on the
+// USB Serial/JTAG it goes in pieces (writeLink), so a log line of ESP-IDF
+// written by another task meanwhile would cut it: the host drops it (CRC),
+// an answer comes again. The program's output is not concerned: during a
+// session it travels in LOG frames of the agent.
 class ConsoleLink : public agent::Link {
 public:
     /**

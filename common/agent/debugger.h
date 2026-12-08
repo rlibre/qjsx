@@ -172,11 +172,24 @@ private:
     static bool      isLight(int64_t kind);
 
     /**
+     * True for the requests that only change the debugging state
+     * (DEBUG_ATTACH, DEBUG_DETACH, SET_EXCEPTIONS).
+     */
+    static bool      isStateRequest(int64_t kind);
+
+    /**
      * Transport thread, no run, _signal held: applies a request that only
      * changes the debugging state. Returns nullptr if applied, else the
      * error to answer (static text).
      */
     const char      *applyWithoutRuntime(int64_t kind, const Fields *fields);
+
+    /**
+     * JS thread, at the end of a run (finish()): answers a request still
+     * queued. One that only changes the debugging state is applied as
+     * without a run; the others get "the program has ended".
+     */
+    void             answerOrphan(const Request *request);
 
     /**
      * JS thread: true while the host is attached. When it has left

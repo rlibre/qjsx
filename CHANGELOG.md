@@ -79,6 +79,13 @@ or a firmware to be flashed again; `Z` for fixes only.
 
 ### Fixed
 
+- Debugging: when VS Code disconnected at the moment the program ended, the next run of
+  the program could wait for ever for the debugger that had left. The firmwares must be
+  flashed again for it.
+- Boards linked by the chip's own USB port (M5Stack Tab5, Waveshare ESP32-P4, ESP32-C6):
+  any message from the board larger than 4 KB was lost (long values in the debugger,
+  large pages of variables, reading a large file from the board). The firmwares must be
+  flashed again for it.
 - Debugging: typing `relay.toggle().` in the debug console ran `toggle()` on the board at
   each key (VS Code evaluates the expression to propose its completions); an expression
   that VS Code asks to evaluate without side effects is now refused instead.
