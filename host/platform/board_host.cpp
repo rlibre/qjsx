@@ -24,6 +24,7 @@
 #include "protocol.h"
 #include "files.h"
 #include "modules.h"
+#include "paths.h"
 #include "platform.h"
 #include "region_heap.h"
 #include "sockets.h"
@@ -207,13 +208,15 @@ private:
 
 /**
  * The TCP links: one host at a time, a new host replaces the previous one.
- * An accept thread waits for hosts; each host has a reader thread.
+ * An accept thread waits for hosts; each host has a reader thread. One reader
+ * thread at a time: the agent's receive() is for one thread only.
  */
 struct Connections {
-    agent::Agent    *agent;              // borrowed: the agent the links are attached to
-    sockets::Socket  listener;           // listening socket of the accept thread
-    platform::Mutex  mutex;              // protects current
-    TcpLink         *current = nullptr;  // connected host, owned by its reader thread; nullptr: none
+    agent::Agent     *agent;                 // borrowed: the agent the links are attached to
+    sockets::Socket   listener;              // listening socket of the accept thread
+    platform::Signal  signal;                // lock of the fields below; wakes the accept thread when a reader ends
+    TcpLink          *current = nullptr;     // connected host, owned by its reader thread; nullptr: none
+    bool              readerRunning = false; // a reader thread runs (until its link is freed)
 };
 
 // Everything the desktop board knows (one board per process).
@@ -234,7 +237,7 @@ HostState state;                           // the board of this process
 void endLink(TcpLink *link, const char *reason) {
     // detach the link from the agent only if it is still the current one (a
     // replaced link was already swapped out by attach(newLink))
-    state.connections.mutex.lock();
+    state.connections.signal.lock();
     bool stillCurrent = state.connections.current == link;
     if (stillCurrent) {
         state.connections.agent->attach(nullptr);
@@ -243,11 +246,22 @@ void endLink(TcpLink *link, const char *reason) {
         fflush(stdout);
     }
 
-    state.connections.mutex.unlock();
+    state.connections.signal.unlock();
 
     // nobody else uses the link now: close and delete it
     sockets::closeSocket(link->socket());
     delete link;
+}
+
+/**
+ * The reader thread has ended (or could not start): the accept thread, which
+ * may wait for it, can attach the next host.
+ */
+void readerEnded() {
+    state.connections.signal.lock();
+    state.connections.readerRunning = false;
+    state.connections.signal.notify();
+    state.connections.signal.unlock();
 }
 
 /**
@@ -273,9 +287,11 @@ void readerThread(void *argument) {
         }
     }
 
-    // the buffer freed; then detach, close and delete the link
+    // the buffer freed; then detach, close and delete the link; last, tell
+    // the accept thread that no reader runs any more
     memory::release(buffer);
     endLink(link, "host disconnected");
+    readerEnded();
 }
 
 /**
@@ -292,17 +308,31 @@ void acceptThread(void *) {
             break;
         }
 
-        // under the mutex, the new link replaces the current one
+        // under the lock, the previous host is replaced: detached from the
+        // agent at once (what it still sends is answered to nobody), its
+        // socket shut down so that its reader thread ends and frees it
         TcpLink *link = new TcpLink(socket);
-        state.connections.mutex.lock();
-        if (state.connections.current != nullptr) {
-            // the previous host is replaced: its reader thread ends and frees it
-            sockets::shutdownSocket(state.connections.current->socket());
+        state.connections.signal.lock();
+        TcpLink *previous = state.connections.current;
+        if (previous != nullptr) {
+            state.connections.current = nullptr;
+            state.connections.agent->attach(nullptr);
+            sockets::shutdownSocket(previous->socket());
         }
 
+        // wait until no reader thread runs: the previous one may be inside the
+        // agent's receive(), which is for one thread only; once it has ended,
+        // everything the previous host sent has been handled before the new
+        // host is attached
+        while (state.connections.readerRunning) {
+            state.connections.signal.wait(-1);
+        }
+
+        // the new link is attached
         state.connections.current = link;
         state.connections.agent->attach(link);
-        state.connections.mutex.unlock();
+        state.connections.readerRunning = true;
+        state.connections.signal.unlock();
 
         // start the reader thread of the new link, which owns it from then on;
         // if it cannot start, nothing would ever read the link: end it now
@@ -310,6 +340,7 @@ void acceptThread(void *) {
         fflush(stdout);
         if (!platform::startThread(&readerThread, link, platform::defaultThreadOptions("agent-reader"))) {
             endLink(link, "host dropped: cannot start a reader thread");
+            readerEnded();
         }
     }
 }
@@ -330,14 +361,9 @@ char *absoluteDataDirectory(const char *storage) {
     }
 
     // "<base>/<storage>/data", or "<storage>/data"
-    size_t baseLength = base != nullptr ? strlen(base) + 1 : 0;
-    size_t size = baseLength + strlen(storage) + sizeof("/data");
-    char *directory = (char *)memory::allocate(size);
-    if (base != nullptr) {
-        snprintf(directory, size, "%s/%s/data", base, storage);
-    } else {
-        snprintf(directory, size, "%s/data", storage);
-    }
+    char *storageFolder = base != nullptr ? paths::join(base, storage) : memory::copyText(storage, strlen(storage));
+    char *directory = paths::join(storageFolder, "data");
+    memory::release(storageFolder);
 
     // '/' separators, as every path given to JS
     memory::release(base);
@@ -565,10 +591,12 @@ bool confineFiles() {
 }
 
 /**
- * The data folder is on the PC's disk: no size of its own.
+ * The data folder is on the PC's disk: no size of its own, and the disk's
+ * use says nothing about it (the agent adds up its files).
  */
-uint64_t dataCapacity() {
-    return 0;
+bool dataUsage(DataUsage *out) {
+    (void)out;
+    return false;
 }
 
 /**

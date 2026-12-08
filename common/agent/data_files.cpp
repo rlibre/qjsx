@@ -7,6 +7,7 @@
 
 // The files of the device's data folder, for the host (see data_files.h).
 #include "data_files.h"
+#include "paths.h"
 #include "files.h"
 #include "memory.h"
 
@@ -17,34 +18,26 @@ namespace agent {
 
 namespace {
 
-const char TEMPORARY_SUFFIX[] = ".qjsx-part";   // the file being written, renamed once complete
-const size_t MAX_PATH = 512;                    // bytes of a resolved path (on the heap: the stack is small)
-
-/**
- * True when 'name' ends with the suffix of a temporary file.
- */
-bool isTemporary(const char *name) {
-    size_t length = strlen(name);
-    size_t suffix = sizeof(TEMPORARY_SUFFIX) - 1;
-    return length > suffix && strcmp(name + length - suffix, TEMPORARY_SUFFIX) == 0;
-}
+const size_t MAX_PATH = 512;   // bytes of a resolved path (on the heap: the stack is small)
 
 // What list() gathers, entry by entry.
 struct Listing {
-    const char *folder;     // the absolute folder listed
-    FileEntry  *entries;    // malloc'd, grown as needed
-    int         count;      // entries used
-    int         capacity;   // entries allocated
+    const char *folder;         // the absolute folder listed
+    bool        isDataFolder;   // the data folder itself: its temporary file left out
+    FileEntry  *entries;        // malloc'd, grown as needed
+    int         count;          // entries used
+    int         capacity;       // entries allocated
 };
 
 /**
- * listDirectory visitor: adds 'name' with its size and type (temporary
- * files left out).
+ * listDirectory visitor: adds 'name' with its size and type (the temporary
+ * file of the agent left out).
  */
 bool addEntry(void *opaque, const char *name) {
-    // the temporary file of an unfinished write is not shown
+    // the temporary file of the agent, at the root, is not shown
     Listing *listing = (Listing *)opaque;
-    if (isTemporary(name)) {
+    bool isTemporary = listing->isDataFolder && strcmp(name, DATA_WRITE_TEMPORARY) == 0;
+    if (isTemporary) {
         return true;
     }
 
@@ -138,11 +131,15 @@ DataFiles::~DataFiles() {
  * Keeps a copy of the folder.
  */
 void DataFiles::setFolder(const char *folder) {
+    // the copy
     memory::release(_folder);
     _folder = nullptr;
     if (folder != nullptr) {
         _folder = memory::copyText(folder, strlen(folder));
     }
+
+    // a temporary file left by a power cut goes now
+    dropLeftovers();
 }
 
 /**
@@ -190,8 +187,8 @@ int DataFiles::resolve(const char *relative, size_t length, bool allowRoot, char
             return EINVAL;
         }
 
-        // room for it, and for the suffix of a temporary file after it
-        if (used + 1 + size + sizeof(TEMPORARY_SUFFIX) >= MAX_PATH) {
+        // room for it
+        if (used + 1 + size >= MAX_PATH) {
             memory::release(path);
             return ENAMETOOLONG;
         }
@@ -207,6 +204,15 @@ int DataFiles::resolve(const char *relative, size_t length, bool allowRoot, char
     if (!anyName && !allowRoot) {
         memory::release(path);
         return EINVAL;
+    }
+
+    // the temporary file of the agent is out of reach: its name is reserved
+    size_t folderLength = strlen(_folder);
+    const char *rest = path + folderLength;
+    bool isTemporary = rest[0] == '/' && strcmp(rest + 1, DATA_WRITE_TEMPORARY) == 0;
+    if (isTemporary) {
+        memory::release(path);
+        return EACCES;
     }
 
     // a copy of its exact size to the caller
@@ -235,7 +241,8 @@ int DataFiles::list(const char *path, size_t length, FileEntry **entries, int *c
     }
 
     // its entries
-    Listing listing = { folder, nullptr, 0, 0 };
+    bool isDataFolder = strcmp(folder, _folder) == 0;
+    Listing listing = { folder, isDataFolder, nullptr, 0, 0 };
     if (error == 0 && !files::listDirectory(folder, &addEntry, &listing)) {
         error = errno;
     }
@@ -309,7 +316,7 @@ int DataFiles::read(const char *path, size_t length, int64_t offset, uint8_t *bu
 }
 
 /**
- * Creates the temporary file next to the target.
+ * Creates the temporary file of the agent (at the root of the data folder).
  */
 int DataFiles::beginWrite(const char *path, size_t length, int64_t size) {
     // an unfinished write is dropped; a negative size refused
@@ -332,11 +339,18 @@ int DataFiles::beginWrite(const char *path, size_t length, int64_t size) {
         return EISDIR;
     }
 
-    // the temporary file (its parent must exist)
-    size_t targetLength = strlen(target);
-    char *temporary = (char *)memory::allocate(targetLength + sizeof(TEMPORARY_SUFFIX));
-    memcpy(temporary, target, targetLength);
-    memcpy(temporary + targetLength, TEMPORARY_SUFFIX, sizeof(TEMPORARY_SUFFIX));
+    // the parent folder of the target must exist (the rename would fail at
+    // the end, after every byte was sent)
+    char *parent = paths::folder(target);
+    bool parentExists = files::stat(parent, &status) && status.isDirectory;
+    memory::release(parent);
+    if (!parentExists) {
+        memory::release(target);
+        return ENOENT;
+    }
+
+    // the temporary file
+    char *temporary = paths::join(_folder, DATA_WRITE_TEMPORARY);
     FILE *opened = files::open(temporary, "wb");
     if (opened == nullptr) {
         error = errno;
@@ -428,6 +442,23 @@ void DataFiles::abortWrite() {
     _writeFile = nullptr;
     _writeTemporary = nullptr;
     _writeTarget = nullptr;
+}
+
+/**
+ * The write in progress, then the temporary file itself if it is there.
+ */
+void DataFiles::dropLeftovers() {
+    // the write in progress (its temporary file removed)
+    abortWrite();
+
+    // a temporary file no write tracks (a power cut during a write)
+    if (_folder == nullptr) {
+        return;
+    }
+
+    char *temporary = paths::join(_folder, DATA_WRITE_TEMPORARY);
+    files::removeFile(temporary);
+    memory::release(temporary);
 }
 
 /**

@@ -133,6 +133,12 @@ const telemetry = await send("Runtime.evaluate", {
 check(telemetry.result !== undefined || telemetry.error !== undefined, "js-debug's probe of 'process' gets an answer");
 const unknown = await send("Runtime.getHeapUsage");
 equal(unknown.error?.code, -32601, "an unknown method: 'not found'");
+// messages that are not command objects are ignored; the server goes on
+socket.send("null");
+socket.send("[1, 2]");
+socket.send("42");
+const afterJunk = await send("Runtime.getHeapUsage");
+equal(afterJunk.error?.code, -32601, "the server still answers after messages that are not objects");
 await command("Debugger.setPauseOnExceptions", { state: "none" });
 
 // --- a breakpoint by urlRegex, as js-debug builds it from the local path
@@ -190,6 +196,21 @@ evaluated = await command("Runtime.callFunctionOn", {
     returnByValue: true,
 });
 equal(JSON.stringify(evaluated.result?.value), "{\"width\":3,\"label\":\"box\"}", "callFunctionOn by value");
+
+// an evaluation that must have no side effect (js-debug's completions after a
+// call, "relay.toggle()."): refused without running on the device
+evaluated = await command("Debugger.evaluateOnCallFrame", {
+    callFrameId: top.callFrameId, expression: "(globalThis.touched = 1)", throwOnSideEffect: true,
+});
+check(evaluated.exceptionDetails !== undefined, "an evaluation with throwOnSideEffect is refused");
+evaluated = await command("Runtime.evaluate", { expression: "(globalThis.touched = 2)", throwOnSideEffect: true });
+check(evaluated.exceptionDetails !== undefined, "Runtime.evaluate with throwOnSideEffect is refused");
+evaluated = await command("Runtime.callFunctionOn", {
+    functionDeclaration: "function () { globalThis.touched = 3; }", objectId: localByName.get("box").objectId, throwOnSideEffect: true,
+});
+check(evaluated.exceptionDetails !== undefined, "callFunctionOn with throwOnSideEffect is refused");
+evaluated = await command("Debugger.evaluateOnCallFrame", { callFrameId: top.callFrameId, expression: "typeof globalThis.touched" });
+equal(evaluated.result?.value, "undefined", "nothing of them ran on the device");
 await command("Debugger.setVariableValue", { scopeNumber: 0, variableName: "height", newValue: { value: 10 }, callFrameId: top.callFrameId });
 evaluated = await command("Debugger.evaluateOnCallFrame", { callFrameId: top.callFrameId, expression: "height" });
 equal(evaluated.result?.value, 10, "setVariableValue");

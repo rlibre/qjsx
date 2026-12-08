@@ -10,6 +10,7 @@
 #include "files.h"
 #include "memory.h"
 #include "package.h"
+#include "paths.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -290,9 +291,7 @@ char *userAppDataFolder(const char *name) {
     }
 
     // <base>/<name>, '/' separators
-    size_t size = strlen(base) + 1 + strlen(name) + 1;
-    char *folder = (char *)memory::allocate(size);
-    snprintf(folder, size, "%s/%s", base, name);
+    char *folder = paths::join(base, name);
     memory::release(base);
     files::useSlashes(folder);
     return folder;
@@ -676,15 +675,9 @@ char *folderOf(const char *path) {
     }
 
     // cut its last component, keeping a root ("/", "C:/")
-    char *slash = strrchr(real, '/');
-    if (slash == nullptr) {
-        return real;
-    }
-
-    // the slash of a root stays (cut after it), any other is cut
-    bool isRootSlash = slash == real || (slash == real + 2 && real[1] == ':');
-    slash[isRootSlash ? 1 : 0] = 0;
-    return real;
+    char *folder = paths::folder(real);
+    memory::release(real);
+    return folder;
 }
 
 } // namespace host

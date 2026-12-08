@@ -4,6 +4,426 @@ A fixed defect leaves `known-bugs.md` and arrives here, with what was done. The 
 one comes first. The section "Measures and findings" at the end keeps the results of
 measurements that changed no code but settle a question.
 
+## 2026-12-08
+
+### Evaluations that must have no side effect ran on the device
+
+Found by the review of the debugger (`working_on.md`, point 24). Read in js-debug's sources
+(an agent, 2026-12-08: completions.ts, threads.ts, variableStore.ts): its completions
+evaluate the expression before the dot, with `throwOnSideEffect: true` when it holds a
+call, a `new` or a `delete` (`maybeHasSideEffects`); two helpers of the variables view
+(`getStringyProps`, the custom properties) set it too; hover and watch never do; on an
+error js-debug gives no completion or shows the object as it is. The CDP server ignored
+the flag: typing `relay.toggle().` in the debug console toggled the relay at each key.
+Done (`host/js/cdp.js`, PC only): `Runtime.evaluate`, `Debugger.evaluateOnCallFrame` and
+`Runtime.callFunctionOn` with `throwOnSideEffect` answer V8's "EvalError: Possible
+side-effect in debug-evaluate" at once (`sideEffectRefusal`), nothing sent to the device:
+QuickJS cannot tell whether code has side effects. Test written first and seen failing:
+`tests/cdp.test.js` (62, also with 4 KB messages).
+
+### process.exit() typed in the debug console during a pause was swallowed
+
+Found by the review of the debugger (`working_on.md`, point 23). `process.exit()` asks the
+loop to stop and throws an uncatchable exception that unwinds the running JS; typed in the
+console during a pause, it ran in a CALL, whose answer took that exception
+(`respondException`): after RESUME the paused code went on (its side effects included)
+until it gave the loop back, and a loop that never does (`spin()` of the fixture) ran for
+ever. `board.restart()` the same. Done: `Debugger::onHook` throws the uncatchable
+exception again and returns -1 when the loop was asked to exit during the pause; the
+interpreter unwinds the program where it paused; for a pause on an exception, engine
+change AH (`doc/engine-changes.md`). Tests written first: `tests/proxy.test.js` (68, a
+seventh run: `process.exit(3)` paused in `spin()`, failing before: the program never
+ended; `process.exit(4)` at an exception pause, its catch not run, passing before too).
+
+### A helper of js-debug kept the handle of a run that had ended
+
+Found by the review of the debugger (`working_on.md`, point 22). `callFunction` loads each
+helper once and caches its handle for the run; the cache is cleared at STARTED / EXITED,
+but answers resolve at once while events are handled one after the other (behind a
+SCRIPT_LOADED that sets its stops...), with several awaits between the answer and the
+cache: a run starting during a load (VS Code's Restart while the Variables panel fills)
+cached a handle the device had freed, and every later call of that helper failed ("CALL:
+invalid FUNCTION") until the run ended. Done (`host/js/debugsession.js`, PC only):
+`loadedFunction()` (cache, compile, load) and a second attempt in `callFunction` when the
+device does not know the handle (`UNKNOWN_FUNCTION`): forgotten, loaded again, called
+again. A run number in the session, agreed first, was left out (said to the user): the
+call in progress uses the handle it just got anyway, and handle numbers are never used
+again by the device, so the second attempt covers it. Test written first and seen
+failing: `tests/debugsession.test.js` (6, a fake device that frees its handles at a new
+run).
+
+### A failed attach left the VS Code session unusable
+
+Found by the review of the debugger (`working_on.md`, point 21). The CDP server kept the
+promise of the session's attach (`sessionReady`) and every command awaited it: one failed
+attach (a request timed out on a busy serial link, the board restarting after `qjsx deploy
+--reset` or `qjsx flash`) failed every later command with the same error until VS Code
+reconnected; and the failed session kept the device's event handlers. Done
+(`host/js/cdp.js`, PC only): `forgetFailedSession` detaches the failed session (handlers
+given back, a DEBUG_ATTACH that went through undone) and forgets it, the command that
+waited gets the error, the next one makes a new session. Test written first and seen
+failing: `tests/cdpserver.test.js` (11; renamed from cdpbreakpoints.test.js, which held the
+tests of point 19).
+
+### A function the device could not load: a meaningless error
+
+Found by the review of the debugger (`working_on.md`, point 20). For an evaluation or a
+helper of js-debug, the tool loads host-compiled bytecode with LOAD_FUNCTION; the device
+answers `{ EXCEPTION }` when it cannot (bytecode of another version: a firmware older than
+the tool; no memory left), and `DebugSession` read `.get(KEY.VALUE)[1]` anyway: "cannot
+read property of undefined" instead of the device's error (the tool no longer stopped on
+it since point 3). Done (`host/js/debugsession.js`, PC only): `loadFunction(bytecode,
+group)` gives `{ handle }` or the decoded `{ exception }`, which `evaluate()` and
+`callFunction()` return as for a thrown error (VS Code shows the device's message); a
+failed load is not cached. Test written first and seen failing: `tests/debugsession.test.js`
+(3, a fake device; in run-tests.sh).
+
+### Breakpoints left on the device that VS Code did not know
+
+Found by the review of the debugger (`working_on.md`, point 19). The CDP server handles
+the client's commands concurrently and waits for the device in the middle of them: (1) a
+client gone during `addBreakpoint`'s attach put its breakpoint in the tables of the next
+client (`resetClientState`), bound in its session; (2) a breakpoint removed while
+`onStarted` bound it in the background (each new run) got bindings after its removal;
+(3) a refused `Debugger.setBreakpoint` ("no statement there") stayed in the table and was
+bound at a later run where the line had a statement. The device then stopped where VS Code
+showed no breakpoint, and only a detach removed it. Done (`host/js/cdp.js`, PC only):
+`addBreakpoint` keeps the tables of its client and refuses when they changed during the
+attach ("the client left"); `bindBreakpoint` checks after each `setBreakpoint` that the
+client is the same (else stops: its detach cleared the device) and that the breakpoint
+is still wanted (else removes the one just set); `forgetBreakpoint` (remove, and a
+refused `setBreakpoint`). `CdpServer` takes `makeSession` (tests only). Test written
+first and seen failing: `tests/cdpserver.test.js` (7, a fake session whose
+operations end when the test says so; in run-tests.sh).
+
+### An unfinished upload or file write never dropped; the temporary files
+
+Found by the review of the debugger (`working_on.md`, points 18 and 28). The agent kept the
+state of an upload (with `--ram`, a buffer of the size of the package in the C heap) and
+of a file write (an open `FILE*` and a `<name>.qjsx-part` next to the target) until the
+next UPLOAD_BEGIN / FILE_WRITE_BEGIN, whatever host came: a Ctrl+C during `qjsx deploy
+--ram` kept the RAM of the package, a cut `qjsx device write` its open file and a hidden
+partial file; after a power cut the temporary file stayed for good, hidden; a host B could
+end the upload of a host A. And a file of the user whose name ended in `.qjsx-part` was
+hidden from `qjsx device ls` (point 28). Done (user: "fais gaffe si un fichier de ce nom
+existe"):
+- `Agent::dropTransfers()` at each accepted HELLO (the first message of any host, on the
+  transport thread like the uploads): the upload aborted, the write dropped;
+- ONE temporary file, `DATA_WRITE_TEMPORARY` = `.qjsx-write.part` at the root of the data
+  folder (renamed onto the target at the end, across folders; a missing parent folder is
+  ENOENT at the start, as before); `DataFiles::dropLeftovers()` at start (`setFolder`) and
+  at HELLO removes it;
+- the name is reserved: the FILE_* requests get EACCES (`DataFiles::resolve`), FILE_LIST
+  hides it (root only), and the programs' `sys/fs` refuses it with its own message
+  (`rt::Permissions::reserve` / `isReserved`, set by the runner for the data folder;
+  `ProgramPath`). A file of that exact name made before this firmware would be removed at
+  its first start: no tool or program of qjsx made one.
+Tests written first and seen failing: `tests/datafiles.test.js` (42, twin): the temporary
+file at its place and unlisted, a cut write and an upload with every byte dropped by the
+next HELLO (its UPLOAD_END refused), a leftover removed, the name refused, a file ending in
+`.qjsx-part` listed, the program of `tests/fixtures/datareader` refused (EACCES). The
+permissions block of run-tests.sh: 0 failure.
+
+### Objects of the debug console kept on the device for good
+
+Found by the review of the debugger (`working_on.md`, point 17). Every object the device
+shows the host is held by a handle (the object cannot be collected), in a group: the pause
+group is freed at each resume, the console and persistent groups only by RELEASE or at the
+end of the program. Read in js-debug's sources (an agent, 2026-12-08: threads.ts,
+variableStore.ts, evaluator.ts, completions.ts...): every evaluation of VS Code (console,
+hover, watch, completions) uses the object group "console", and js-debug never sends
+`Runtime.releaseObjectGroup` (ignored here anyway); clearing the console frees nothing.
+And neither DEBUG_DETACH nor a host gone freed anything: each debug session of a program
+running for days left its console objects and js-debug's helper functions on the device.
+Done (user, N = 256):
+- `Debugger::releaseSessionHandles()` (console and persistent groups) in `handleDetach`
+  and when the host left (`followHost`);
+- the console group holds `MAX_CONSOLE_HANDLES` (256) handles at most: past it, the
+  oldest made by an earlier request is freed (`_requestFirstHandle`, set for each request:
+  the handles of the answer being written stay valid); expanding a very old console
+  object then says it is no longer available;
+- `Runtime.releaseObjectGroup("console")` frees the group (`DebugSession.releaseConsole`),
+  for a client that sends it.
+Old client and new one: `DebugSession.detach()` sends DEBUG_DETACH at once and the new
+client's session attaches on its first message, so the device handles the detach first.
+Tests written first and seen failing: `tests/proxy.test.js` (63), a fifth run paused in
+`spin()`, 257 objects made by CALLs of the console group (the first one freed, the last
+kept), then a new session after the detach: the last one freed too.
+
+### `-0` sent to the device as `+0`
+
+Found by the review of the debugger (`working_on.md`, point 16). The tool's CBOR encoder
+wrote any safe integer as a CBOR integer, `-0` included, which has no sign of zero: a
+variable holding `-0` went back to the device as `+0` for an evaluation (`1 / x` gave
+`Infinity`), as did a `-0` typed in "Set Value". Done (`host/js/cbor.js`): `-0` is
+written as a float. PC only. Test written first and seen failing:
+`tests/protocol.test.js` (53).
+
+### An exception reported twice through a 'finally' that caught another one
+
+Found by the review of the debugger (`working_on.md`, point 15). Reproduced first with a
+probe on the engine's hook (`temp/p8bench/p15probe.js`): `try { thrower(); } finally {
+try { JSON.parse("{"); } catch (e) {} }` reported "boom", the JSON error, then "boom"
+again (the one remembered value replaced by the inner exception, then forgotten by its
+catch). With "pause on all exceptions", VS Code stopped twice on the same exception.
+Done: engine change AG (`doc/engine-changes.md`), the rethrow of a `finally` recognized
+in the bytecode. Test written first and seen failing: `tests/debug.test.js` (47).
+
+### A pause lost when its event did not fit in a message
+
+Found by the review of the debugger (`working_on.md`, point 14). PAUSED carries the thrown
+value or the return value; the agent drops an event larger than a message, and the stub
+then waited in its pause loop: the program stopped while VS Code believed it ran (its
+Pause button did nothing). Strings and object descriptions were bounded (point 12), but
+not the decimal text of a BigInt nor the description of a symbol: the return of
+`2n ** 20000n` (6021 digits) lost its pause on a board without PSRAM, and the same BigInt
+in a frame made GET_SLOTS too large. Done:
+- a BigInt longer than `maxString()` is `[VALUE_BIGINT, first characters, handle,
+  length]` (sent back by its handle, shown `123…n (6021 digits)`); a symbol description
+  is cut to `maxString()` between two characters;
+- `Debugger::sendPaused`: PAUSED with its values, then with shorter strings (halved down
+  to `MIN_PAGE_STRING`, now in debugger.h), then with the reason alone, which always
+  fits: a pause is never lost. With the BigInt bounded, the test's event fits at once:
+  the two fallbacks are defensive, no test reaches them.
+Test written first and seen failing (no pause): `tests/maxmessage.test.js` (26, 4 KB
+messages): the return of `power()` with its value cut and its length, the variable
+`huge` of `usePower()`, `huge % 1000n` evaluated with the whole BigInt.
+
+### Variables and call stack too large for one message
+
+Found by the review of the debugger (`working_on.md`, point 13). GET_SLOTS wrote every
+variable of a frame, GET_STACK every frame, in one answer, with no budget (GET_PROPERTIES
+had one): past the largest message of the link (8 KB on a board without PSRAM, 64 KB
+elsewhere) the agent turned the answer into "answer too large for the link". A few long
+strings in a frame, a scope of a few hundred variables (the closure scope of a large
+module) or a deep recursion: an empty Variables panel and every evaluation in the frame
+failing (they read the slots), or a pause that could not be shown at all. Done:
+- protocol: GET_STACK and GET_SLOTS take `START` (67) and answer `NEXT` (68), the item to
+  ask from, when the items left did not fit;
+- stub: items written while they fit (`PAGE_OVERHEAD`), the first of a page always;
+  `addValueToPage` writes a first value that does not fit again with shorter strings
+  (`_stringLimit`, halved down to 64 bytes), a defensive path: every value is at most
+  `maxString()` (a quarter of a message) plus a class name, so no test reaches it;
+- host: `DebugSession.requestPages` asks until no `NEXT` (an answer that does not move on
+  is an error);
+- then (user, same day) GET_PROPERTIES too: it already stopped at its budget, so an
+  object larger than a message showed only some properties, unmarked; now `START` /
+  `NEXT` as well (the first entry of a page always goes in, `MAX_PROPERTIES` keys in all),
+  its internals with the first page only; a property name longer than a value carries is
+  shown as its start and an ellipsis.
+Test written first and seen failing ("answer too large", 8657 bytes):
+`tests/maxmessage.test.js` (21, agent with 4 KB messages): every property of `big` (it
+showed `a,b,c` before), `manyLocals()` with 8 strings
+of 3000 characters and 200 numbers, all read and an evaluation there; `deep()` 120 calls
+deep in a module with a long name, every frame in the stack. 300 calls overflowed the 1 MB
+JS stack of a Debug build (QuickJS's default on the PC): not a defect of the debugger.
+An older tool with this firmware gets the first page only.
+
+### Long strings cut without a mark, sent back cut, converted whole
+
+Found by the review of the debugger (`working_on.md`, point 12, with what point 9 left).
+The stub sent at most `maxString()` bytes of a string (10 000, 2 048 on a board without
+PSRAM), cut anywhere (inside a UTF-8 character) and unmarked: the host showed it as the
+value, and an evaluation sent that cut copy back as the variable (`s.length` 5000 became
+2048). To send those bytes, the whole string was converted to UTF-8 first (a rope made
+whole): a long string cost its size in RAM during a pause, or was shown empty when that
+failed. Done:
+- engine change AF (`doc/engine-changes.md`): `JS_DebugStringPrefix`, the start read in
+  place, cut between two characters, with the length;
+- protocol: a string longer than a value carries is `[VALUE_LONG_STRING (6), handle,
+  start, length]` (handle in the group, as a symbol); short strings unchanged;
+  `writeText` (descriptions) also cuts between two characters;
+- host: decoded `{ type: "string", value: start, truncated: true, length, handle }`, sent
+  back by its handle (evaluations see the whole string), shown by the CDP server as
+  `start… (N characters)`.
+Tests written first and seen failing: `tests/proxy.test.js` 58 (a flat string and a rope
+cut between two characters with their length, `texte.length` of the frame 6000), also
+against an agent with 4 KB messages. `tests/debugger.test.js` read the fixture's source as
+text with byte offsets: it read the wrong place once the fixture got an 'é'; now as bytes.
+The tool and the firmware must be of the same version (an older tool does not know the
+tag 6).
+
+### A large BigInt in a frame made every evaluation there fail
+
+Found by the review of the debugger (`working_on.md`, point 11). An evaluation is a
+function whose parameters are all the visible variables of the frame, their values sent
+back to the device; a BigInt travels as its decimal text, and the stub read it back with
+`strtoll` (64-bit range, 31 characters at most), so a frame holding `2n ** 70n` refused
+every CALL ("invalid ARGUMENTS"), `1 + 1` included. Done
+(`common/agent/debugger_values.cpp`): the text, checked to be an optional '-' and digits
+(`isDecimalInteger`), is read by the program's global `BigInt()`; a result that is not a
+BigInt (the program replaced it) is refused. Only while debugging: nothing changes when no
+debugger is attached. Test written first and seen failing (the evaluation rejected):
+`tests/proxy.test.js` (53), `const huge = 2n ** 70n` in `readSensor()` of the fixture.
+
+### Variables with a non-ASCII name invisible in the debugger
+
+Found by the review of the debugger (`working_on.md`, point 10). To hide the compiler's
+internal variables (`<ret>`, `new.target`...), `host/js/debuginfo.js` kept the names
+matching an ASCII-only identifier pattern: `const température` was hidden (Variables
+panel, hover) and could not be evaluated (not a parameter of the evaluation wrapper).
+The two patterns that infer the name of an anonymous function from the source had the
+same limit (`const mesuré = () => ...` shown "(anonymous)" in the call stack and in
+`qjsx profile`). Done: one Unicode identifier source, `NAME` (`\p{ID_Start}`,
+`\p{ID_Continue}`, ZWNJ / ZWJ), used by `IDENTIFIER`, `METHOD_START` and
+`STORED_BEFORE`. PC only: nothing changes on a board. Test written first and seen
+failing: `tests/debuginfo.test.js` (26: `température` visible, `mesuré` named).
+
+### Long strings made by concatenation shown as `undefined` by the debugger
+
+Found by the review of the debugger (`working_on.md`, point 9). The engine keeps a string
+made by `+` in pieces (a rope, `JS_TAG_STRING_ROPE`) when the added part is over 512
+characters or the left one over 8192 (`core/strings.c`, `JS_ConcatString`). The stub's
+`writeValue` (`common/agent/debugger_values.cpp`) only knew `JS_TAG_STRING`: a rope fell
+to its last case and was sent as `undefined` (variables, hover, evaluation results,
+return values). Done: a rope is written as a string (`JS_ToCStringLen` makes it whole).
+Test written first and seen failing: `tests/proxy.test.js` evaluates
+`"x".repeat(9000) + "y"` (51). Left for point 12: the whole string is converted to UTF-8
+to send at most `maxString()` bytes (a rope is also made whole first).
+
+### A step out of a getter, a spread call or a generator stopped too late
+
+Found by the review of the debugger (`working_on.md`, point 8). A frame chooses its
+dispatch table (checked or plain) at its start, after the call opcodes and after a stop;
+a getter, a setter, `f(...args)` or the `next()` of a `for...of` run JS code through
+other instructions, so a caller without breakpoints kept the plain table after them and a
+step out of them stopped at the next stop met elsewhere (another callee's breakpoint, or
+the caller's caller). Discussed with the user: every frame checked while debugging
+(rejected: the program slower while debugged), the table in the frame (rejected: a cost
+in production), a guarded refresh after these instructions (kept). Measured before
+deciding: no difference on the PC; on the Open Nextion the total does not move, the slow
+paths concerned +1 to +2 %, and two tests move by +33 % / -28 % from the place of the code
+in the flash cache, not from the added test. Done: engine change AE
+(`doc/engine-changes.md`). A temporary trace of the choices confirmed the cause; a first
+reading of the test without AE (a getter apparently passing) came from output cut by
+`tail`. Test: `tests/proxy.test.js`, a fourth run (getter, spread call, generator).
+
+### A pause on an exception shown on the next statement
+
+Found by the review of the debugger (`working_on.md`, point 7). The engine gave the
+debugger the pc past the instruction that threw, read by the proxy as the instruction
+about to run: the pause was shown on the statement after the `throw` (the `catch` line in
+`failSoftly()` of the fixture), with the variables of that place. Done (engine change AD,
+`doc/engine-changes.md`): `pc - 1` given to `js_debug_on_exception()`. Test written first
+and seen failing: `tests/proxy.test.js` (a third run, pause on every exception: line of
+the `throw`, the `const reason` of the `try` block visible, `error` not).
+
+### The size of /data walked recursively on a 4 KB stack
+
+Found by the review of the debugger (`working_on.md`, point 6). At each INFO (`qjsx device
+info`, `qjsx profile`, each attach of `qjsx debug`), the agent added up the sizes of the files of the
+data folder with a recursive walk (`addFolderUsage` -> `listDirectory` -> `addUsage`, three
+calls per folder level, LittleFS's own calls at the bottom), on the agent's link task of
+the ESP32, whose stack is 4 KB. A program that made a deep enough tree of folders (about
+fifteen levels, estimated, not measured) would make the next INFO overflow it: the chip
+restarts, and again at each INFO, as the folders stay.
+
+Discussed with the user: a walk without recursion (a list of folders on the heap; or one
+path buffer of 512 bytes, the user's idea, which removes the allocations but not the call
+frames; or a walk that finds its place in the parent again by name, nothing kept) versus
+not walking at all. Chosen (user): ask the file system. `board::dataCapacity()` became
+`board::dataUsage(DataUsage *out)` (`used`, `total`), on the ESP32 both from one
+`esp_littlefs_info` call: the blocks LittleFS has in use, its metadata included, which is
+also the right figure next to the size of the partition. The agent asks it at each INFO;
+when the board cannot tell (desktop agent, twin, Linux boards: false) it still adds up the
+files, on threads with large stacks; RP2350 and Teensy have no /data (no field). Protocol
+and `qjsx device info` unchanged. `tests/datafiles.test.js` 34/34 (twin); ESP32 firmware
+built, not flashed.
+
+### A piece of a frame taken for console text on a serial link
+
+Found by the review of the debugger (`working_on.md`, point 5). On a serial link, `Device`
+called `FrameParser.flushText()` every 100 ms, which gave the pending bytes as console text
+whenever they ended with 0x0a, on the belief that a frame always arrives in one go. It
+arrives in pieces (USB packets, the bridge's buffers), and COBS removes only 0x00: when the
+timer fell between two pieces and the first ended with 0x0a, the frame was split into two
+"texts" and lost. A lost answer cost 3 s (resent); a lost event was never resent (a pause
+not shown, a program stuck at SCRIPT_LOADED).
+
+Done (`host/js/frames.js`): `feed()` records when bytes last arrived; `flushText()` gives
+the text only after `TEXT_IDLE_MS` (100 ms) without any byte. `feed(bytes, now)` and
+`flushText(now)` take the time for the tests. `tests/protocol.test.js` (52): a frame cut
+right after a byte 0x0a, with a `flushText()` between the pieces, arrives whole; a line of
+text is given after 100 ms of quiet, not after 50.
+
+### Two threads in `Agent::receive()` on the desktop agent and the twin
+
+Found by the review of the debugger (`working_on.md`, point 4). When a host replaced
+another, `acceptThread` (host/platform/board_host.cpp) shut the old socket down, attached
+the new link and started its reader thread at once. The old reader could still be inside
+`Agent::receive()`, handling a message received just before: two threads then used the
+frame parser, the upload state and the open file of FILE_WRITE without a lock, and the old
+host's last messages could be handled after the new host was attached.
+
+Done: the connections lock is a `platform::Signal` with a `readerRunning` flag. The accept
+thread detaches the previous host at once (`attach(nullptr)`: what it still sends is
+answered to nobody), shuts its socket down, waits until its reader thread has ended
+(`readerEnded()`, after `endLink()`), then attaches the new link. One reader thread at a
+time. Checked by hand (no test kept, user): debugger and proxy suites on one agent, and a
+second host opened while the first one is still connected gets its answers.
+
+### `qjsx debug` stopped by itself on an error during a pause
+
+Found by the review of the debugger (`working_on.md`, point 3). The tool runs with
+`exitOnUncaught`: an unhandled rejection ends it with code 1. `DebugSession` called the
+user's handlers without awaiting nor catching them, and `CdpServer.onPaused()` is async: it
+reads `this` of the frames on the device before sending the pause. A client leaving during
+those requests (`this.session` reset to null: TypeError), or a request timing out (a
+device that stopped answering), rejected its promise and ended `qjsx debug`. A WebSocket
+message `null` did the same (destructured outside the try).
+
+Done: `DebugSession.callHandler()` calls a handler and sends a rejected promise it returns
+to `onError` (`qjsx debug` prints it, "debugger: ..."); `CdpServer.onPaused()` keeps the
+session of its client and stops quietly when the client left or the pause is over
+(`isPauseOver()`), checked before each request; `onClientMessage()` ignores what is not a
+JSON object. Tests: `tests/proxy.test.js` (37: an async `onStarted` that rejects reaches
+`onError`, the test process goes on), `tests/cdp.test.js` (54: `null`, an array and a
+number sent, the server still answers). A client closed right after a PAUSED is not
+tested: it depends on timing.
+
+### A VS Code client replacing another lost the device's events
+
+Found by the review of the debugger (`working_on.md`, point 2). `DebugSession.detach()`
+sent DEBUG_DETACH, awaited its answer, and only then put back the device handlers it had
+saved. `CdpServer.endClient()` does not await it: a client that reconnects at once (VS
+Code's Restart) or a second client made its `DebugSession` in that window, which saved
+the old session's handlers as its "previous" ones; the old session then put the original
+handlers over the new session's. The new session never got SCRIPT_LOADED (no RESUME: the
+program stuck at its start), while the old one, still chained, went on handling the
+events (its stops, its RESUME). Likely on a serial board when the answer is late (a long
+native call) or lost (resent after 3 s).
+
+Done (`host/js/debugsession.js`): `detach()` first marks the session detached and puts
+the previous handlers back at once, only if its own are still installed (a newer session
+on top keeps its own; ours then only passes the events on), then sends DEBUG_DETACH;
+`queueEvent()` and `handleEvent()` do nothing for a detached session. Tested in
+`tests/proxy.test.js` (36 checks): a second session attached while the first detaches
+gets SCRIPT_LOADED and resumes the program; the first reports nothing more. Left: each
+such overlap leaves one pass-through handler in the chain (rare, harmless).
+
+### A new host on a serial link did not end the previous host's debug session
+
+Found by the review of the debugger (`working_on.md`, point 1). A `HELLO` only forgot the
+answers the agent kept; only `Agent::attach()` ended the debug session
+(`Debugger::hostGone()`), and a serial or USB board calls it once, at boot. After Ctrl+C
+on `qjsx debug`, the next `qjsx deploy` started a program that waited forever at its first
+`SCRIPT_LOADED` for a `RESUME` of the host that had left. Besides, `hostGone()` left the
+previous host's requests in the queue (on TCP too): run later, their answers went to the
+new host and were kept as the last answer; the new host, numbering from 1 again, got the
+old answer for its request of the same id, or saw it dropped as a repeat.
+
+Done: `Agent::endHostSession()`, called by `attach()` and by an accepted `HELLO`, raises a
+host session number (`_hostSession`), forgets the kept answers and calls `hostGone()`.
+Each `Debugger::Request` records the session that sent it; `hostGone()` drops the waiting
+requests of other sessions (`unlinkStaleRequests`); a request already running keeps
+running, and its answer is dropped by `Agent::sendMessage()`, which compares the session
+under the same lock as the sending (`ANY_HOST_SESSION` for the agent's own answers and the
+events). A repeat is recognized only within its session (`isKnownRequest(id, session)`).
+Tested in `tests/debugger.test.js` (77 checks): a second `HELLO` on the same connection
+while the program waits at `SCRIPT_LOADED` lets it go on, and a request with the id of a
+waiting request of the previous host is answered. Desktop agent only (Debug); the
+firmwares are not rebuilt.
+
 ## 2026-12-07
 
 ### Fixes of QuickJS taken from upstream and PrimJS (engine change AB)
@@ -27,8 +447,8 @@ step) costing 30 % on a `for...of` over an array and 15 % on array destructuring
 dense array whose index is below its count of elements is now read directly (no JS can
 run there), the other objects keep the guarded path: `for...of` 20.2 -> 12.0 ns a step,
 destructuring −10 %, total −0.1 %. `tests/upstream.test.js` (23 checks; the sizes of
-2^29 + 1 only on a device: not run on a board yet), Release suite 138 OK, QuickJS's own
-tests 0 failure. Bytecode unchanged.
+2^29 + 1 only on a device): 23/23 on the PC and on the Open Nextion (firmware flashed
+again), Release suite 138 OK, QuickJS's own tests 0 failure. Bytecode unchanged.
 
 ### `BigInt.asUintN` of a negative value at a wide width (engine change AA)
 

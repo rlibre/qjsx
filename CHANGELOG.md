@@ -72,8 +72,101 @@ or a firmware to be flashed again; `Z` for fixes only.
   is on the screen: about 3 % of the program's thread at rest on an ESP32-S3 instead of
   9 %; a finger is seen within 100 ms.
 
+- The compiler computes `!`, the comparisons (`<`, `===`...) and booleans when their
+  operands are constants, and a top-level `const` of a module may be a boolean: with
+  `const DEBUG = false;`, `if (DEBUG) { ... }` leaves the package entirely (code, and the
+  functions declared in it). `if (LEVEL > 2)` does the same when `LEVEL` is a constant.
+
 ### Fixed
 
+- Debugging: typing `relay.toggle().` in the debug console ran `toggle()` on the board at
+  each key (VS Code evaluates the expression to propose its completions); an expression
+  that VS Code asks to evaluate without side effects is now refused instead.
+- Debugging: `process.exit()` (or `board.restart()`) typed in the debug console while
+  the program was paused did not end it: it went on after the pause, for ever in a loop
+  that never waits. The firmwares must be flashed again for it.
+- Debugging: after a Restart of the program while VS Code was showing variables, some
+  objects could no longer be shown until the next run.
+- Debugging: when the first connection of VS Code to the board failed (the board
+  restarting, a timeout), the whole debug session stayed broken until VS Code was
+  restarted; the next command now connects again.
+- Debugging: when the board could not load an evaluation (a firmware older than the
+  tool, no memory left), the debug console said "cannot read property of undefined"; it
+  now shows the board's own error.
+- Debugging: a breakpoint could stay active on the board while VS Code did not show it
+  (removed while a new run started, set by a VS Code that disconnected meanwhile, or
+  refused on a line without statement and then bound at a later run).
+- A deployment or a file sent to a board and cut in the middle (Ctrl+C, a cable pulled)
+  kept its memory (`qjsx deploy --ram`) or a hidden partial file on the board until the
+  next one; the next connection of a tool now drops it, and a partial file left by a
+  power cut is removed at start. A file whose name ends in `.qjsx-part` is no longer
+  hidden from `qjsx device ls`. The device's temporary file is now always
+  `/data/.qjsx-write.part`, a name reserved: programs cannot use it. The firmwares must
+  be flashed again for it.
+- Debugging: the objects looked at in the debug console stayed in the board's memory
+  until the program ended, even after VS Code disconnected; they are now freed when the
+  debug session ends, and at most the last 256 are kept during a session. The firmwares
+  must be flashed again for it.
+- Debugging: a variable holding `-0` became `+0` in the evaluations of the debug console.
+- Debugging with "pause on exceptions": an exception going through a `finally` whose code
+  caught another exception paused a second time at the end of the `finally`. The
+  firmwares must be flashed again for it.
+- Debugging: a pause whose return value or exception was very large (a BigInt of
+  thousands of digits) never showed in VS Code while the program stayed stopped; such a
+  BigInt is now shown as its first digits and its length, and a pause is never lost.
+  The firmwares must be flashed again for it, with a tool of the same version.
+- Debugging: a function with many variables or long strings, or a deep recursion, could
+  leave the Variables panel empty, every evaluation there failing, or the pause not shown
+  at all ("answer too large for the link"), and an object with large properties showed
+  only some of them, above all on a board without PSRAM: the variables, the call stack
+  and the properties now come in several answers. The firmwares must be
+  flashed again for it, with a tool of the same version.
+- Debugging: a long string is shown as its start, an ellipsis and its length
+  (`"abc… (5000 characters)"`) instead of a silently cut text; the debug console uses the
+  whole string (`s.length` gave the cut length), the cut never falls inside a character,
+  and a long string no longer needs its full size in RAM on the board during a pause.
+  The firmwares must be flashed again for it, with a tool of the same version.
+- Debugging: a BigInt outside the 64-bit range in a function made every evaluation in
+  that function fail in the debug console ("invalid ARGUMENTS"). The firmwares must be
+  flashed again for it.
+- Debugging: a variable whose name is not plain ASCII (`const température`) was hidden in
+  the variables and could not be used in the debug console; a function stored in such a
+  name was shown "(anonymous)" in the call stack and in `qjsx profile`.
+- Debugging: a long string made by concatenation (over 8192 characters, or with a piece
+  over 512 added) was shown as `undefined` in the variables, hovers and the debug console.
+  The firmwares must be flashed again for it.
+- Debugging: a step out of a getter or setter, of a function called with `...args`, or of
+  a generator run by `for...of` no longer goes past the next statement of the caller (it
+  stopped in another function, or further up). The firmwares must be flashed again for
+  it.
+- Debugging with "pause on exceptions": the pause was shown on the statement after the
+  `throw` (often the `catch` line), with the variables of that place. It is now shown on
+  the statement that threw. The firmwares must be flashed again for it.
+- `qjsx device info`, `qjsx profile` and `qjsx debug` could restart an ESP32 board
+  whose program had made a deep tree of folders in `/data`. The space used is now the
+  file system's own count (the blocks LittleFS has in use, its own data included), so it
+  may be a little more than the sizes of the files added up. The firmwares must be
+  flashed again for it.
+- After `qjsx debug` was stopped, the next tool connected to a board by its serial or USB
+  port (`qjsx deploy`, `qjsx debug`...) found a program stuck at its start, waiting for
+  the debugger that had left: a new host's `HELLO` now ends the previous host's debug
+  session, and the requests it left behind are dropped. The firmwares must be flashed
+  again for it.
+- `qjsx debug`: when VS Code reconnected (its Restart button) or a second VS Code took
+  over, the new debug session could lose the events of the device (the program then
+  stayed stuck at its start) while the old one went on handling them.
+- `qjsx debug` no longer stops with "Uncaught (in promise)" when VS Code leaves while a
+  pause is being shown, or when a request to the device times out during a pause: the
+  error is printed and the server goes on. A WebSocket message that is not a command
+  object is ignored.
+- `qjsx agent` (desktop agent and twin): a host connecting while the previous one was
+  sending requests could have two threads handle messages at once (memory corruption, a
+  crash). The new host is now attached only once everything the previous one sent has
+  been handled.
+- On a serial or USB link, a message of the device received in two pieces could be shown
+  as garbage in the console and lost (a pause not shown in VS Code, a program stuck at
+  its start). Console text without a frame is now shown once the link has been quiet
+  for 100 ms.
 - `BigInt.asUintN(bits, x)` gave `x` itself for a negative `x` at a width covering it
   (`BigInt.asUintN(64, -1n)` was `-1n`); on a device, for every width of 32 bits and
   more, positive values too. The firmwares must be flashed again for it.

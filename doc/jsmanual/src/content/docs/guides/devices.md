@@ -181,7 +181,9 @@ and a program cannot reach anything outside it. LittleFS commits a file when it 
 a power cut during `writeFileSync()` keeps the old content whole. The partition is
 formatted the first time, and kept when a program is deployed or the firmware flashed.
 The desktop agent and the digital twin keep these files in a `data` folder of their
-storage. (The Teensy 4.0 and the RP2350 have no file system yet: `sys/fs` throws
+storage. One name is reserved: `.qjsx-write.part`, at the root of the data folder, is the
+file in which the device receives a file sent from the PC, before it takes its place; a
+program cannot use it (`EACCES`). (The Teensy 4.0 and the RP2350 have no file system yet: `sys/fs` throws
 `ENOSYS` there.)
 
 From the PC:

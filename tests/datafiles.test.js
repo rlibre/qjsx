@@ -8,11 +8,14 @@
 // The files of the data folder of a device, from the PC (FILE_* requests of
 // the agent, qjsx:devicefiles: "qjsx device ls | read | write | rm | mkdir |
 // mv", "qjsx deploy --data"), on a twin: content, folders, errors with their
-// Node-like code, a write cut in the middle, the "data" folder of a project
-// sent, then read by its program.
+// Node-like code, a write cut in the middle, a write or an upload left by a
+// host and dropped by the next one, the name reserved for the temporary
+// file, the "data" folder of a project sent, then read by its program.
 //
 //   qjsx run -A tests/datafiles.test.js tcp:127.0.0.1:<agent port> <storage of the agent>
 import * as fs from "sys/fs";
+import { sha256 } from "sys/crypto";
+import { bytecodeVersion } from "sys/compiler";
 import { build } from "qjsx:build";
 import { Device } from "qjsx:device";
 import { upload } from "qjsx:deploy";
@@ -25,6 +28,8 @@ const STORAGE = process.argv[3];
 const DATA = `${STORAGE}/data`;
 const PROJECT = "tests/fixtures/datareader";
 const WAIT_TIMEOUT = 8000;
+// the one temporary file of the agent, at the root of the data folder
+const TEMPORARY = ".qjsx-write.part";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -93,11 +98,42 @@ check((await listFiles(device, "")).find(entry => entry.name === "logs").isDirec
 await device.request(KIND.FILE_WRITE_BEGIN, { [KEY.PATH]: "hello.txt", [KEY.SIZE]: 10 });
 await device.request(KIND.FILE_WRITE_CHUNK, { [KEY.OFFSET]: 0, [KEY.DATA]: encoder.encode("HELLO") });
 equal(decoder.decode(await readFile(device, "hello.txt")), "hello", "during a write, the old content is read");
-check(!(await listFiles(device, "")).some(entry => entry.name.endsWith(".qjsx-part")), "the temporary file is not listed");
+check(fs.existsSync(`${DATA}/${TEMPORARY}`), "the temporary file of a write, at the root of the data folder");
+check(!(await listFiles(device, "")).some(entry => entry.name === TEMPORARY), "the temporary file is not listed");
 await rejects(device.request(KIND.FILE_WRITE_END), /incomplete|Invalid/, "a write cannot end before every byte");
 await writeFile(device, "other.txt", encoder.encode("x"));
-check(!fs.readdirSync(DATA).some(name => name.endsWith(".qjsx-part")), "a new write drops the unfinished one");
+check(!fs.existsSync(`${DATA}/${TEMPORARY}`), "a new write drops the unfinished one");
 equal(decoder.decode(await readFile(device, "hello.txt")), "hello", "the unfinished write changed nothing");
+
+// ### What a host left is dropped by the next one (its HELLO) #################
+
+await device.request(KIND.FILE_WRITE_BEGIN, { [KEY.PATH]: "hello.txt", [KEY.SIZE]: 10 });
+await device.request(KIND.FILE_WRITE_CHUNK, { [KEY.OFFSET]: 0, [KEY.DATA]: encoder.encode("HELLO") });
+await device.hello();
+check(!fs.existsSync(`${DATA}/${TEMPORARY}`), "a new host drops the unfinished write of the previous one");
+await rejects(device.request(KIND.FILE_WRITE_END), /incomplete|Invalid|no write/, "and its end is refused");
+
+// a package to RAM, every byte sent but not UPLOAD_END: the next host cannot
+// install it
+const bytes = encoder.encode("not a package, but every byte of it");
+await device.request(KIND.UPLOAD_BEGIN, {
+    [KEY.SIZE]: bytes.length, [KEY.SHA256]: sha256(bytes), [KEY.BUILD_ID]: "left", [KEY.BYTECODE]: bytecodeVersion,
+    [KEY.VOLATILE]: true,
+});
+await device.request(KIND.UPLOAD_CHUNK, { [KEY.OFFSET]: 0, [KEY.DATA]: bytes });
+await device.hello();
+await rejects(device.request(KIND.UPLOAD_END), /incomplete/, "a new host drops the unfinished upload of the previous one");
+
+// a temporary file left by a power cut: removed by the next host
+fs.writeFileSync(`${DATA}/${TEMPORARY}`, "left by a power cut");
+await device.hello();
+check(!fs.existsSync(`${DATA}/${TEMPORARY}`), "a temporary file left by a power cut is removed");
+
+// its name is reserved; other names ending like a temporary file are files
+await refused(writeFile(device, TEMPORARY, encoder.encode("x")), "EACCES", "the name of the temporary file is reserved");
+await writeFile(device, "notes.qjsx-part", encoder.encode("mine"));
+check((await listFiles(device, "")).some(entry => entry.name === "notes.qjsx-part"), "a file ending in .qjsx-part is listed");
+await removeFile(device, "notes.qjsx-part");
 
 // ### Rename, remove ###########################################################
 
@@ -147,6 +183,7 @@ await upload(device, fs.readFileSync(projectBuild.file));
 await device.request(KIND.RUN);
 check(await printed('config: { "speed": 3 }'), "the program reads the file sent (replaced)");
 check(await printed("note: nested"), "and the one of a subfolder");
+check(await printed("reserved: EACCES"), "a program cannot write the temporary file of the agent");
 
 device.close();
 fs.rmSync(`${PROJECT}/build`, { recursive: true, force: true });

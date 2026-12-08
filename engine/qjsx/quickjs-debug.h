@@ -159,6 +159,16 @@ typedef enum JSDebugInternal {
    has no such slot. */
 JSValue JS_DebugGetInternal(JSContext *ctx, JSValueConst obj, JSDebugInternal which);
 
+/* The start of the string 'str' (flat or a rope) in UTF-8: at most 'buf_size'
+   bytes in 'buf' (no terminating zero), cut between two characters (never
+   inside one, nor between the halves of a surrogate pair). Read in place: a
+   rope is not made whole, nothing is allocated. *length = the length of the
+   string, *taken = the units written, in UTF-16 units (*taken < *length: the
+   start only). Returns the bytes written; 0 and *length = 0 if 'str' is not a
+   string. (qjsx: engine change AF) */
+size_t JS_DebugStringPrefix(JSContext *ctx, JSValueConst str, char *buf, size_t buf_size,
+                            uint32_t *length, uint32_t *taken);
+
 /* Frames, from the frame where the hook was called (level 0) to the
    outermost one. Only valid while the hook runs. */
 typedef struct JSDebugFrame {

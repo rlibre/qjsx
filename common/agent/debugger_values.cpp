@@ -17,7 +17,6 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <errno.h>
 #include <string.h>
 
 #include "protocol.h"
@@ -214,11 +213,46 @@ char *formatDate(double timeValue) {
 }
 
 /**
- * Writes a text, cut to 'limit' bytes (the cut may fall inside a UTF-8
- * sequence).
+ * Writes a UTF-8 text, cut to 'limit' bytes at most, between two characters:
+ * a cut never leaves the first bytes of a character.
  */
 void writeText(cbor::Writer *writer, const char *text, size_t length, size_t limit) {
-    writer->text(text, length < limit ? length : limit);
+    // the whole text when it fits
+    if (length <= limit) {
+        writer->text(text, length);
+        return;
+    }
+
+    // else back to the start of the character the limit falls in: the bytes
+    // that continue a character are 10xxxxxx
+    size_t cut = limit;
+    while (cut > 0 && ((uint8_t)text[cut] & 0xc0) == 0x80) {
+        cut--;
+    }
+
+    writer->text(text, cut);
+}
+
+/**
+ * True if 'text' is a decimal integer: an optional '-', then digits only
+ * (what writeValue() sends for a BigInt).
+ */
+bool isDecimalInteger(const char *text, size_t length) {
+    // the optional sign, then at least one digit
+    size_t first = length > 0 && text[0] == '-' ? 1 : 0;
+    if (first >= length) {
+        return false;
+    }
+
+    // digits up to the end
+    for (size_t i = first; i < length; i++) {
+        bool isDigit = text[i] >= '0' && text[i] <= '9';
+        if (!isDigit) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace
@@ -231,7 +265,50 @@ void writeText(cbor::Writer *writer, const char *text, size_t length, size_t lim
  */
 size_t Debugger::maxString() const {
     size_t quarter = _agent->maxMessage() / 4;
-    return quarter < MAX_STRING ? quarter : MAX_STRING;
+    size_t limit = quarter < MAX_STRING ? quarter : MAX_STRING;
+    bool isShorter = _stringLimit > 0 && _stringLimit < limit;
+    return isShorter ? _stringLimit : limit;
+}
+
+/**
+ * The value written apart first, to know its size; written again with
+ * shorter strings while it is the first of its page and does not fit (a long
+ * string carries its length and handle: nothing is lost).
+ */
+bool Debugger::addValueToPage(cbor::Writer *items, JSValueConst value, int group, size_t budget, bool isFirst) {
+    // at the usual string length: in this page if it fits
+    cbor::Writer entry;
+    writeValue(&entry, value, group);
+    if (items->size() + entry.size() <= budget) {
+        items->encoded(entry.data(), entry.size());
+        return true;
+    }
+
+    // else left for the next page, unless it is the first of this one
+    if (!isFirst) {
+        return false;
+    }
+
+    // the first of its page: its strings shorter (halved each time) until it
+    // fits, down to MIN_PAGE_STRING bytes
+    size_t limit = maxString();
+    while (limit > MIN_PAGE_STRING) {
+        limit /= 2;
+        cbor::Writer shorter;
+        _stringLimit = limit;
+        writeValue(&shorter, value, group);
+        _stringLimit = 0;
+
+        bool isLast = shorter.size() <= budget || limit <= MIN_PAGE_STRING;
+        if (isLast) {
+            items->encoded(shorter.data(), shorter.size());
+            return true;
+        }
+    }
+
+    // nothing shorter to write: as it is, the agent refuses the answer
+    items->encoded(entry.data(), entry.size());
+    return true;
 }
 
 /**
@@ -265,22 +342,21 @@ void Debugger::writeValue(cbor::Writer *writer, JSValueConst value, int group) {
             writer->integer(VALUE_UNINITIALIZED);
             return;
         }
-        case JS_TAG_STRING: {
-            // cut to maxString()
-            size_t length = 0;
-            const char *text = JS_ToCStringLen(_ctx, &length, value);
-            writeText(writer, orEmpty(text), text != nullptr ? length : 0, maxString());
-            JS_FreeCString(_ctx, text);
+        case JS_TAG_STRING:
+        case JS_TAG_STRING_ROPE: {
+            writeString(writer, value, group);
             return;
         }
         case JS_TAG_SYMBOL: {
-            // [VALUE_SYMBOL, handle, description]
+            // [VALUE_SYMBOL, handle, description]: the description cut to
+            // maxString() (shown only: the symbol travels by its handle)
             JSAtom atom = JS_ValueToAtom(_ctx, value);
             const char *description = JS_AtomToCString(_ctx, atom);
+            const char *text = orEmpty(description);
             writer->array(3);
             writer->integer(VALUE_SYMBOL);
             writer->integer(addHandle(value, group));
-            writer->text(orEmpty(description));
+            writeText(writer, text, strlen(text), maxString());
             JS_FreeCString(_ctx, description);
             JS_FreeAtom(_ctx, atom);
             return;
@@ -302,18 +378,60 @@ void Debugger::writeValue(cbor::Writer *writer, JSValueConst value, int group) {
         return;
     }
 
-    // a BigInt as [VALUE_BIGINT, decimal text]
+    // a BigInt as [VALUE_BIGINT, decimal text]; longer than maxString():
+    // [VALUE_BIGINT, its first characters, handle, length] (the handle gives
+    // it whole back, as a long string)
     if (JS_IsBigInt(_ctx, value)) {
-        const char *text = JS_ToCString(_ctx, value);
-        writer->array(2);
-        writer->integer(VALUE_BIGINT);
-        writer->text(orEmpty(text));
-        JS_FreeCString(_ctx, text);
+        const char *converted = JS_ToCString(_ctx, value);
+        const char *text = orEmpty(converted);
+        size_t length = strlen(text);
+        size_t limit = maxString();
+
+        if (length <= limit) {
+            writer->array(2);
+            writer->integer(VALUE_BIGINT);
+            writer->text(text, length);
+        } else {
+            writer->array(4);
+            writer->integer(VALUE_BIGINT);
+            writer->text(text, limit);   // ASCII: no character to cut
+            writer->integer(addHandle(value, group));
+            writer->integer((int64_t)length);
+        }
+
+        JS_FreeCString(_ctx, converted);
         return;
     }
 
     // anything else: internal values (catch offsets...), which never reach JS
     writer->undefined();
+}
+
+/**
+ * Plain text, or [VALUE_LONG_STRING, handle, start, length]: the host shows
+ * the start and gives the handle back (an evaluation sees the whole string).
+ */
+void Debugger::writeString(cbor::Writer *writer, JSValueConst string, int group) {
+    // its start, at most maxString() bytes, read in place by the engine; on
+    // the heap: the stack of the JS thread is small
+    size_t limit = maxString();
+    char *start = (char *)memory::allocate(limit);
+    uint32_t length = 0;
+    uint32_t taken = 0;
+    size_t bytes = JS_DebugStringPrefix(_ctx, string, start, limit, &length, &taken);
+
+    // whole: plain text; else the start, the length and a handle
+    if (taken == length) {
+        writer->text(start, bytes);
+    } else {
+        writer->array(4);
+        writer->integer(VALUE_LONG_STRING);
+        writer->integer(addHandle(string, group));
+        writer->text(start, bytes);
+        writer->integer(length);
+    }
+
+    memory::release(start);
 }
 
 /**
@@ -502,13 +620,18 @@ void Debugger::writeObject(cbor::Writer *writer, JSValueConst object, int group)
 // ### Properties ##############################################################
 
 /**
- * Writes [name, flags, value, getter, setter] for each own property (at most
- * MAX_PROPERTIES, and while 'writer' holds at most 'budget' bytes: the
- * answer must fit in a message) and adds their number to *propertyCount. An
- * entry taken back keeps the handles it made (freed with their group).
+ * Writes [name, flags, value, getter, setter] for each own property from the
+ * key 'start' (at most MAX_PROPERTIES keys in all, and while 'writer' holds
+ * at most 'budget' bytes: the answer must fit in a message; the first entry
+ * always) and adds their number to *propertyCount; *next = the key to go on
+ * from, -1 when none is left. An entry taken back keeps the handles it made
+ * (freed with their group).
  */
 void Debugger::writeProperties(cbor::Writer *writer, JSValueConst object, int group, size_t budget,
-                               int *propertyCount) {
+                               uint32_t start, int *propertyCount, int64_t *next) {
+    // nothing left unless a page fills up
+    *next = -1;
+
     // a proxy has none here (its ownKeys trap would run): see its internals
     JSDebugObjectInfo info;
     if (JS_DebugGetObjectInfo(_ctx, object, &info) < 0 || info.kind == JS_DEBUG_OBJECT_PROXY) {
@@ -524,8 +647,10 @@ void Debugger::writeProperties(cbor::Writer *writer, JSValueConst object, int gr
         return;
     }
 
-    // for each key, up to MAX_PROPERTIES
-    for (uint32_t i = 0; i < nameCount && *propertyCount < MAX_PROPERTIES; i++) {
+    // for each key from 'start', up to MAX_PROPERTIES keys in all
+    uint32_t keyCount = nameCount < (uint32_t)MAX_PROPERTIES ? nameCount : (uint32_t)MAX_PROPERTIES;
+
+    for (uint32_t i = start; i < keyCount; i++) {
         // its descriptor; a key that vanished or fails is skipped
         JSPropertyDescriptor descriptor;
         int found = JS_GetOwnProperty(_ctx, &descriptor, object, names[i].atom);
@@ -579,9 +704,12 @@ void Debugger::writeProperties(cbor::Writer *writer, JSValueConst object, int gr
         JS_FreeValue(_ctx, descriptor.getter);
         JS_FreeValue(_ctx, descriptor.setter);
 
-        // past the budget: take the entry back and stop, else count it
-        if (writer->size() > budget) {
+        // past the budget: take the entry back (unless it is the first of
+        // the page) and stop there, the rest in the next page; else count it
+        bool isFirst = *propertyCount == 0;
+        if (writer->size() > budget && !isFirst) {
             writer->truncate(entryStart);
+            *next = i;
             break;
         }
 
@@ -734,41 +862,44 @@ bool Debugger::readValue(cbor::Reader *reader, JSValue *value) {
         return reader->integer(&handle) && findHandle(handle, value);
     }
 
-    // [VALUE_BIGINT, decimal text]: a BigInt (64-bit range only)
+    // [VALUE_BIGINT, decimal text]: a BigInt of any size (a variable of the
+    // frame goes back as an argument of every evaluation there: refusing it
+    // made them all fail)
     if (tag == VALUE_BIGINT && count == 2) {
         const char *text = nullptr;
         size_t length = 0;
-        if (!reader->text(&text, &length) || length >= 32) {
+        if (!reader->text(&text, &length)) {
             return false;
         }
 
-        // a zero-terminated copy for strtoll
-        char digits[32];
-        memcpy(digits, text, length);
-        digits[length] = 0;
-
-        // a digit first, after an optional '-': strtoll would also take
-        // leading spaces and a '+'
-        bool isNegative = length > 0 && digits[0] == '-';
-        size_t first = isNegative ? 1 : 0;
-        bool startsWithDigit = first < length && digits[first] >= '0' && digits[first] <= '9';
-        if (!startsWithDigit) {
+        // digits only: BigInt() would also take spaces, a '+', "0x..." and an
+        // empty text
+        if (!isDecimalInteger(text, length)) {
             return false;
         }
 
-        // the whole text must be a number of the 64-bit range: strtoll
-        // saturates out of range and only says so through errno
-        char *end = nullptr;
-        errno = 0;
-        long long number = strtoll(digits, &end, 10);
-        bool isWholeText = end != digits && *end == 0;
-        bool inRange = errno != ERANGE;
-        if (!isWholeText || !inRange) {
+        // read by the engine's own BigInt(), the global of the program
+        JSValue global = JS_GetGlobalObject(_ctx);
+        JSValue bigIntFunction = JS_GetPropertyStr(_ctx, global, "BigInt");
+        JSValue digits = JS_NewStringLen(_ctx, text, length);
+        JSValue number = JS_Call(_ctx, bigIntFunction, JS_UNDEFINED, 1, &digits);
+        JS_FreeValue(_ctx, digits);
+        JS_FreeValue(_ctx, bigIntFunction);
+        JS_FreeValue(_ctx, global);
+
+        // refused (out of memory, a BigInt the program replaced): an invalid
+        // value, its exception dropped
+        if (JS_IsException(number)) {
+            JS_FreeValue(_ctx, JS_GetException(_ctx));
             return false;
         }
 
-        // created only once valid: nothing to free on failure
-        *value = JS_NewBigInt64(_ctx, number);
+        if (!JS_IsBigInt(_ctx, number)) {
+            JS_FreeValue(_ctx, number);
+            return false;
+        }
+
+        *value = number;
         return true;
     }
 

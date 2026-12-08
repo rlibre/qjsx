@@ -874,6 +874,13 @@ never travel to or from the device: they are read in the sidecar.
 >   session, the program's console (`console.*`, uncaught exceptions) goes out as `LOG`;
 > - **retransmission**: the host resends a request without a response after 3 s (3 tries) with the same
 >   id; the agent then resends the remembered response without executing again;
+> - **new host** (2026-12-08): a serial or USB link shows no disconnection, so a new host
+>   shows itself only by its `HELLO`. An accepted `HELLO`, like a new TCP connection,
+>   starts a new host session (`Agent::endHostSession`): a new session number, the kept
+>   answers forgotten, the debug session of the previous host ended (a program waiting for
+>   it goes on), its debugger requests still waiting dropped. Each debugger request carries
+>   the session that sent it; an answer to a request of an ended session is neither sent
+>   nor kept, so request numbers that start again from 1 never meet the old ones;
 > - **token**: if the agent is started with a token, `HELLO` must provide it.
 >
 > **Debug part: done on the device side on 2026-11-10** (stub, `common/agent/debugger.*`). The
@@ -938,11 +945,18 @@ integer-keyed maps.
 - Objects stay on the target, behind **handles**, grouped like
   CDP object groups:
   - `pause`: released on resume;
-  - `console`;
-  - `persistent`.
-- Primitive values travel inline.
+  - `console` (every evaluation of js-debug, which never releases it): 256 handles at
+    most, the oldest made by an earlier request freed first (2026-12-08);
+  - `persistent` (js-debug's helpers, loaded once per run).
+  The console and persistent groups are freed when the debug session ends
+  (`DEBUG_DETACH`, a host gone); handle numbers are never used again.
+- Primitive values travel inline, except a string or a BigInt longer than a value
+  carries: `[LONG_STRING, handle, start, length]` / `[BIGINT, first digits, handle,
+  length]`, the start cut between two characters and read in place by the engine
+  (`JS_DebugStringPrefix`, no copy of the whole string); the host shows the start and the
+  length and gives the handle back in an evaluation (2026-12-08).
 - Names never travel: they come from the debug sidecar.
-- `RELEASE` releases handles.
+- `RELEASE` releases handles (one, or a group: `Runtime.releaseObjectGroup("console")`).
 
 #### Robustness
 
@@ -963,8 +977,14 @@ integer-keyed maps.
 - Neither does the agent: an answer too large becomes an `ERROR` ("answer too large for
   the link"), an event too large is dropped; a console line is cut into several `LOG`
   messages (never inside a UTF-8 character); the debugger cuts strings to a quarter of a
-  message (10,000 bytes at most) and stops adding properties to a `GET_PROPERTIES`
-  answer when the next one would not fit.
+  message (10,000 bytes at most). `GET_STACK`, `GET_SLOTS` and `GET_PROPERTIES` answer in
+  pages (2026-12-08): the request gives `START`, the answer as many items as fit and
+  `NEXT` while some are left (the first item of a page always goes in, written with
+  shorter strings if needed); `PAUSED` is never dropped: its values with shorter strings,
+  else the reason alone.
+- What a host left unfinished (an upload, a file write) is dropped at the next `HELLO`;
+  the one temporary file of a file write is `.qjsx-write.part` at the root of the data
+  folder, a name reserved (2026-12-08).
 - Big payloads are chunked (`UPLOAD_BEGIN` / `UPLOAD_CHUNK` / `UPLOAD_END`).
 
 #### Messages
@@ -1455,7 +1475,7 @@ nested arrays of `JSON.parse` about 85. 48 KB (boards with PSRAM): 112 nested ca
 32 KB (the board without PSRAM, whose program used 8 KB): 66 calls, and 16 KB more for
 its JS region (232 -> 248 KB).
 
-**Files of a device** (2026-11-13): the data folder of a device (`/data` on an ESP32, LittleFS on the "data" partition, formatted the first time; `<storage>/data` on the desktop agent and the twin) is reached by its programs (`sys/fs`, confined to it) and by the PC through the agent: FILE_LIST, FILE_READ (2048-byte pieces), FILE_WRITE_BEGIN / CHUNK / END (a temporary `<name>.qjsx-part` renamed at the end), FILE_REMOVE, FILE_MKDIR, FILE_RENAME (`common/agent/data_files.cpp`; errors with a Node-like ERROR_CODE); `qjsx device ls | read | write | rm | mkdir | mv`, `qjsx deploy --data` (the `data` folder of `qjsx.json`; other files of the device kept), `qjsx device info` (used, and the partition size on a board).
+**Files of a device** (2026-11-13): the data folder of a device (`/data` on an ESP32, LittleFS on the "data" partition, formatted the first time; `<storage>/data` on the desktop agent and the twin) is reached by its programs (`sys/fs`, confined to it) and by the PC through the agent: FILE_LIST, FILE_READ (2048-byte pieces), FILE_WRITE_BEGIN / CHUNK / END (the one temporary file `.qjsx-write.part` at the root of the data folder, renamed onto the target at the end; its name is reserved: refused to the FILE_* requests and to the programs' `sys/fs` (`rt::Permissions::reserve`), hidden from FILE_LIST; an upload or a write a host left unfinished is dropped at the next HELLO, and the temporary file at start), FILE_REMOVE, FILE_MKDIR, FILE_RENAME (`common/agent/data_files.cpp`; errors with a Node-like ERROR_CODE); `qjsx device ls | read | write | rm | mkdir | mv`, `qjsx deploy --data` (the `data` folder of `qjsx.json`; other files of the device kept), `qjsx device info` (used, and the partition size on a board: on a board both come from its file system, LittleFS's blocks in use, metadata included, through `board::dataUsage()`; the desktop agent and the twin add up the sizes of the files, size unknown).
 
 **Random numbers** (2026-11-13): the global `crypto` of the web (`getRandomValues()` for
 integer typed arrays, 65536 bytes at most, else an Error named `QuotaExceededError`;
@@ -3225,7 +3245,7 @@ The inconsistencies noticed when this document was written have been fixed in th
 | `engine/qjs-bellard/` | upstream QuickJS 2026-06-04, unmodified |
 | `engine/qjsx/` | the engine actually built: the same engine split into files by the generator, then modified by hand (2.2, 2.3) |
 | `common/jsbind/` | the C++ ↔ JS binding library (5.3) |
-| `common/runtime/` | event loop, platform interface, memory, files, package reader, SHA-256, modules shared with the devices (5.1, 5.4) |
+| `common/runtime/` | event loop, platform interface, memory, files, path names (`paths.h`: join, base name, extension, folder), package reader, SHA-256, modules shared with the devices (5.1, 5.4) |
 | `common/board/` | `board.h`: what the common code needs from a board (5.5) |
 | `common/agent/` | the device agent: protocol, deployment, files of the data folder, debugger stub, profiler, runner of the installed package (4.3) |
 | `common/hal/` | interfaces of the hardware (5.4) |
@@ -3241,13 +3261,5 @@ The inconsistencies noticed when this document was written have been fixed in th
 
 ### 8.3 Glossary
 
-| Term | Meaning |
-|---|---|
-| Device agent | software embedded on the device that contains the debug stub and handles deployment |
-| Debug sidecar | one JSON file per script holding the debug info, kept on the host |
-| Build id | id of a script (SHA-256 of its bytecode, first 32 hexadecimal digits) or of a package (same, over the ids of its scripts, its main module, its `env` and its `desktop` section) |
-| CDP | Chrome DevTools Protocol, spoken by js-debug |
-| COBS | Consistent Overhead Byte Stuffing: an encoding that removes the `0x00` bytes from a frame |
-| Proxy | CDP adapter on the host, between VS Code and the agent |
-| Stub | minimal part of the debugger on the target, which exposes primitives |
-| TDZ | temporal dead zone of a `let`/`const` variable before its initialization |
+The names used in the code and in this document are explained in
+[glossary.md](glossary.md).

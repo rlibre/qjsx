@@ -162,6 +162,12 @@ premake projects `qjsx-engine` and `qjsx-engine-target`. The working folder on t
   `JSDebugEvent.uncaught`; the stub pauses in "uncaught" mode only when it is true. Known
   approximation: a throw in a promise callback (`then`) is seen as uncaught. Unhandled
   rejections reported via the promise rejection tracker: not done.
+  The pause is shown at the throwing statement (engine change AD, 2026-12-08: `pc - 1`
+  given to the hook, as build_backtrace; before, the next statement).
+- Dispatch after JS run outside the call opcodes (engine change AE, user 2026-12-08):
+  `REFRESH_AFTER_CALLOUT()` guarded by `rt->debug.hook` after 17 slow paths (properties,
+  apply, iterators); conversions / instanceof / with left out. Rejected: every frame
+  checked while debugging ("1.5 to 2 times slower": unacceptable, user), `sf->dispatch`.
 - Debugger step 4 (user, 2026-11-11, IMPLEMENTED the same day; tested in Debug on the desktop agent and on the ESP32-S3: debugger 72/72, proxy 30/30, cdp 53/53), besides the "uncaught" prediction above:
   - `qjsx debug --restart` (opt-in, off by default): on `Runtime.runIfWaitingForDebugger`
     (js-debug sends it once its breakpoints are set) the server sends RUN, so the program
@@ -314,14 +320,18 @@ premake projects `qjsx-engine` and `qjsx-engine-target`. The working folder on t
     --data`: every file of the folder written, same names overwritten, the other files of
     `/data` kept (what the program wrote itself stays);
   - code: `common/agent/data_files.{h,cpp}` (agent::DataFiles: paths checked, '..' / '\\' /
-    ':' refused, temporary "<name>.qjsx-part" renamed at the end, hidden from FILE_LIST),
+    ':' refused, ONE temporary file ".qjsx-write.part" at the root of the data folder
+    renamed at the end (user, 2026-12-08: a reserved name, refused to FILE_* and to the
+    programs' sys/fs, hidden from FILE_LIST; what a host left is dropped at the next HELLO,
+    the temporary file at start),
     the FILE_* handlers in agent.cpp (errors: MESSAGE + ERROR_CODE, Node-like),
-    `Agent::setDataFolder(board::dataDirectory(), board::dataCapacity())` in runDevice;
+    `Agent::setDataFolder(board::dataDirectory())` in runDevice;
     `files::open()`; host `qjsx:devicefiles` (host/js/devicefiles.js), cli.js `device`
     and `deploy --data`, project.js `data`; DeviceError has `code`; jsbind's errno names
     gained ENOSYS and ENAMETOOLONG; ESP32: `board::mountData()` in app_main
     (esp_vfs_littlefs_register, label "data", format if the mount fails),
-    `confineFiles()` true, `dataCapacity()` = esp_littlefs_info; component
+    `confineFiles()` true, `dataUsage()` = esp_littlefs_info (used = LittleFS's blocks in
+    use, no folder walk: user, 2026-12-08; the desktop / twin add up the files); component
     `joltwallet/littlefs` ==1.23.1 (user approved after the check: MIT / BSD-3, no known
     advisory; 1.23.1 fixes an overflow of esp_littlefs_info);
   - SD card later: FatFS on `/sd` (readable on a PC; LittleFS is slow on large volumes; FatFs
@@ -608,6 +618,16 @@ premake projects `qjsx-engine` and `qjsx-engine-target`. The working folder on t
     proxy tests; the debuggee fixture ends with a constant (`UNIT`);
   - later: exported constants across modules, fused opcodes (after a measure on the
     board: 16 KB instruction cache), the other ideas of TODO.md.
+  - Engine change AC (agreed by the user 2026-12-08, A-D + unused constants of the
+    pool; `doc/engine-changes.md` AC): booleans, `!` and comparisons of constants folded
+    (computed with the engine's own conversions); top-level boolean `const` are module
+    constants, so `const DEBUG = false; if (DEBUG) { ... }` leaves nothing (resolve_labels
+    already removed a test of a literal; it now also drops a `goto` over dead code only
+    and a `push_true|false; drop`); `remove_unused_constants()` after resolve_labels
+    frees the pool entries nothing reads any more (a function declared in a dead branch,
+    a folded operand), reading the final bytecode with `short_opcode_info()` (short and
+    temporary opcodes share numbers: `opcode_info[op]` there crashed). BC_VERSION not
+    bumped. Left: a global read only in dead code keeps its closure variable (~13 bytes).
   Tool pitfall: the Bash tool turns a doubled backslash of a heredoc into one: write
   files that hold backslashes with the Write tool.
 - Temporal dead zone checks (engine change N, agreed by the user 2026-11-12, IMPLEMENTED the
@@ -1309,7 +1329,10 @@ in the include path (no two headers share a name; keep it so).
   `regen.sh`, `engine-diff.sh`, engine test build and benchmark scripts. See its README.
 - `common/jsbind/` — the C++ binding library (header only, implemented and tested).
 - `common/runtime/` — event loop (`loop.*`), platform interface (`platform.h`), allocations
-  (`memory.*`), UTF-8 file primitives (`files.*`), package reader (`package.*`, reads packages
+  (`memory.*`), UTF-8 file primitives (`files.*`), path names as text (`paths.*`, 2026-12-08:
+  `join`, `baseName`, `extension`, `hasExtension` case sensitive, `folder`; names after Node's
+  path module; use them instead of `snprintf("%s/%s")` or a hand-made suffix test), package
+  reader (`package.*`, reads packages
   in place), SHA-256, modules (`modules/`: globals, fs, crypto; no JS: `path` moved to
   `lib/stdlib/`).
 - `lib/stdlib/` — sources of the standard library (`qjsx.json` + `src/*.js`), compiled into
@@ -1782,8 +1805,8 @@ in the include path (no two headers share a name; keep it so).
   to #581, chosen by the user from a numbered list; set aside "later": nos. 11, 20, 24-29,
   their titles not kept). PrimJS (Apache-2.0): technique only, no code. The array
   iterator reads a dense array directly (the guard of PrimJS #528 cost 30 % on a
-  for-of; now −40 % against before AB). Tested on the PC (`tests/upstream.test.js`);
-  NOT yet on a board (Open Nextion: sizes of 2^29 + 1). Microbench: when the compiler
+  for-of; now −40 % against before AB). Tested on the PC and on the Open Nextion
+  (`tests/upstream.test.js` 23/23, sizes of 2^29 + 1 incl.). Microbench: when the compiler
   changed, compare against the same engine without the changes (upstream-watch.md 4.6).
 - Fifth board, first ORIGINAL ESP32 (user, 2026-11-17): Wireless-Tag WT32-SC01 v3.2,
   ESP32-WROVER-B (ESP32-D0WD chip REVISION v1.0: PSRAM cache bug worked around by

@@ -1139,11 +1139,193 @@ low importance; `doc/upstream-watch.md` lists them.
   each fix by the JS that showed it, except the ones reached only out of memory; the
   iterator of a dense array (keys, entries, an array that grows, shrinks, has holes
   read through its prototype, becomes sparse while iterated); on a 32-bit device,
-  `toReversed` and `ownKeys` with a length of 2^29 + 1.
+  `toReversed` and `ownKeys` with a length of 2^29 + 1, chains of 20000 instead of
+  200000 links, the parser fixes left out (no compiler). 23/23 on the PC and on the
+  Open Nextion.
 - Bellard's tests: 0 failure. Microbench, against the same engine without AA and AB,
   both built by gcc 16.2 (UCRT64), 2 passes: total −0.1 %; `array_for_of` −40 %,
   `local_destruct` / `global_destruct` −10 % (the dense array path); nothing else past
   ±5 %.
+
+## AC. Booleans, '!' and comparisons folded; dead code leaves nothing
+
+2026-12-08, agreed with the user (points A to D, then the unused constants of the pool),
+after a question on `if (0) { ... }`. QuickJS already removes a test of a LITERAL
+(`push_false; if_false l` becomes `goto l`, `push_true; if_false` disappears, and the code
+after a `goto` is skipped up to the next label used, `skip_dead_code()`), but R folded
+numbers and strings only: `const DEBUG = false; if (DEBUG)`, `if (!DEBUG)` or
+`if (LEVEL > 2)` stayed tests run each time, their dead branch in the bytecode.
+
+1. **Booleans** are constants of `fold.c` (`push_true`, `push_false` kept aside; written
+   back as such by `fold_emit_value()`).
+2. **`!`** is folded on any constant (number, string, boolean), with `JS_ToBool()`.
+3. **Comparisons** `< <= > >= == != === !==` between two constants give a boolean,
+   computed as the interpreter does on these primitives: `JS_StrictEq()` for `===` /
+   `!==`; two strings by their UTF-16 code units (`js_string_compare()`); any other pair
+   as numbers (`JS_ToFloat64()`: a string or a boolean converted as `Number()` does).
+   No conversion runs code on these primitives. Arithmetic on a boolean, `null`,
+   `undefined` and bigints stay left to run time.
+4. **Constants of a module** take booleans too, and expressions of them:
+   `const VERBOSE = LEVEL > 2;` is a constant.
+5. `resolve_labels()` (`qjsx:` comments): a `push_true` / `push_false` followed by `drop`
+   is removed, as for an integer (the initialization of a removed boolean constant); the
+   code after a `goto` is skipped BEFORE checking whether the `goto` leads to the next
+   instruction, so a jump over dead code only (`if (false) { ... }`) is removed too (it
+   stayed, 2 bytes).
+6. **Unused constants of the pool** (`remove_unused_constants()`, `fold.c`, called by
+   `js_create_function()` right after `resolve_labels()`): the instructions of the final
+   bytecode that read the pool (`push_const`, `fclosure`, and their 8-bit forms: read with
+   `short_opcode_info()`, the short opcodes share their numbers with the temporary ones)
+   mark their constant; the others are freed and the pool packed, the operands given
+   their new index (only smaller: an 8-bit form still holds it). This removes a function
+   declared in a dead branch (compiled before its parent, with its whole bytecode) and an
+   operand folded by `fold_constants()` that came from the pool (`"1"` in `1 == "1"`: a
+   string that looks like an index has no atom of its own). A removed function keeps its
+   record in the sidecar: the debugger never finds it on the device (`MISSING` of
+   SET_STOPS, which the proxy ignores), which is right since it never runs.
+
+Not done (to the TODO): a global read only in dead code (`console.log(...)` in
+`if (false)`) keeps its closure variable `JS_CLOSURE_GLOBAL` in the module function
+(about 13 bytes and a `JSVarRef` at run time): removing it needs every function of the
+module, already compiled, renumbered; a function declared in a dead block keeps the
+description of its block variable (4 bytes).
+
+- The bytecode format does not change: `BC_VERSION` not bumped. Same bytecode in debug
+  and production.
+- Measured (`temp/deadcode/probe.js`): `const D = false; if (D) { ... }` 161 -> 56 bytes
+  (the module alone), `if (!1) { ... }` 151 -> 56, `if (0) { function helper() ... }`
+  133 -> 59.
+- Tests: `tests/fold.test.js` 157 (each new fold compared with the same expression at run
+  time; dead branches and pool constants by bytecode size), `tests/modconst.test.js` 26
+  (boolean constants, `!`, comparisons; `if (DEBUG)` and `if (LEVEL > 2)` leave no
+  branch), `tdz` 29, `debuginfo` 24. Bellard's tests: 0 failure. Microbench, against the
+  same engine without AC, both built by gcc 16.2, 2 passes: total +0.0 % (4489 / 4490
+  ms), nothing past ±5 % but `prop_create` +5.1 % (noise: its bytecode does not change).
+
+## AD. The pause on an exception at the throwing instruction
+
+2026-12-08, found by the review of the debugger (`working_on.md`, point 7). At the
+`exception:` label of `JS_CallInternal`, `pc` is already past the instruction that threw;
+it was given as is to `js_debug_on_exception()`, which puts it in `sf->cur_pc`, read by
+`JS_DebugGetFrame()` as the pc of frame 0. The proxy reads frame 0 of a pause as the
+instruction about to run (the last position at or before it, a statement position at that
+very pc first), which a breakpoint or a step gives (`pc - 1` there, the opcode). A `throw`
+is always the last instruction of its statement: the pause was shown on the next statement
+(in `try { ...; throw e; } catch (error)`, on the `catch` line), with the variables of
+that place (those of the `try` block no longer visible).
+
+- **Interpreter** (`core/interpreter.c`): `js_debug_on_exception(ctx, sf, pc - 1, ...)`:
+  a pc inside the throwing instruction, as `build_backtrace()` reads `cur_pc - 1` for the
+  stack of an Error, and as `JSDebugFrame.pc` already said ("somewhere inside the
+  throwing instruction for an exception"). No exception reaches that label before the
+  first instruction (a value thrown into a generator resumes at its saved pc, and is not
+  reported anyway), so `pc - 1` never falls before the bytecode.
+- Only the debugger's path (`rt->debug.hook` set); `BC_VERSION` not bumped; no microbench
+  (no change without a hook).
+- Tests: `tests/proxy.test.js` 42 (a third run, pause on every exception: the pause of
+  `failSoftly()` is on its `throw`, the `const` of its `try` block visible, the `catch`
+  parameter not; both failed before), `debugger` 77, `cdp` 54, `debug` 45; Bellard's
+  tests: 0 failure. The fixture `tests/fixtures/debuggee` gained that `const`.
+
+## AE. Dispatch chosen again after JS code run outside the call opcodes
+
+2026-12-08, found by the review of the debugger (`working_on.md`, point 8). Each frame of
+`JS_CallInternal` keeps its dispatch table in a C local (`dispatch`), chosen again only at
+`restart`, after the call opcodes, after `debugger;`, after the interrupt polls and after
+a stop. Other instructions run JS code in a callee: a getter, a setter or a Proxy trap
+(slow paths of the property instructions), `OP_apply` (`f(...args)`), the iterator
+instructions (`next()` of an iterator or a generator, `for...of`). A step started in such
+a callee (out, over at its end) left a caller without stops of its own on the plain table:
+it stopped later, in a further callee or in the caller's caller. Seen with a trace of the
+choices (temporary): a caller entered with the plain table, a step out of a getter
+stopped at the next breakpoint met, in another function.
+
+- **Interpreter** (`core/interpreter.c`): `REFRESH_AFTER_CALLOUT()`, the choice made again
+  when a debugger is attached (`rt->debug.hook`), after 17 sites: the slow paths of
+  `get_field` / `get_field2` / `get_length` (`GET_FIELD_INLINE`), `put_field`,
+  `get_array_el` / `get_array_el2` (`GET_ARRAY_EL_INLINE`), `get_array_el3`,
+  `put_array_el`, `get_ref_value`, `put_ref_value`, `get_super_value`,
+  `put_super_value`, and `apply`, `for_in_next`, `for_of_next`, `for_await_of_next`,
+  `iterator_get_value_done`, `iterator_next`, `iterator_call`, `iterator_close`. The fast
+  paths (a data property found inline, a dense array) do not change.
+- **Rejected** (user): every frame on the checked table while a debugger is attached
+  (the whole program slower while debugged); the table in the frame (`sf->dispatch`),
+  read at each instruction (a cost in production, unmeasured).
+- **Left out**: the conversions (`valueOf` / `toString` in an operator), `instanceof`
+  (`Symbol.hasInstance`), `in` on a Proxy, `with`: a step out of such a callee can still
+  stop late.
+- **Cost, without debugger** (the same firmware runs in production): PC microbench,
+  3 passes of each alternated, 4481.6 -> 4484.1 ms (+0.06 %, noise). Open Nextion 3.5
+  (ESP32-S3), one pass each (`temp/p8bench`): total 15 550 -> 15 521 ms; the slow paths
+  concerned (getters, setters, spread calls, for...of) +1 to +2 %; `properties` +33 %
+  and `closures` -28 %, which the added code cannot cost or save (141 ms over ~24 000
+  operations): the place of the interpreter's code in the flash cache moved (firmware
+  +1 280 bytes). `BC_VERSION` not bumped.
+- Tests: `tests/proxy.test.js` 49 (a fourth run: a step out of a getter, of a function
+  called with `...args` and of a generator resumed by `for...of`, each stops at the next
+  statement of `readSensor()`, a caller without breakpoints; they fail without AE),
+  `debugger` 77, `cdp` 54, `debug` 45; Bellard's tests: 0 failure. The fixture
+  `tests/fixtures/debuggee` gained `sensor`, `addAll`, `numbers` and `readSensor`.
+
+## AF. The start of a string read in place, for the debugger
+
+2026-12-08, found by the review of the debugger (`working_on.md`, point 12). The stub sent
+a string cut to `maxString()` bytes after `JS_ToCStringLen` had converted the WHOLE string
+to UTF-8 (a rope made whole first): a long string cost its full size in RAM during a pause
+(none left on a board without PSRAM: the conversion failed and the string was shown
+empty), and the cut could fall inside a character.
+
+- **Debug API** (`quickjs-debug.h`, `core/debug.c`): `JS_DebugStringPrefix(ctx, str, buf,
+  buf_size, &length, &taken)` writes the start of a string or a rope in UTF-8 into the
+  caller's buffer, cut between two characters (a surrogate pair is one character, its
+  halves may sit in two pieces of a rope), and gives the length of the string and the
+  UTF-16 units written. A rope is read piece by piece (`js_debug_string_piece`: a walk down
+  the tree, no recursion nor stack array; the piece last used is kept), nothing is made
+  whole, nothing is allocated.
+- Only called by the debugger stub; nothing changes when no debugger is attached;
+  `BC_VERSION` not bumped.
+- Tests: `tests/proxy.test.js` 58 (also against an agent with 4 KB messages); Bellard's
+  tests: 0 failure.
+
+## AG. The rethrow of a 'finally' never reported again
+
+2026-12-08, found by the review of the debugger (`working_on.md`, point 15). The engine
+remembers ONE value, the last one reported (`rt->debug.reported_exception`), so that a
+throw of the same value (unwinding through frames, a `finally` rethrowing it) is not
+reported again. When the code of a `finally` clause threw and caught another exception,
+that one replaced the remembered value and its catch forgot it: the rethrow at the end of
+the clause was reported a second time (`try { thrower(); } finally { try { close(); }
+catch (e) {} }`: "boom", the close error, "boom" again).
+
+- **Debug** (`core/debug.c`): `js_debug_on_exception` asks `js_debug_is_finally_rethrow`
+  whether the throwing instruction is the rethrow of a `finally` (the `throw` of a rethrow
+  handler, after its gosub, or the handler itself for an empty clause; the handlers are
+  the targets of the function's OP_catch, a static walk as `js_debug_pc_in_try`): if so
+  it is not reported and is remembered again. Relies on the pc of engine change AD
+  (inside the throwing instruction).
+- Only when a value is thrown with a debugger attached; `BC_VERSION` not bumped.
+- Tests: `tests/debug.test.js` 47 (`throughFinallyWithCatch()` of the fixture
+  `tests/fixtures/debug/target.js`: "boom" then the JSON error, once each; failed
+  before), `debugger` 77, `proxy` 58, `cdp` 54; Bellard's tests: 0 failure.
+
+## AH. A hook may end the program at an exception pause
+
+2026-12-08, with point 23 of `working_on.md` (`process.exit()` typed in the debug console
+during a pause). The device agent's hook throws the uncatchable exception of
+`process.exit()` again and returns < 0 when the program asked to end during the pause
+(the CALL of the evaluation had taken the first one); the interpreter unwinds on a
+negative result for the stops, but `js_debug_on_exception` ignored the result, dropped
+the hook's exception and put the thrown value back, which kept the uncatchable flag set
+by the hook's throw: the program ended only by that side effect.
+
+- **Debug** (`core/debug.c`): when the hook returns < 0 with an exception pending, that
+  exception replaces the thrown value; otherwise the thrown value goes on and the
+  uncatchable flag is cleared (the thrown value was catchable: an uncatchable one
+  returns before the hook).
+- Only with a debugger attached; `BC_VERSION` not bumped.
+- Tests: `tests/proxy.test.js` 68 (`process.exit(4)` typed during a pause on an exception:
+  the program ends, its catch does not run; it passed before AH too, by the side effect
+  above), `debug` 47; Bellard's tests: 0 failure.
 
 ## Limits and items not done
 
@@ -1245,4 +1427,10 @@ Measurements of 2026-11-10:
 | `quickjs-debug.h`, `compiler/outline.c`, `compiler/compiler.h`, `compiler/parser-module.c` (also) | requests of a module in the outline: import attributes and position (Y) |
 | `bytecode/reader.c`, `bytecode/writer.c` (also) | a truncated opcode refused before its operand is read (Z) |
 | `builtins/bigint.c` | `BigInt.asUintN` / `asIntN` rewritten: a negative value at a wide width (AA) |
+| `compiler/fold.c`, `compiler/resolve-labels.c`, `compiler/finalize.c`, `compiler/compiler.h` (also) | booleans, `!` and comparisons folded, boolean constants of a module, jump over dead code removed, unused constants of the pool removed (AC) |
 | `core/runtime.c`, `core/core.h`, `core/properties.c`, `core/iteration.c`, `core/errors.c`, `core/strings.c`, `core/bigint-arith.c`, `builtins/array.c`, `builtins/json.c`, `builtins/promise.c`, `builtins/proxy.c`, `builtins/regexp.c`, `builtins/typedarray.c`, `compiler/parser-expr.c`, `compiler/parser-class.c`, `libregexp.c`, `libunicode.c`, `quickjs-internal.h` (also) | fixes taken from upstream QuickJS and PrimJS; dense array path of the array iterator (AB) |
+| `core/interpreter.c` (also) | the pc of the throwing instruction given to the debugger (AD) |
+| `core/interpreter.c` (also) | dispatch chosen again after JS code run by other instructions than the calls (AE) |
+| `quickjs-debug.h`, `core/debug.c` (also) | `JS_DebugStringPrefix`, the start of a string read in place (AF) |
+| `core/debug.c` (also) | the rethrow of a `finally` never reported again (AG) |
+| `core/debug.c` (also) | a hook may end the program at an exception pause (AH) |

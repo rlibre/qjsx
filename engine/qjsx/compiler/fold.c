@@ -8,20 +8,28 @@
 /*
  * QuickJS - compiler/fold.c
  *
- * qjsx: computes at compile time the expressions made of literal numbers and
- * strings only ("constant folding"). Not part of upstream QuickJS, which
- * only folds the minus sign of a number: see doc/engine-changes.md (R).
+ * qjsx: computes at compile time the expressions made of literal numbers,
+ * strings and booleans only ("constant folding"). Not part of upstream
+ * QuickJS, which only folds the minus sign of a number: see
+ * doc/engine-changes.md (R, and AC for booleans, '!' and comparisons).
  *
  *     5 * 1000           push_i32 5; push_i32 1000; mul    ->  push_i32 5000
  *     "ab" + "cd"        push_atom_value x 2; add           ->  push_atom_value "abcd"
  *     "v" + 1 + 2        ...                                ->  push_atom_value "v12"
+ *     !0                 push_i32 0; lnot                   ->  push_true
+ *     2 > 1              push_i32 2; push_i32 1; gt         ->  push_true
+ *
+ * A test of a folded boolean is then removed by resolve_labels() ("push_true
+ * if_false" is dropped, "push_false if_false(l)" becomes "goto l" and the
+ * dead code after it is skipped): "if (LEVEL > 2) { ... }" costs nothing when
+ * LEVEL is a constant of the module that is 2 or less.
  *
  * The pass runs between resolve_variables() and resolve_labels(), on the
  * bytecode with symbolic labels. It reads the instructions in order and
  * keeps aside the last constants pushed, not written yet: they are the top
  * of the stack at run time.
  *   - a constant push (OP_push_i32, OP_push_const of a number or a string,
- *     OP_push_atom_value) is kept aside;
+ *     OP_push_atom_value, OP_push_true, OP_push_false) is kept aside;
  *   - an operator whose operands are all kept aside and that fold_binary()
  *     or fold_unary() can compute is replaced, with its operands, by its
  *     result, kept aside in turn (so "1 + 2 + 3" folds twice);
@@ -34,9 +42,12 @@
  * The values are computed as the interpreter does: numbers as doubles (the
  * result is an integer instruction when it is a 32 bit integer, -0
  * excepted), shifts and bit operations on 32 bit integers, strings joined
- * after the conversion of a number by the engine itself. Left to run time:
- * bigints, booleans, null, undefined, comparisons, and strings holding half
- * of a surrogate pair.
+ * after the conversion of a number by the engine itself. A boolean is an
+ * operand of '!' and of the comparisons only ("!x", "a === b", "a < b"...,
+ * computed by the engine's own conversions: on these primitives they run no
+ * code); arithmetic on a boolean is left to run time. Left to run time too:
+ * bigints, null, undefined, and strings holding half of a surrogate pair in
+ * a result.
  */
 
 #include "quickjs-internal.h"
@@ -100,12 +111,17 @@ static BOOL fold_is_string(JSValueConst v)
 }
 
 /* The constant pushed by the instruction at 'pos' (owned by the caller), or
-   JS_UNINITIALIZED when it is not a number or a string constant. */
+   JS_UNINITIALIZED when it is not a number, a string or a boolean
+   constant. */
 static JSValue fold_constant_at(JSContext *ctx, JSFunctionDef *fd, const uint8_t *buf, int pos)
 {
     JSValueConst v;
 
     switch(buf[pos]) {
+    case OP_push_true:
+        return JS_TRUE;
+    case OP_push_false:
+        return JS_FALSE;
     case OP_push_i32:
         return JS_NewInt32(ctx, (int32_t)get_u32(buf + pos + 1));
     case OP_push_const:
@@ -162,6 +178,81 @@ static JSValue fold_concat(JSContext *ctx, JSValueConst a, JSValueConst b)
     return result;
 }
 
+static BOOL fold_is_comparison(int op)
+{
+    switch(op) {
+    case OP_lt:
+    case OP_lte:
+    case OP_gt:
+    case OP_gte:
+    case OP_eq:
+    case OP_neq:
+    case OP_strict_eq:
+    case OP_strict_neq:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+/* 'a' op 'b' for a comparison of two constants (numbers, strings,
+   booleans): a boolean, as the interpreter computes it; JS_EXCEPTION out of
+   memory.
+     - === and !== : the engine's strict equality;
+     - the others: two strings are compared by their UTF-16 code units, any
+       other pair as numbers (a string or a boolean converted as Number()
+       does), which is what == and < do with these primitives. */
+static JSValue fold_compare(JSContext *ctx, int op, JSValueConst a, JSValueConst b)
+{
+    BOOL both_strings, result;
+    double da, db;
+    int order;
+
+    /* strict equality: no conversion */
+    if (op == OP_strict_eq || op == OP_strict_neq) {
+        result = JS_StrictEq(ctx, a, b);
+        return JS_NewBool(ctx, op == OP_strict_eq ? result : !result);
+    }
+
+    /* two strings: by their code units */
+    both_strings = JS_VALUE_GET_TAG(a) == JS_TAG_STRING && JS_VALUE_GET_TAG(b) == JS_TAG_STRING;
+    if (both_strings) {
+        order = js_string_compare(ctx, JS_VALUE_GET_STRING(a), JS_VALUE_GET_STRING(b));
+        switch(op) {
+        case OP_lt:
+            return JS_NewBool(ctx, order < 0);
+        case OP_lte:
+            return JS_NewBool(ctx, order <= 0);
+        case OP_gt:
+            return JS_NewBool(ctx, order > 0);
+        case OP_gte:
+            return JS_NewBool(ctx, order >= 0);
+        case OP_eq:
+            return JS_NewBool(ctx, order == 0);
+        default:
+            return JS_NewBool(ctx, order != 0);
+        }
+    }
+
+    /* any other pair: as numbers (NaN compares false, != true) */
+    if (JS_ToFloat64(ctx, &da, a) || JS_ToFloat64(ctx, &db, b))
+        return JS_EXCEPTION;
+    switch(op) {
+    case OP_lt:
+        return JS_NewBool(ctx, da < db);
+    case OP_lte:
+        return JS_NewBool(ctx, da <= db);
+    case OP_gt:
+        return JS_NewBool(ctx, da > db);
+    case OP_gte:
+        return JS_NewBool(ctx, da >= db);
+    case OP_eq:
+        return JS_NewBool(ctx, da == db);
+    default:
+        return JS_NewBool(ctx, da != db);
+    }
+}
+
 /* 'a' op 'b': JS_UNINITIALIZED when left to run time, JS_EXCEPTION out of
    memory. */
 static JSValue fold_binary(JSContext *ctx, int op, JSValueConst a, JSValueConst b)
@@ -169,7 +260,12 @@ static JSValue fold_binary(JSContext *ctx, int op, JSValueConst a, JSValueConst 
     double da, db, d;
     int32_t ia, ib;
 
-    /* a string on one side: only '+' */
+    /* a comparison: any two constants */
+    if (fold_is_comparison(op))
+        return fold_compare(ctx, op, a, b);
+
+    /* a string or a boolean on one side: only '+', of a string (a boolean
+       is refused by fold_concat) */
     if (!fold_is_number(a) || !fold_is_number(b)) {
         if (op != OP_add)
             return JS_UNINITIALIZED;
@@ -234,6 +330,11 @@ static JSValue fold_unary(JSContext *ctx, int op, JSValueConst a)
 {
     int32_t ia;
 
+    /* '!': any constant (number, string, boolean), as Boolean() converts it */
+    if (op == OP_lnot)
+        return JS_NewBool(ctx, !JS_ToBool(ctx, a));
+
+    /* the others: numbers only */
     if (!fold_is_number(a))
         return JS_UNINITIALIZED;
     switch(op) {
@@ -266,13 +367,13 @@ static BOOL fold_is_binary(int op)
     case OP_xor:
         return TRUE;
     default:
-        return FALSE;
+        return fold_is_comparison(op);
     }
 }
 
 static BOOL fold_is_unary(int op)
 {
-    return op == OP_neg || op == OP_plus || op == OP_not;
+    return op == OP_neg || op == OP_plus || op == OP_not || op == OP_lnot;
 }
 
 /* ### Output ################################################################ */
@@ -291,11 +392,16 @@ static int fold_cpool_add(JSContext *ctx, JSFunctionDef *fd, JSValue val)
 }
 
 /* Writes in 'out', for function 'fd', the push of a constant, as the parser
-   writes a literal: an integer, a string by its atom, else a constant of the
-   pool. */
+   writes a literal: a boolean, an integer, a string by its atom, else a
+   constant of the pool. */
 static int fold_emit_value(JSContext *ctx, JSFunctionDef *fd, DynBuf *out, JSValueConst value)
 {
     int idx;
+
+    if (JS_VALUE_GET_TAG(value) == JS_TAG_BOOL) {
+        dbuf_putc(out, JS_VALUE_GET_BOOL(value) ? OP_push_true : OP_push_false);
+        return 0;
+    }
 
     if (JS_VALUE_GET_TAG(value) == JS_TAG_INT) {
         dbuf_putc(out, OP_push_i32);
@@ -507,6 +613,8 @@ int fold_constants(JSContext *ctx, JSFunctionDef *fd)
  * an expression of literals and of such constants) is replaced by its value
  * wherever the module reads it: "const DELAY = 5 * 1000;" costs no variable,
  * no entry in the closures of the functions that read it, no checked read.
+ * A number, a string or a boolean (AC): "const DEBUG = false;" makes
+ * "if (DEBUG) { ... }" vanish from the bytecode (see the top of the file).
  *
  * js_find_module_constants() runs on the module function before its child
  * functions are made, on the bytecode of the parser (names not resolved):
@@ -792,4 +900,93 @@ void js_free_module_consts(JSContext *ctx, JSFunctionDef *fd)
     js_free(ctx, fd->module_consts);
     fd->module_consts = NULL;
     fd->module_const_count = 0;
+}
+
+
+/* ### Unused constants of the pool ######################################### */
+
+/*
+ * resolve_labels() leaves the dead code out of the bytecode ("if (false)
+ * { ... }", and the branch of a test folded by fold_constants()), and
+ * fold_constants() leaves out the operands it computed. The constants of the
+ * pool they used stay: a function declared in a dead branch (compiled before
+ * its parent, with all its bytecode), a string operand pushed from the pool
+ * ("1" in 1 == "1": a string that looks like an index has no atom of its
+ * own). Nothing can reach them any more.
+ *
+ * remove_unused_constants() runs on the final bytecode, after
+ * resolve_labels():
+ *   1. every instruction that reads the pool marks its constant: push_const,
+ *      fclosure and their short forms push_const8, fclosure8 (the only ones);
+ *   2. the constants nobody reads are freed, the others moved down in order;
+ *   3. the operands are given their new index (it can only get smaller, so
+ *      a short form still holds it).
+ * A function removed this way keeps its record in the debug info (the
+ * sidecar), as the code around it: the debugger never finds it on the
+ * device, which is right, since it never runs. (qjsx: engine change AC)
+ */
+
+/* The index of the constant read by the instruction at 'pos', or -1 when it
+   reads none. The bytecode is final: its short opcodes share their numbers
+   with the temporary ones of the compiler, hence short_opcode_info(). */
+static int unused_constant_index(const uint8_t *buf, int pos)
+{
+    switch(short_opcode_info(buf[pos]).fmt) {
+    case OP_FMT_const:
+        return (int)get_u32(buf + pos + 1);
+    case OP_FMT_const8:
+        return buf[pos + 1];
+    default:
+        return -1;
+    }
+}
+
+int remove_unused_constants(JSContext *ctx, JSFunctionDef *fd)
+{
+    uint8_t *buf = fd->byte_code.buf;
+    int len = fd->byte_code.size;
+    int *new_index;
+    int pos, idx, kept, i;
+
+    if (fd->cpool_count == 0)
+        return 0;
+
+    /* 1. the constants read: new_index[i] is 1 when constant i is read */
+    new_index = js_mallocz(ctx, fd->cpool_count * sizeof(new_index[0]));
+    if (!new_index)
+        return -1;
+    for(pos = 0; pos < len; pos += short_opcode_info(buf[pos]).size) {
+        idx = unused_constant_index(buf, pos);
+        if (idx >= 0)
+            new_index[idx] = 1;
+    }
+
+    /* 2. the unread ones freed, the others moved down; new_index[i] becomes
+       the new index of constant i (-1: removed) */
+    kept = 0;
+    for(i = 0; i < fd->cpool_count; i++) {
+        if (new_index[i]) {
+            fd->cpool[kept] = fd->cpool[i];
+            new_index[i] = kept++;
+        } else {
+            JS_FreeValue(ctx, fd->cpool[i]);
+            new_index[i] = -1;
+        }
+    }
+
+    /* 3. the operands, when something was removed */
+    if (kept < fd->cpool_count) {
+        for(pos = 0; pos < len; pos += short_opcode_info(buf[pos]).size) {
+            idx = unused_constant_index(buf, pos);
+            if (idx < 0)
+                continue;
+            if (short_opcode_info(buf[pos]).fmt == OP_FMT_const)
+                put_u32(buf + pos + 1, new_index[idx]);
+            else
+                buf[pos + 1] = new_index[idx];
+        }
+        fd->cpool_count = kept;
+    }
+    js_free(ctx, new_index);
+    return 0;
 }

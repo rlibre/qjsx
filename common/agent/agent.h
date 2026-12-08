@@ -142,6 +142,11 @@ struct Identity {
     const char *version;    // qjsx version of the firmware (QJSX_VERSION)
 };
 
+// Session number given to Agent::sendMessage() for the messages that go to
+// whichever host is there (the agent's own answers, the events). Host
+// sessions are numbered from 1.
+const uint64_t ANY_HOST_SESSION = 0;
+
 // The agent itself: decodes the frames received from the host, answers the
 // requests (HELLO, INFO, upload, RUN/STOP/RESET), forwards the debugger
 // requests to the Debugger and sends answers and events back.
@@ -218,37 +223,38 @@ public:
 
     /**
      * The data folder the host reaches with the FILE_* requests (nullptr:
-     * no file system, they answer ENOSYS) and the bytes of its partition (0:
-     * unknown), both reported by INFO. Set before the host can connect.
+     * no file system, they answer ENOSYS). Set before the host can connect.
      */
-    void            setDataFolder(const char *folder, uint64_t totalBytes) {
+    void            setDataFolder(const char *folder) {
         _files.setFolder(folder);
-        _dataTotal = totalBytes;
     }
 
     /**
-     * RESPONSE of the debugger to its request 'id', from any thread. 'payload' holds
-     * 'fieldCount' encoded key/value pairs. Kept as the debugger's last answer.
+     * Number of the current host session (any thread): raised by attach()
+     * and by each accepted HELLO. The debugger records it with each request,
+     * so that the answers to the requests of a previous host are dropped.
      */
-    void            answerDebugRequest(int64_t id, const cbor::Writer *payload, int fieldCount);
+    uint64_t        hostSession();
 
     /**
-     * ERROR answer of the debugger to its request 'id', with a text message, from any thread.
-     * Kept as the debugger's last answer.
+     * RESPONSE of the debugger to its request 'id' of host session 'session', from any
+     * thread. 'payload' holds 'fieldCount' encoded key/value pairs. Kept as the debugger's
+     * last answer; dropped when 'session' has ended (the host that asked is gone).
      */
-    void            answerDebugError(int64_t id, const char *message);
+    void            answerDebugRequest(int64_t id, uint64_t session, const cbor::Writer *payload, int fieldCount);
+
+    /**
+     * ERROR answer of the debugger to its request 'id' of host session 'session', with a
+     * text message, from any thread. Kept as the debugger's last answer; dropped when
+     * 'session' has ended.
+     */
+    void            answerDebugError(int64_t id, uint64_t session, const char *message);
 
     /**
      * If 'id' is the request of the last answer of the agent or of the debugger, sends that
      * answer again (the host did not get it) and returns true. Any thread.
      */
     bool            resendAnswer(int64_t id);
-
-    /**
-     * Forgets the last answers of the agent and of the debugger: a new host or
-     * a new session (HELLO) numbers its requests from 1 again. Any thread.
-     */
-    void            forgetAnswers();
 
     /**
      * Event 'kind' (id 0), from any thread; only sent during a session.
@@ -267,6 +273,19 @@ private:
         uint8_t *frame;      // malloc'd frame, as sent; nullptr: none
         size_t   size;       // bytes of 'frame'
     };
+
+    /**
+     * A new host session begins (a host connected or left, or an accepted
+     * HELLO): new session number, last answers forgotten (the new host numbers
+     * its requests from 1), the debugger session of the previous host ended.
+     */
+    void            endHostSession();
+
+    /**
+     * Drops the upload and the file write a host left unfinished. Transport
+     * thread (at an accepted HELLO).
+     */
+    void            dropTransfers();
 
     /**
      * Parser callback: one decoded message, on the transport thread.
@@ -357,23 +376,25 @@ private:
     void            respondError(int64_t id, const char *message);
 
     /**
-     * Sends [ERROR, id, {MESSAGE}], kept in 'answer'.
+     * Sends [ERROR, id, {MESSAGE}], kept in 'answer'. 'session': as sendMessage().
      */
-    void            sendError(LastAnswer *answer, int64_t id, const char *message);
+    void            sendError(LastAnswer *answer, int64_t id, uint64_t session, const char *message);
 
     /**
      * Sends message [kind, id, {payload}]: header + map head + payload pairs. An answer is
-     * kept in 'answer' (nullptr for an event).
+     * kept in 'answer' (nullptr for an event). 'session': as sendMessage().
      */
-    void            sendWithPayload(int kind, int64_t id, const cbor::Writer *payload, int fieldCount,
-                                    LastAnswer *answer);
+    void            sendWithPayload(int kind, int64_t id, uint64_t session, const cbor::Writer *payload,
+                                    int fieldCount, LastAnswer *answer);
 
     /**
      * Frames and sends an encoded message. An answer to request 'requestId' is kept in
      * 'answer' (replacing the one there), to be sent again if the host repeats the request;
-     * 'answer' is nullptr for an event.
+     * 'answer' is nullptr for an event. Nothing is sent nor kept when 'session' is not the
+     * current host session (ANY_HOST_SESSION: always sent).
      */
-    void            sendMessage(const uint8_t *message, size_t size, int64_t requestId, LastAnswer *answer);
+    void            sendMessage(const uint8_t *message, size_t size, int64_t requestId, uint64_t session,
+                                LastAnswer *answer);
 
     /**
      * Frees the frame of 'answer': no last answer any more (_mutex held, or no other thread).
@@ -391,6 +412,7 @@ private:
     platform::Mutex _mutex;          // _link, _session, last answers, writes
     Link           *_link;           // borrowed; nullptr: no host (_mutex held)
     bool            _session;        // HELLO done (_mutex held)
+    uint64_t        _hostSession;    // number of the current host session, from 1 (_mutex held)
 
     // package upload (transport thread only)
     bool            _uploading;          // between UPLOAD_BEGIN and UPLOAD_END
@@ -402,7 +424,6 @@ private:
 
     // the data folder (transport thread only)
     DataFiles       _files;              // the FILE_* requests
-    uint64_t        _dataTotal;          // bytes of the data partition; 0: unknown
 
     // last answers: a repeated request gets the same answer (_mutex held)
     LastAnswer      _agentAnswer;     // of the requests answered by the agent itself

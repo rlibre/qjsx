@@ -143,11 +143,13 @@ class Writer {
     }
 
     /**
-     * Appends a number: an integer when it is a safe one, else a 64-bit float.
+     * Appends a number: an integer when it is a safe one, else a 64-bit float
+     * (-0 too: an integer has no sign of zero).
      */
     number(value) {
         // integers: major type 0 (positive) or 1 (negative, stored as -1 - value)
-        if (Number.isSafeInteger(value)) {
+        const isInteger = Number.isSafeInteger(value) && !Object.is(value, -0);
+        if (isInteger) {
             if (value >= 0) {
                 this.head(0, value);
             } else {

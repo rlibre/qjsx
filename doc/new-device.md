@@ -483,7 +483,7 @@ ESP32 implementation is `ports/esp32/main/board_esp32.cpp`; the desktop one is
 | `const char *platformName()` | The value of `process.platform` | the JS thread, when the globals of a run are installed | a static string | `"esp32"` | `"win32"`, `"darwin"`, `"linux"` |
 | `const char *dataDirectory()` | Root of the program's files: `process.cwd()`, and what `fs` resolves relative paths against. Absolute, `/` separators. `nullptr` if the board has no file system | the JS thread, once, at the start of `agent::runDevice()` (the runner and the agent's `FILE_*` requests) | the runtime keeps the pointer: static, or owned by the board for good | `"/data"` once `board::mountData()` mounted the `data` partition (LittleFS), else `nullptr`: `process.cwd()` is `"/"`, `fs` fails with `ENOSYS` | absolute `<storage>/data` |
 | `bool confineFiles()` | True if the programs must reach no file outside `dataDirectory()` (absolute paths and `..` refused) | once, at the start of `agent::runDevice()` | | true (the VFS also holds `/dev/uart/0`, the agent's link) | true (desktop agent and twin) |
-| `uint64_t dataCapacity()` | Bytes of the storage of `dataDirectory()`, reported by `INFO`; 0 when unknown or without file system | once, at the start of `agent::runDevice()` | | `esp_littlefs_info` | 0 |
+| `bool dataUsage(DataUsage *out)` | Space taken (`used`: blocks in use, the file system's own data included) and size (`total`) of the storage of `dataDirectory()`, reported by `INFO`; false when unknown (the agent then adds up the sizes of the files) or without file system. Must not walk the folders: the agent's link thread has a small stack | the agent's link thread, at each `INFO` | | `esp_littlefs_info` | false |
 | `bool restart()` | Restart the chip; does not return on a device. First send the pending output (the agent's link, open UARTs, USB serial functions) for at most `RESTART_FLUSH_MS` (500 ms) in all. Return false if the board cannot restart: the runner then drops the package in RAM and runs the installed one again | a transport thread, on a `RESET` request, after the agent has sent its answer; the JS thread for `board.restart()` of `device/board` | | `uart_wait_tx_done`, `hal::serial::drainUntil`, `hal::usb::drainUntil`, then `esp_restart()` | returns false |
 | `size_t chipId(uint8_t *out)` | The unique id of the chip, `MAX_CHIP_ID` (16) bytes at most; returns how many | the JS thread (`board.id()` of `device/board`) | | the base MAC, 6 bytes (`esp_read_mac`) | 6 bytes kept in `<storage>/board-id`, drawn at random the first time |
 | `bool macAddress(MacKind kind, uint8_t *out)` | The 6-byte MAC of `kind` (`base`, `wifi`, `ap`, `bluetooth`, `ethernet`); false if the chip has none of that kind | the JS thread (`board.mac()`) | | `esp_read_mac`, derived by ESP-IDF | from the base, as the ESP32: WiFi = base, AP +1, Bluetooth +2, Ethernet +3 |
@@ -518,7 +518,7 @@ Notes:
   crash. The limit is measured from the point where the runtime is created, on the JS thread,
   so leave room for the C code that runs under the JS code (8 KB on the ESP32).
 - **A board without file system** returns `nullptr` from `dataDirectory()`, false from
-  `confineFiles()` and 0 from `dataCapacity()`: the RP2350 and the i.MX RT1062 today.
+  `confineFiles()` and from `dataUsage()`: the RP2350 and the i.MX RT1062 today.
 
 ### 4.7 Entry point
 
@@ -588,7 +588,7 @@ What `agent::runDevice()` then does, in this order, on the calling thread:
 2. Routes the program's output: to the host as `LOG` events during a session, else to
    `board::writeConsole()`; routes `board.restart()` of a program to the runner's reset.
 3. Gives `board::dataDirectory()` to the runner (with `board::confineFiles()`) and to the
-   agent (with `board::dataCapacity()`, for `qjsx device ls | read | write...`).
+   agent (for `qjsx device ls | read | write...`; `INFO` asks `board::dataUsage()` each time).
 4. Calls `board::startLinks()`. If it fails, `runDevice()` returns.
 5. If a package is installed (`packageStorage()->installed(...)`), asks for a run: a device
    starts its program at boot.

@@ -52,11 +52,15 @@ const SERVER_ERROR = -32000;
 const PREVIEW_PROPERTIES = 5;
 const PREVIEW_TEXT = 100;
 
+// The error of an evaluation refused because it must have no side effect
+// (throwOnSideEffect), V8's text (sideEffectRefusal).
+const SIDE_EFFECT_REFUSAL = "EvalError: Possible side-effect in debug-evaluate";
+
 // Methods accepted and ignored: js-debug sends them, nothing here needs them.
 const IGNORED_METHODS = new Set([
     "Profiler.enable", "Profiler.disable", "NodeWorker.enable",
     "NodeWorker.disable", "Debugger.setAsyncCallStackDepth", "Runtime.setAsyncCallStackDepth",
-    "Debugger.setBlackboxPatterns", "Debugger.setBreakpointsActive", "Runtime.releaseObjectGroup",
+    "Debugger.setBlackboxPatterns", "Debugger.setBreakpointsActive",
     "Runtime.disable", "Debugger.disable",
 ]);
 
@@ -92,9 +96,12 @@ export class CdpServer {
      * written (js-debug opens files); restart: start the program again when
      * a client is ready (Runtime.runIfWaitingForDebugger, sent by js-debug
      * once its breakpoints are set), so that startup code can be debugged;
-     * onStatus(text): messages for the user
+     * onStatus(text): messages for the user; makeSession(device, index,
+     * handlers): for the tests only, a session of their own (default: a
+     * DebugSession)
      */
-    constructor({ device, index, host = "127.0.0.1", port = DEFAULT_PORT, title = "qjsx", sourceCache, restart = false, onStatus }) {
+    constructor({ device, index, host = "127.0.0.1", port = DEFAULT_PORT, title = "qjsx", sourceCache, restart = false, onStatus,
+        makeSession }) {
         this.device = device;
         this.index = index;
         this.host = host;
@@ -103,6 +110,7 @@ export class CdpServer {
         this.sourceCache = sourceCache;
         this.restart = restart;
         this.onStatus = onStatus ?? (() => {});
+        this.makeSession = makeSession ?? ((sessionDevice, sessionIndex, handlers) => new DebugSession(sessionDevice, sessionIndex, handlers));
 
         this.server = null;
         this.client = null;            // WebSocket of the debugger; null: none
@@ -234,11 +242,16 @@ export class CdpServer {
      * One command of the client: its answer, or an error.
      */
     async onClientMessage(socket, text) {
-        // a JSON message; anything else is ignored
+        // a JSON object; anything else is ignored
         let message;
         try {
             message = JSON.parse(text);
         } catch (error) {
+            return;
+        }
+
+        const isObject = typeof message === "object" && message !== null && !Array.isArray(message);
+        if (!isObject) {
             return;
         }
 
@@ -311,12 +324,15 @@ export class CdpServer {
     // ### Session #############################################################
 
     /**
-     * The debugging session of the client, attached on first need.
+     * The debugging session of the client, attached on first need. An
+     * attach that fails (a request timed out, the device restarting) is
+     * forgotten: the command that waited gets its error, the next one makes
+     * a new session.
      */
     async ensureSession() {
         // made and attached once
         if (this.sessionReady === null) {
-            this.session = new DebugSession(this.device, this.index, {
+            const session = this.makeSession(this.device, this.index, {
                 onPaused: pause => this.onPaused(pause),
                 onResumed: () => this.onResumed(),
                 onScriptLoaded: module => this.announceScript(module),
@@ -325,11 +341,28 @@ export class CdpServer {
                 onError: error => this.onStatus(`debugger: ${error.message}`),
             });
 
-            this.sessionReady = this.session.attach();
+            this.session = session;
+            this.sessionReady = session.attach().catch(error => this.forgetFailedSession(session, error));
         }
 
         await this.sessionReady;
         return this.session;
+    }
+
+    /**
+     * After a failed attach: the session detached (the device's handlers
+     * given back, a DEBUG_ATTACH that went through undone, in the
+     * background), forgotten unless the client changed meanwhile, then the
+     * error passed on.
+     */
+    forgetFailedSession(session, error) {
+        session.detach().catch(detachError => this.onStatus(`detach: ${detachError.message}`));
+        if (this.session === session) {
+            this.session = null;
+            this.sessionReady = null;
+        }
+
+        throw error;
     }
 
     /**
@@ -464,10 +497,14 @@ export class CdpServer {
 
     /**
      * Sets a breakpoint of the session in every module of the package whose
-     * URL the CDP breakpoint matches and that has none yet.
+     * URL the CDP breakpoint matches and that has none yet. Each one is set
+     * on the device in turn: when the CDP breakpoint was removed meanwhile,
+     * the one just set goes again and the binding stops; when the client
+     * left, it stops (its session's detach removed every stop).
      */
     async bindBreakpoint(breakpoint) {
-        const pkg = this.session?.package;
+        const session = this.session;
+        const pkg = session?.package;
         if (pkg === undefined) {
             return;
         }
@@ -480,10 +517,38 @@ export class CdpServer {
             }
 
             // a breakpoint of the session, if the module has a statement from there
-            const set = await this.session.setBreakpoint(script.module, breakpoint.line, breakpoint.column);
+            const set = await session.setBreakpoint(script.module, breakpoint.line, breakpoint.column);
+
+            // the client left meanwhile: nothing more (the device has no stop left)
+            if (this.session !== session) {
+                return;
+            }
+
+            // removed meanwhile: what was just set goes again
+            const isRemoved = this.breakpoints.get(breakpoint.id) !== breakpoint;
+            if (isRemoved) {
+                if (set !== null) {
+                    await session.removeBreakpoint(set.id);
+                }
+
+                return;
+            }
+
             if (set !== null) {
                 breakpoint.bindings.set(script.module, set.id);
             }
+        }
+    }
+
+    /**
+     * Forgets a breakpoint of the client and removes its breakpoints of the
+     * session (from the device): removed by the client, or refused.
+     */
+    async forgetBreakpoint(breakpoint) {
+        this.breakpoints.delete(breakpoint.id);
+
+        for (const sessionId of breakpoint.bindings.values()) {
+            await this.session.removeBreakpoint(sessionId);
         }
     }
 
@@ -523,8 +588,16 @@ export class CdpServer {
             throw new CdpError("conditional breakpoints and logpoints are not supported yet");
         }
 
-        // kept, then bound
+        // the tables of this client: it may leave during the attach
+        // (resetClientState makes those of the next one), and its breakpoint
+        // must not land in them
+        const breakpoints = this.breakpoints;
         await this.ensureSession();
+        if (this.breakpoints !== breakpoints) {
+            throw new CdpError("the client left");
+        }
+
+        // kept, then bound
         const breakpoint = { id: `bp:${this.nextBreakpointId++}`, url, urlRegex, line, column, bindings: new Map() };
         this.breakpoints.set(breakpoint.id, breakpoint);
         await this.bindBreakpoint(breakpoint);
@@ -559,9 +632,12 @@ export class CdpServer {
      * scripts are announced.
      */
     async onPaused(pause) {
-        // a new pause number: the ids of the previous pause become invalid
+        // a new pause number: the ids of the previous pause become invalid;
+        // the session of this client (the client may leave during the awaits
+        // below: then this.session changes)
         this.pauseNumber++;
         const number = this.pauseNumber;
+        const session = this.session;
         this.pause = { number, frames: pause.frames, scopes: new Map() };
 
         // the scripts of the stack are announced before the pause
@@ -577,13 +653,17 @@ export class CdpServer {
         const callFrames = [];
 
         for (const frame of shown) {
-            const thisValue = await this.session.thisOf(frame.level);
+            // the program may have gone on meanwhile (the client left, a
+            // resume, a stop): nothing to show any more
+            if (this.isPauseOver(number, session)) {
+                return;
+            }
+
+            const thisValue = await session.thisOf(frame.level);
             callFrames.push(this.callFrame(frame, thisValue));
         }
 
-        // the program may have gone on meanwhile (the client left, a stop)
-        const isOver = this.pause === null || this.pause.number !== number;
-        if (isOver) {
+        if (this.isPauseOver(number, session)) {
             return;
         }
 
@@ -605,6 +685,17 @@ export class CdpServer {
         }
 
         this.event("Debugger.paused", params);
+    }
+
+    /**
+     * True when pause 'number' of the client that had 'session' is no longer
+     * the current one: the client left (its session changed), or the program
+     * resumed or stopped.
+     */
+    isPauseOver(number, session) {
+        const clientLeft = this.session !== session;
+        const pauseChanged = this.pause === null || this.pause.number !== number;
+        return clientLeft || pauseChanged;
     }
 
     /**
@@ -814,6 +905,8 @@ const COMMANDS = {
         const breakpoint = await this.addBreakpoint({ url, line: location.lineNumber, column: location.columnNumber ?? 0, condition });
         const locations = this.locationsOf(breakpoint);
         if (locations.length === 0) {
+            // refused: forgotten, so that no later run binds it
+            await this.forgetBreakpoint(breakpoint);
             throw new CdpError("no statement there");
         }
 
@@ -829,12 +922,7 @@ const COMMANDS = {
             return {};
         }
 
-        this.breakpoints.delete(breakpointId);
-
-        for (const sessionId of breakpoint.bindings.values()) {
-            await this.session.removeBreakpoint(sessionId);
-        }
-
+        await this.forgetBreakpoint(breakpoint);
         return {};
     },
 
@@ -922,9 +1010,14 @@ const COMMANDS = {
     },
 
     /**
-     * Evaluates an expression in a frame of the pause.
+     * Evaluates an expression in a frame of the pause (refused when it must
+     * have no side effect: see SIDE_EFFECT_REFUSAL).
      */
-    async "Debugger.evaluateOnCallFrame"({ callFrameId, expression, returnByValue, generatePreview }) {
+    async "Debugger.evaluateOnCallFrame"({ callFrameId, expression, returnByValue, generatePreview, throwOnSideEffect }) {
+        if (throwOnSideEffect === true) {
+            return sideEffectRefusal();
+        }
+
         const level = this.levelOf(callFrameId);
         const answer = await this.session.evaluate(expression, { level, returnByValue: returnByValue === true });
         return this.withPreview(evaluationResult(answer), generatePreview);
@@ -933,7 +1026,11 @@ const COMMANDS = {
     /**
      * Evaluates an expression in the top frame when paused, else in the global scope.
      */
-    async "Runtime.evaluate"({ expression, returnByValue, generatePreview }) {
+    async "Runtime.evaluate"({ expression, returnByValue, generatePreview, throwOnSideEffect }) {
+        if (throwOnSideEffect === true) {
+            return sideEffectRefusal();
+        }
+
         const session = await this.ensureSession();
         const answer = await session.evaluate(expression, { level: 0, returnByValue: returnByValue === true });
         return this.withPreview(evaluationResult(answer), generatePreview);
@@ -943,7 +1040,12 @@ const COMMANDS = {
      * Calls a function given by its source on an object of the device (a
      * scope object gives no 'this').
      */
-    async "Runtime.callFunctionOn"({ functionDeclaration, objectId, arguments: callArguments, returnByValue, generatePreview }) {
+    async "Runtime.callFunctionOn"({ functionDeclaration, objectId, arguments: callArguments, returnByValue, generatePreview,
+        throwOnSideEffect }) {
+        if (throwOnSideEffect === true) {
+            return sideEffectRefusal();
+        }
+
         const session = await this.ensureSession();
         const hasNoThis = objectId === undefined || objectId.startsWith("scope:");
         const thisValue = hasNoThis ? undefined : valueOfObjectId(objectId);
@@ -979,6 +1081,20 @@ const COMMANDS = {
         const internalProperties = internals.map(({ name, value }) => ({ name, value: remoteObject(value) }));
         await this.addPreviews(result.map(descriptor => descriptor.value).filter(value => value !== undefined), generatePreview);
         return { result, internalProperties };
+    },
+
+    /**
+     * Frees the objects of a group: "console" is the group of every
+     * evaluation of js-debug (which never sends this today); the others are
+     * not groups of the device (the pause group is freed at each resume).
+     */
+    async "Runtime.releaseObjectGroup"({ objectGroup }) {
+        const isConsole = objectGroup === "console" && this.session !== null;
+        if (isConsole) {
+            await this.session.releaseConsole();
+        }
+
+        return {};
     },
 
     /**
@@ -1024,12 +1140,15 @@ export function remoteObject(value) {
         case "number": {
             return numberObject(value.value);
         }
-        case "boolean":
-        case "string": {
+        case "boolean": {
             return { type: value.type, value: value.value };
         }
+        case "string": {
+            return { type: "string", value: stringText(value) };
+        }
         case "bigint": {
-            return { type: "bigint", unserializableValue: `${value.value}n`, description: `${value.value}n` };
+            const text = value.truncated ? `${value.value}…n (${value.length} digits)` : `${value.value}n`;
+            return { type: "bigint", unserializableValue: text, description: text };
         }
         case "symbol": {
             return { type: "symbol", objectId: `h:${value.handle}`, description: value.description };
@@ -1044,6 +1163,18 @@ export function remoteObject(value) {
             return { type: "undefined" };
         }
     }
+}
+
+/**
+ * The text shown for a string: a long one cut by the device as its start, an
+ * ellipsis and its length, e.g. "abc… (5000 characters)".
+ */
+function stringText(value) {
+    if (!value.truncated) {
+        return value.value;
+    }
+
+    return `${value.value}… (${value.length} characters)`;
 }
 
 /**
@@ -1176,6 +1307,27 @@ function evaluationResult(answer) {
             columnNumber: 0,
             exception,
         },
+    };
+}
+
+/**
+ * The answer to an evaluation that must have no side effect
+ * (throwOnSideEffect): refused at once, nothing sent to the device. QuickJS
+ * cannot tell whether code has side effects, and js-debug asks it for code
+ * that may well have some: the completions after a call ("relay.toggle()."
+ * would toggle the relay at each key typed) and helpers of the variables
+ * view, which then show the object as it is. V8's error.
+ */
+function sideEffectRefusal() {
+    const exception = {
+        type: "object",
+        subtype: "error",
+        className: "EvalError",
+        description: SIDE_EFFECT_REFUSAL,
+    };
+    return {
+        result: exception,
+        exceptionDetails: { exceptionId: 1, text: "Uncaught", lineNumber: 0, columnNumber: 0, exception },
     };
 }
 

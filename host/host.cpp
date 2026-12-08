@@ -16,22 +16,13 @@
 #include "quickjs.h"
 #include "jsbind.h"
 #include "files.h"
+#include "paths.h"
 #include "permissions_host.h"
 #include "program.h"
 
 namespace host {
 
 namespace {
-
-/**
- * True if 'text' ends with 'suffix'.
- */
-bool endsWith(const char *text, const char *suffix) {
-    size_t textLength = strlen(text);
-    size_t suffixLength = strlen(suffix);
-    bool longEnough = textLength >= suffixLength;
-    return longEnough && strcmp(text + textLength - suffixLength, suffix) == 0;
-}
 
 /**
  * Last resort of the module loader on the host (rt::RunHooks::loadModule): a
@@ -280,7 +271,7 @@ int runFile(const char *path, int argumentCount, char **arguments, const Launch 
     // '/', a Windows path may contain '\')
     char *normalized = memory::copyText(path, strlen(path));
     files::useSlashes(normalized);
-    bool isPackage = endsWith(normalized, ".qjspkg");
+    bool isPackage = paths::hasExtension(normalized, ".qjspkg");
 
     // run it as a package or as a source module
     int exitCode = 0;

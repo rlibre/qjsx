@@ -200,8 +200,8 @@ Agent::Agent(Storage *storage, RamStorage *ram, Controller *controller, Identity
     // and the COBS overhead included); bytes that are not frames are
     // dropped (no text callback)
     : _storage(storage), _ram(ram), _uploadStorage(storage), _controller(controller), _debugger(nullptr), _identity(identity),
-      _maxMessage(maxMessage), _parser(frames::maxSegmentSize(maxMessage), &onMessage, nullptr, this), _link(nullptr), _session(false),
-      _uploading(false), _uploadSize(0), _uploadReceived(0), _hash(nullptr), _dataTotal(0), _agentAnswer{ -1, nullptr, 0 },
+      _maxMessage(maxMessage), _parser(frames::maxSegmentSize(maxMessage), &onMessage, nullptr, this), _link(nullptr), _session(false), _hostSession(1),
+      _uploading(false), _uploadSize(0), _uploadReceived(0), _hash(nullptr), _agentAnswer{ -1, nullptr, 0 },
       _debuggerAnswer{ -1, nullptr, 0 } {
     _uploadBuildId[0] = 0;
 }
@@ -216,32 +216,65 @@ Agent::~Agent() {
 }
 
 /**
- * Forgets the last answers of the agent and of the debugger (a new host or a
- * new session: their request numbers start again). Any thread.
+ * A new host session begins: new number, last answers forgotten, debugger
+ * session of the previous host ended. Transport thread (or the thread that
+ * attaches a link).
  */
-void Agent::forgetAnswers() {
+void Agent::endHostSession() {
+    // new session number and last answers forgotten, in one critical section:
+    // from now on an answer to a request of the previous host is dropped
+    // (sendMessage), never kept; the new host numbers its requests from 1
     _mutex.lock();
+    _hostSession++;
     forgetAnswer(&_agentAnswer);
     forgetAnswer(&_debuggerAnswer);
     _mutex.unlock();
+
+    // a debugger session belongs to the host that opened it: end it (a
+    // program waiting for that host goes on, its queued requests are dropped)
+    if (_debugger != nullptr) {
+        _debugger->hostGone();
+    }
+}
+
+/**
+ * Number of the current host session. Any thread.
+ */
+uint64_t Agent::hostSession() {
+    _mutex.lock();
+    uint64_t session = _hostSession;
+    _mutex.unlock();
+    return session;
+}
+
+/**
+ * Drops the upload and the file write a host left unfinished (transport
+ * thread: the handlers of those requests run there): the RAM of a package
+ * goes back, the temporary file goes, and the next host cannot end them.
+ */
+void Agent::dropTransfers() {
+    // the package being received
+    if (_uploading) {
+        _uploadStorage->abortUpload();
+        _uploading = false;
+    }
+
+    // the file being written, and a temporary file left by a power cut
+    _files.dropLeftovers();
 }
 
 /**
  * A host connected (link) or disconnected (nullptr).
  */
 void Agent::attach(Link *link) {
-    // switch the link; the new host starts with HELLO and numbers its
-    // requests from scratch: the last answers belong to the previous host
+    // switch the link; the new host starts with HELLO
     _mutex.lock();
     _link = link;
     _session = false;
     _mutex.unlock();
-    forgetAnswers();
 
-    // a debugger session belongs to the host that opened it: end it
-    if (_debugger != nullptr) {
-        _debugger->hostGone();
-    }
+    // whatever the previous host left belongs to it
+    endHostSession();
 }
 
 /**
@@ -279,14 +312,10 @@ void Agent::onMessage(void *opaque, const uint8_t *message, size_t size) {
         return;
     }
 
-    // a HELLO opens a new session: the answers kept for the previous one are
-    // forgotten, its request numbers mean nothing now (each session of the
-    // host numbers its requests from 1; on a USB link the agent outlives the
-    // sessions). Doing a repeated HELLO again is harmless
+    // a HELLO is always handled again: it opens a new session (handleHello),
+    // whose request numbers start from 1 again. Doing a repeated HELLO again
+    // is harmless: it comes before any other request of its host
     bool isHello = kind == KIND_HELLO;
-    if (isHello) {
-        agent->forgetAnswers();
-    }
 
     // same id as a last answered request: the host did not get the answer;
     // it is sent again, without doing the request again
@@ -479,6 +508,13 @@ void Agent::handleHello(int64_t id, const Fields *fields) {
         }
     }
 
+    // a new host session: on a serial or USB link the agent sees no
+    // disconnection, so a new host shows itself only by its HELLO. What the
+    // previous host left ends here (its last answers, its debugger session,
+    // its queued requests, its unfinished upload or file write)
+    endHostSession();
+    dropTransfers();
+
     // open the session
     _mutex.lock();
     _session = true;
@@ -551,17 +587,24 @@ void Agent::handleInfo(int64_t id) {
     payload.integer(installed ? (int64_t)packageSize : 0);
     int fieldCount = 4;
 
-    // the data folder: what its files use, and its size when known
-    uint64_t used = 0;
-    if (_files.usedBytes(&used) == 0) {
+    // the data folder: what the board's file system says it takes and its
+    // size; a board that cannot tell (the desktop) gets the sizes of its
+    // files added up, size unknown; no field without file system
+    board::DataUsage usage = {};
+    bool counted = board::dataUsage(&usage);
+    if (!counted) {
+        counted = _files.usedBytes(&usage.used) == 0;
+    }
+
+    if (counted) {
         payload.integer(KEY_DATA_USED);
-        payload.integer((int64_t)used);
+        payload.integer((int64_t)usage.used);
         fieldCount++;
     }
 
-    if (_dataTotal > 0) {
+    if (usage.total > 0) {
         payload.integer(KEY_DATA_TOTAL);
-        payload.integer((int64_t)_dataTotal);
+        payload.integer((int64_t)usage.total);
         fieldCount++;
     }
 
@@ -960,7 +1003,7 @@ void Agent::respondFileError(int64_t id, int error, const char *path, size_t len
     message.text(text);
     message.integer(KEY_ERROR_CODE);
     message.text(code);
-    sendMessage(message.data(), message.size(), id, &_agentAnswer);
+    sendMessage(message.data(), message.size(), id, ANY_HOST_SESSION, &_agentAnswer);
 }
 
 // ### Sending #################################################################
@@ -969,13 +1012,24 @@ void Agent::respondFileError(int64_t id, int error, const char *path, size_t len
  * Sends a message in a frame; an answer is kept in 'answer' for a repeated
  * request (nullptr: an event, not kept). Any thread.
  */
-void Agent::sendMessage(const uint8_t *message, size_t size, int64_t requestId, LastAnswer *answer) {
+void Agent::sendMessage(const uint8_t *message, size_t size, int64_t requestId, uint64_t session,
+                        LastAnswer *answer) {
     // encode the frame, outside the lock
     size_t frameSize = 0;
     uint8_t *frame = frames::encode(message, size, &frameSize);
 
-    // send it under the lock: frames sent by different threads stay whole
+    // under the lock: an answer to a host that is gone is neither sent nor
+    // kept (the test and the sending in one critical section: the session
+    // cannot end between them)
     _mutex.lock();
+    bool stale = session != ANY_HOST_SESSION && session != _hostSession;
+    if (stale) {
+        _mutex.unlock();
+        memory::release(frame);
+        return;
+    }
+
+    // send it under the lock: frames sent by different threads stay whole
     if (_link != nullptr) {
         _link->send(frame, frameSize);
     }
@@ -1039,7 +1093,8 @@ bool Agent::resendAnswer(int64_t id) {
  * Sends [kind, id, {pairs}]: 'payload' holds 'fieldCount' encoded pairs; an
  * answer is kept in 'answer' (nullptr for an event).
  */
-void Agent::sendWithPayload(int kind, int64_t id, const cbor::Writer *payload, int fieldCount, LastAnswer *answer) {
+void Agent::sendWithPayload(int kind, int64_t id, uint64_t session, const cbor::Writer *payload, int fieldCount,
+                            LastAnswer *answer) {
     // the message
     cbor::Writer message;
     writeHeader(&message, kind, id);
@@ -1054,32 +1109,32 @@ void Agent::sendWithPayload(int kind, int64_t id, const cbor::Writer *payload, i
             char text[96];
             snprintf(text, sizeof(text), "answer too large for the link: %lu bytes, at most %lu",
                      (unsigned long)message.size(), (unsigned long)_maxMessage);
-            sendError(answer, id, text);
+            sendError(answer, id, session, text);
         }
 
         return;
     }
 
-    sendMessage(message.data(), message.size(), id, answer);
+    sendMessage(message.data(), message.size(), id, session, answer);
 }
 
 /**
  * Sends [ERROR, id, {MESSAGE}], kept in 'answer'.
  */
-void Agent::sendError(LastAnswer *answer, int64_t id, const char *text) {
+void Agent::sendError(LastAnswer *answer, int64_t id, uint64_t session, const char *text) {
     cbor::Writer message;
     writeHeader(&message, KIND_ERROR, id);
     message.map(1);
     message.integer(KEY_MESSAGE);
     message.text(text);
-    sendMessage(message.data(), message.size(), id, answer);
+    sendMessage(message.data(), message.size(), id, session, answer);
 }
 
 /**
  * Sends a RESPONSE of the agent with this payload.
  */
 void Agent::respond(int64_t id, const cbor::Writer *payload, int fieldCount) {
-    sendWithPayload(KIND_RESPONSE, id, payload, fieldCount, &_agentAnswer);
+    sendWithPayload(KIND_RESPONSE, id, ANY_HOST_SESSION, payload, fieldCount, &_agentAnswer);
 }
 
 /**
@@ -1094,21 +1149,22 @@ void Agent::respondEmpty(int64_t id) {
  * Sends an ERROR of the agent.
  */
 void Agent::respondError(int64_t id, const char *text) {
-    sendError(&_agentAnswer, id, text);
+    sendError(&_agentAnswer, id, ANY_HOST_SESSION, text);
 }
 
 /**
- * Sends a RESPONSE of the debugger with this payload.
+ * Sends a RESPONSE of the debugger with this payload, if its host is still
+ * there.
  */
-void Agent::answerDebugRequest(int64_t id, const cbor::Writer *payload, int fieldCount) {
-    sendWithPayload(KIND_RESPONSE, id, payload, fieldCount, &_debuggerAnswer);
+void Agent::answerDebugRequest(int64_t id, uint64_t session, const cbor::Writer *payload, int fieldCount) {
+    sendWithPayload(KIND_RESPONSE, id, session, payload, fieldCount, &_debuggerAnswer);
 }
 
 /**
- * Sends an ERROR of the debugger.
+ * Sends an ERROR of the debugger, if its host is still there.
  */
-void Agent::answerDebugError(int64_t id, const char *text) {
-    sendError(&_debuggerAnswer, id, text);
+void Agent::answerDebugError(int64_t id, uint64_t session, const char *text) {
+    sendError(&_debuggerAnswer, id, session, text);
 }
 
 /**
@@ -1116,7 +1172,7 @@ void Agent::answerDebugError(int64_t id, const char *text) {
  */
 void Agent::sendEvent(int kind, const cbor::Writer *payload, int fieldCount) {
     if (sessionOpen()) {
-        sendWithPayload(kind, 0, payload, fieldCount, nullptr);
+        sendWithPayload(kind, 0, ANY_HOST_SESSION, payload, fieldCount, nullptr);
     }
 }
 
@@ -1158,7 +1214,7 @@ bool Agent::sendLog(int stream, const char *text, size_t length) {
         message.integer(stream);
         message.integer(KEY_TEXT);
         message.text(text + offset, piece);
-        sendMessage(message.data(), message.size(), 0, nullptr);
+        sendMessage(message.data(), message.size(), 0, ANY_HOST_SESSION, nullptr);
         offset += piece;
     } while (offset < length);
 
@@ -1176,7 +1232,7 @@ void Agent::sendExited(int code) {
     message.integer(code);
 
     if (sessionOpen()) {
-        sendMessage(message.data(), message.size(), 0, nullptr);
+        sendMessage(message.data(), message.size(), 0, ANY_HOST_SESSION, nullptr);
     }
 }
 
@@ -1191,7 +1247,7 @@ void Agent::sendStarted(const char *buildId) {
     message.text(buildId);
 
     if (sessionOpen()) {
-        sendMessage(message.data(), message.size(), 0, nullptr);
+        sendMessage(message.data(), message.size(), 0, ANY_HOST_SESSION, nullptr);
     }
 }
 

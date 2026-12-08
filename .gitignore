@@ -43,6 +43,10 @@ node_modules/
 # Scratch files of the work sessions (test scripts, logs...)
 /temp/
 
+# The knowledge graph of the sources written by graphify (/graphify in
+# Claude Code): graph, report, cache, all rebuilt from the sources
+/graphify-out/
+
 # The old program, kept on disk only (no longer built)
 /legacy/
 

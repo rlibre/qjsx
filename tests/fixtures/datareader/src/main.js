@@ -7,7 +7,15 @@
 
 // Reads what "qjsx deploy --data" wrote to its data folder
 // (tests/datafiles.test.js).
-import { readFileSync } from "sys/fs";
+import { readFileSync, writeFileSync } from "sys/fs";
 
 console.log(`config: ${readFileSync("config.json", "utf8").trim()}`);
 console.log(`note: ${readFileSync("sub/note.txt", "utf8").trim()}`);
+
+// the temporary file of the agent is out of the program's reach
+try {
+    writeFileSync(".qjsx-write.part", "mine");
+    console.log("reserved: written");
+} catch (error) {
+    console.log(`reserved: ${error.code}`);
+}

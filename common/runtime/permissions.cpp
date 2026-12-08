@@ -126,7 +126,8 @@ bool netEntryCovers(const char *entry, const char *host, int port) {
  */
 Permissions::Permissions()
     : _workingFolder(nullptr), _fileSystem(true), _read{ nullptr, 0, false }, _write{ nullptr, 0, false },
-      _net{ nullptr, 0, false }, _env{ nullptr, 0, false }, _serial{ nullptr, 0, false }, _hint(nullptr) {
+      _net{ nullptr, 0, false }, _env{ nullptr, 0, false }, _serial{ nullptr, 0, false }, _hint(nullptr),
+      _reserved(nullptr) {
 }
 
 /**
@@ -135,6 +136,7 @@ Permissions::Permissions()
 Permissions::~Permissions() {
     memory::release(_workingFolder);
     memory::release(_hint);
+    memory::release(_reserved);
     freeList(&_read);
     freeList(&_write);
     freeList(&_net);
@@ -240,6 +242,37 @@ void Permissions::allowSerial(const char *port) {
 void Permissions::setHint(const char *hint) {
     memory::release(_hint);
     _hint = hint != nullptr ? memory::copyText(hint, strlen(hint)) : nullptr;
+}
+
+/**
+ * Keeps the real path of 'path' (as written if it cannot be read).
+ */
+void Permissions::reserve(const char *path) {
+    memory::release(_reserved);
+    _reserved = files::realPath(path);
+    if (_reserved == nullptr) {
+        _reserved = memory::copyText(path, strlen(path));
+    }
+}
+
+/**
+ * The real path of 'path' compared with the reserved one.
+ */
+bool Permissions::isReserved(const char *path) const {
+    // nothing reserved
+    if (_reserved == nullptr) {
+        return false;
+    }
+
+    // its real path (links followed, the missing part as written)
+    char *real = files::realPath(path);
+    if (real == nullptr) {
+        return false;
+    }
+
+    bool reserved = strcmp(real, _reserved) == 0;
+    memory::release(real);
+    return reserved;
 }
 
 /**

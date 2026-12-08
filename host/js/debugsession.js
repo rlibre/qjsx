@@ -33,7 +33,14 @@
 //
 // Values come decoded from the protocol (decodeValue below):
 //   { type: "undefined" | "null" | "boolean" | "number" | "string", value }
+//   { type: "string", value: its start, truncated: true, length, handle }
+//                                  a string longer than a value carries: its
+//                                  start (cut between two characters), its
+//                                  length in UTF-16 units; the handle gives it
+//                                  whole back to the device
 //   { type: "bigint", value: decimal text }
+//   { type: "bigint", value: its first characters, truncated: true, length, handle }
+//                                  a BigInt longer than a value carries
 //   { type: "symbol", handle, description }
 //   { type: "object", handle, kind, className, description, size, location }
 //   { type: "uninitialized" }      a variable in its temporal dead zone
@@ -50,6 +57,10 @@ import { DeviceError } from "qjsx:device";
 
 // Name of the function made by evaluate(), as the compiler records it.
 const EVALUATION_NAME = "<debugger>";
+// callFunction(): the second attempt loads the function again when the device
+// no longer knows its handle (the device's answer to such a CALL)
+const CALL_ATTEMPTS = 2;
+const UNKNOWN_FUNCTION = /invalid FUNCTION/;
 
 // Bytes of a SET_STOPS message besides its module name and its DATA.
 const SET_STOPS_OVERHEAD = 32;
@@ -78,10 +89,13 @@ export class DebugSession {
         this.paused = null;                // { reason, frames } while the program is paused
         this.loadedFunctions = new Map();  // callFunction(): source -> handle of the loaded function (this run)
 
-        // device events: handled in order, then passed on to the previous handler
+        // device events: passed on to the previous handler, then handled in
+        // order, until detach()
+        this.detached = false;
         this.events = Promise.resolve();
         this.previousHandlers = device.handlers;
-        device.handlers = { ...device.handlers, onEvent: (kind, payload) => this.queueEvent(kind, payload) };
+        this.ownHandlers = { ...device.handlers, onEvent: (kind, payload) => this.queueEvent(kind, payload) };
+        device.handlers = this.ownHandlers;
     }
 
     // ### Session #############################################################
@@ -136,13 +150,25 @@ export class DebugSession {
     }
 
     /**
-     * Turns debugging off (stops removed, a paused program resumes) and gives
-     * the device its event handler back.
+     * Gives the device its event handler back, then turns debugging off
+     * (stops removed, a paused program resumes).
      */
     async detach() {
-        await this.device.request(KIND.DEBUG_DETACH);
-        this.device.handlers = this.previousHandlers;
+        // first, at once: this session handles no more events. Another
+        // session may be made while DEBUG_DETACH is on its way (a client
+        // that replaces another): it must not lose the events
+        this.detached = true;
         this.paused = null;
+
+        // give the handlers back, unless a newer session put its own over
+        // ours: ours then only passes the events on (queueEvent)
+        const ownAreInstalled = this.device.handlers === this.ownHandlers;
+        if (ownAreInstalled) {
+            this.device.handlers = this.previousHandlers;
+        }
+
+        // then debugging off on the device
+        await this.device.request(KIND.DEBUG_DETACH);
     }
 
     /**
@@ -348,20 +374,44 @@ export class DebugSession {
     // ### Device events #######################################################
 
     /**
-     * Passes the event on to the previous handler, and queues it here.
+     * Passes the event on to the previous handler, and queues it here (not
+     * after detach()).
      */
     queueEvent(kind, payload) {
         this.previousHandlers.onEvent?.(kind, payload);
+        if (this.detached) {
+            return;
+        }
+
         this.events = this.events
             .then(() => this.handleEvent(kind, payload))
             .catch(error => this.handlers.onError?.(error));
     }
 
     /**
-     * One device event. The handlers of the user are called, not awaited: they
-     * may step or resume, which brings the next events.
+     * Calls the handler 'name' of the user, if any, without awaiting it (it
+     * may step or resume, which brings the next events). A promise it returns
+     * that rejects goes to onError: an event handler that fails must not end
+     * the program that uses the session (qjsx debug stops on an unhandled
+     * rejection).
+     */
+    callHandler(name, ...args) {
+        const result = this.handlers[name]?.(...args);
+        if (result instanceof Promise) {
+            result.catch(error => this.handlers.onError?.(error));
+        }
+    }
+
+    /**
+     * One device event. The handlers of the user are called through
+     * callHandler(), not awaited. An event queued before detach() is not
+     * handled.
      */
     async handleEvent(kind, payload) {
+        if (this.detached) {
+            return;
+        }
+
         switch (kind) {
             case KIND.SCRIPT_LOADED: {
                 // the module waits for RESUME: set its stops first (RESUME even
@@ -374,7 +424,7 @@ export class DebugSession {
                     await this.device.request(KIND.RESUME);
                 }
 
-                this.handlers.onScriptLoaded?.(module, this.package?.script(module));
+                this.callHandler("onScriptLoaded", module, this.package?.script(module));
                 break;
             }
             case KIND.STARTED: {
@@ -383,7 +433,7 @@ export class DebugSession {
                 this.appliedStops.clear();
                 this.loadedFunctions.clear();
                 this.usePackage(payload.get(KEY.BUILD_ID));
-                this.handlers.onStarted?.(this.package, this.buildId);
+                this.callHandler("onStarted", this.package, this.buildId);
                 break;
             }
             case KIND.EXITED: {
@@ -392,7 +442,7 @@ export class DebugSession {
                 this.appliedStops.clear();
                 this.loadedFunctions.clear();
                 this.paused = null;
-                this.handlers.onExited?.(payload.get(KEY.CODE));
+                this.callHandler("onExited", payload.get(KEY.CODE));
                 break;
             }
             case KIND.PAUSED: {
@@ -413,12 +463,12 @@ export class DebugSession {
                     pause.returnValue = decodeValue(payload.get(KEY.RETURN_VALUE));
                 }
 
-                this.handlers.onPaused?.(pause);
+                this.callHandler("onPaused", pause);
                 break;
             }
             case KIND.RESUMED: {
                 this.paused = null;
-                this.handlers.onResumed?.();
+                this.callHandler("onResumed");
                 break;
             }
             default: {
@@ -434,8 +484,9 @@ export class DebugSession {
      * the package does not know has no line.
      */
     async readStack() {
-        // the frames of the device, then each one resolved
-        const frames = (await this.device.request(KIND.GET_STACK)).get(KEY.FRAMES);
+        // the frames of the device (in several answers for a deep stack), then
+        // each one resolved
+        const frames = (await this.requestPages(KIND.GET_STACK, {}, [KEY.FRAMES])).get(KEY.FRAMES);
         return frames.map(([id, module, number, pc], level) => {
             if (module === null) {
                 return { level, id, native: true, module: null, functionName: "(native)" };
@@ -494,14 +545,38 @@ export class DebugSession {
         const values = {};
 
         for (const slotKind of slotKinds) {
-            const answer = await this.device.request(KIND.GET_SLOTS, {
-                [KEY.LEVEL]: level, [KEY.SLOT_KIND]: slotKind, [KEY.GROUP]: GROUP.PAUSE,
-            });
-
-            values[slotKind] = answer.get(KEY.VALUES);
+            const fields = { [KEY.LEVEL]: level, [KEY.SLOT_KIND]: slotKind, [KEY.GROUP]: GROUP.PAUSE };
+            values[slotKind] = (await this.requestPages(KIND.GET_SLOTS, fields, [KEY.VALUES])).get(KEY.VALUES);
         }
 
         return values;
+    }
+
+    /**
+     * The whole arrays 'itemKeys' (a Map key -> items) of a request the device
+     * answers in pages (GET_STACK, GET_SLOTS, GET_PROPERTIES: as many items as
+     * fit in a message, and NEXT, the item to ask from, while some are left).
+     */
+    async requestPages(kind, fields, itemKeys) {
+        const items = new Map(itemKeys.map(key => [key, []]));
+        let start = 0;
+
+        while (start !== undefined) {
+            const answer = await this.device.request(kind, { ...fields, [KEY.START]: start });
+            for (const key of itemKeys) {
+                items.get(key).push(...(answer.get(key) ?? []));
+            }
+
+            // the next page must start further on: never the same page again
+            const next = answer.get(KEY.NEXT);
+            if (next !== undefined && next <= start) {
+                throw new Error(`the device answered a page that does not move on (${next} after ${start})`);
+            }
+
+            start = next;
+        }
+
+        return items;
     }
 
     /**
@@ -598,13 +673,14 @@ export class DebugSession {
     async properties(handle) {
         // the handles of the values go to the group of the pause, or of the console
         const group = this.paused !== null ? GROUP.PAUSE : GROUP.CONSOLE;
-        const answer = await this.device.request(KIND.GET_PROPERTIES, { [KEY.HANDLE]: handle, [KEY.GROUP]: group });
+        const fields = { [KEY.HANDLE]: handle, [KEY.GROUP]: group };
+        const answer = await this.requestPages(KIND.GET_PROPERTIES, fields, [KEY.PROPERTIES, KEY.INTERNALS]);
 
         // the properties, their flags decoded; the internals ([[PrototypeOf]]...)
         const properties = answer.get(KEY.PROPERTIES).map(([name, flags, value, getter, setter]) => {
             const isAccessor = (flags & PROPERTY.ACCESSOR) !== 0;
             return {
-                name: typeof name === "string" ? name : decodeValue(name),
+                name: propertyName(name),
                 writable: (flags & PROPERTY.WRITABLE) !== 0,
                 enumerable: (flags & PROPERTY.ENUMERABLE) !== 0,
                 configurable: (flags & PROPERTY.CONFIGURABLE) !== 0,
@@ -625,6 +701,14 @@ export class DebugSession {
      */
     async release(handle) {
         await this.device.request(KIND.RELEASE, { [KEY.HANDLE]: handle });
+    }
+
+    /**
+     * Frees every object of the device kept for the debug console (the
+     * evaluations made while the program runs).
+     */
+    async releaseConsole() {
+        await this.device.request(KIND.RELEASE, { [KEY.GROUP]: GROUP.CONSOLE });
     }
 
     // ### Evaluation ##########################################################
@@ -689,9 +773,13 @@ export class DebugSession {
             return { exception: localError(error) };
         }
 
-        // load it, then call it with the values
-        const loaded = (await this.device.request(KIND.LOAD_FUNCTION, { [KEY.DATA]: bytecode, [KEY.GROUP]: group })).get(KEY.VALUE);
-        const answer = await this.callLoaded(loaded[1], thisValue, argumentValues, group);
+        // load it (the device may refuse: its error), then call it with the values
+        const loaded = await this.loadFunction(bytecode, group);
+        if (loaded.exception !== undefined) {
+            return loaded;
+        }
+
+        const answer = await this.callLoaded(loaded.handle, thisValue, argumentValues, group);
         return returnByValue ? byValue(answer) : answer;
     }
 
@@ -701,32 +789,82 @@ export class DebugSession {
      * { exception }. 'thisValue' and 'args': values given by the session, or
      * primitives. The function is compiled and loaded once per source text,
      * and kept (persistent group) until the run ends. 'returnByValue': as in
-     * evaluate().
+     * evaluate(). A handle the device no longer knows (a run started while
+     * the function was loaded: the device freed it; handle numbers are never
+     * used again) makes the function load again, once.
      */
     async callFunction(declaration, { thisValue, args = [], returnByValue = false } = {}) {
-        // the function on the device: loaded before, or compiled and loaded now
         const cacheKey = `${returnByValue ? "json" : "value"}:${declaration}`;
-        let handle = this.loadedFunctions.get(cacheKey);
-        if (handle === undefined) {
-            const called = `(${declaration}\n).apply(this, arguments)`;
-            const result = returnByValue ? `JSON.stringify(${called})` : called;
-            let bytecode;
-            try {
-                bytecode = compile(`(function () {\nreturn ${result};\n})`, EVALUATION_NAME, { module: false, strip: "all" }).bytecode;
-            } catch (error) {
-                return { exception: localError(error) };
+        const group = this.paused !== null ? GROUP.PAUSE : GROUP.CONSOLE;
+
+        for (let attempt = 1; attempt <= CALL_ATTEMPTS; attempt++) {
+            // the function on the device (or why it cannot be)
+            const loaded = await this.loadedFunction(cacheKey, declaration, returnByValue);
+            if (loaded.exception !== undefined) {
+                return loaded;
             }
 
-            // loaded for the rest of the run, and remembered
-            const loaded = await this.device.request(KIND.LOAD_FUNCTION, { [KEY.DATA]: bytecode, [KEY.GROUP]: GROUP.PERSISTENT });
-            handle = loaded.get(KEY.VALUE)[1];
-            this.loadedFunctions.set(cacheKey, handle);
+            // call it; its handle unknown to the device: forgotten, and the
+            // next attempt loads it again
+            try {
+                const answer = await this.callLoaded(loaded.handle, encodeValue(thisValue), args.map(encodeValue), group);
+                return returnByValue ? byValue(answer) : answer;
+            } catch (error) {
+                const isLastAttempt = attempt === CALL_ATTEMPTS;
+                if (isLastAttempt || !UNKNOWN_FUNCTION.test(error.message)) {
+                    throw error;
+                }
+
+                this.loadedFunctions.delete(cacheKey);
+            }
+        }
+    }
+
+    /**
+     * The function of callFunction() on the device: { handle } loaded before,
+     * or compiled and loaded now (then remembered for the rest of the run),
+     * or { exception } when it cannot be compiled or the device refused it.
+     */
+    async loadedFunction(cacheKey, declaration, returnByValue) {
+        // loaded before
+        const known = this.loadedFunctions.get(cacheKey);
+        if (known !== undefined) {
+            return { handle: known };
         }
 
-        // call it
-        const group = this.paused !== null ? GROUP.PAUSE : GROUP.CONSOLE;
-        const answer = await this.callLoaded(handle, encodeValue(thisValue), args.map(encodeValue), group);
-        return returnByValue ? byValue(answer) : answer;
+        // compiled here: a syntax error never reaches the device
+        const called = `(${declaration}\n).apply(this, arguments)`;
+        const result = returnByValue ? `JSON.stringify(${called})` : called;
+        let bytecode;
+        try {
+            bytecode = compile(`(function () {\nreturn ${result};\n})`, EVALUATION_NAME, { module: false, strip: "all" }).bytecode;
+        } catch (error) {
+            return { exception: localError(error) };
+        }
+
+        // loaded for the rest of the run, and remembered (not when the device
+        // refused it: its error)
+        const loaded = await this.loadFunction(bytecode, GROUP.PERSISTENT);
+        if (loaded.exception === undefined) {
+            this.loadedFunctions.set(cacheKey, loaded.handle);
+        }
+
+        return loaded;
+    }
+
+    /**
+     * LOAD_FUNCTION of host-compiled bytecode whose completion value is a
+     * function: { handle } of the function in 'group', or { exception }
+     * decoded when the device could not load it (bytecode of another
+     * version, no memory left).
+     */
+    async loadFunction(bytecode, group) {
+        const answer = await this.device.request(KIND.LOAD_FUNCTION, { [KEY.DATA]: bytecode, [KEY.GROUP]: group });
+        if (answer.has(KEY.EXCEPTION)) {
+            return { exception: decodeValue(answer.get(KEY.EXCEPTION)) };
+        }
+
+        return { handle: answer.get(KEY.VALUE)[1] };
     }
 
     /**
@@ -812,7 +950,17 @@ export function decodeValue(raw) {
             return { type: "symbol", handle: raw[1], description: raw[2] };
         }
         case VALUE.BIGINT: {
+            // a long one: its first characters, its handle and its length
+            if (raw.length === 4) {
+                const [, start, handle, length] = raw;
+                return { type: "bigint", value: start, truncated: true, length, handle };
+            }
+
             return { type: "bigint", value: raw[1] };
+        }
+        case VALUE.LONG_STRING: {
+            const [, handle, start, length] = raw;
+            return { type: "string", value: start, truncated: true, length, handle };
         }
         case VALUE.UNINITIALIZED: {
             return { type: "uninitialized" };
@@ -821,6 +969,19 @@ export function decodeValue(raw) {
             return { type: "unknown", value: raw };
         }
     }
+}
+
+/**
+ * The name of a property as sent by the device: its text, a symbol decoded,
+ * a name longer than a value carries as its start and an ellipsis.
+ */
+function propertyName(name) {
+    if (typeof name === "string") {
+        return name;
+    }
+
+    const decoded = decodeValue(name);
+    return decoded.type === "string" ? `${decoded.value}…` : decoded;
 }
 
 /**
@@ -860,12 +1021,18 @@ function isUninitialized(raw) {
 }
 
 /**
- * A value sent by the device, ready to be sent back: an object or a symbol
- * by its handle, the rest as it came.
+ * A value sent by the device, ready to be sent back: an object, a symbol, a
+ * long string or a long BigInt by its handle, the rest as it came.
  */
 function toDevice(raw) {
-    const isKept = Array.isArray(raw) && (raw[0] === VALUE.OBJECT || raw[0] === VALUE.SYMBOL);
-    return isKept ? [VALUE.HANDLE, raw[1]] : raw;
+    const isKept = Array.isArray(raw) && (raw[0] === VALUE.OBJECT || raw[0] === VALUE.SYMBOL || raw[0] === VALUE.LONG_STRING);
+    if (isKept) {
+        return [VALUE.HANDLE, raw[1]];
+    }
+
+    // a long BigInt: [BIGINT, first characters, handle, length]
+    const isLongBigInt = Array.isArray(raw) && raw[0] === VALUE.BIGINT && raw.length === 4;
+    return isLongBigInt ? [VALUE.HANDLE, raw[2]] : raw;
 }
 
 /**
@@ -891,7 +1058,12 @@ function encodeValue(value) {
             return [VALUE.HANDLE, value.handle];
         }
         case "bigint": {
-            return [VALUE.BIGINT, value.value];
+            // a long BigInt by its handle (the device has it whole)
+            return value.truncated ? [VALUE.HANDLE, value.handle] : [VALUE.BIGINT, value.value];
+        }
+        case "string": {
+            // a long string by its handle (the device has it whole), else its text
+            return value.truncated ? [VALUE.HANDLE, value.handle] : value.value;
         }
         case "uninitialized": {
             throw new Error("an uninitialized value cannot be sent");

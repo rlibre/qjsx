@@ -11,9 +11,11 @@
 #include <string.h>
 
 #include "board.h"
+#include "data_files.h"
 #include "debugger.h"
 #include "loop.h"
 #include "modules.h"
+#include "paths.h"
 #include "permissions.h"
 #include "platform.h"
 #include "profiler.h"
@@ -64,6 +66,13 @@ public:
             _permissions.setNoFileSystem();
         } else {
             _permissions.setWorkingFolder(folder);
+        }
+
+        // the temporary file of the agent is out of the program's reach
+        if (folder != nullptr) {
+            char *temporary = paths::join(folder, DATA_WRITE_TEMPORARY);
+            _permissions.reserve(temporary);
+            memory::release(temporary);
         }
 
         // no limit to the rest of the device
@@ -433,7 +442,7 @@ void runDevice(Identity identity) {
     runner.setDataFolder(board::dataDirectory(), board::confineFiles());
 
     // the host reaches the same folder (qjsx device ls | read | write...)
-    device.setDataFolder(board::dataDirectory(), board::dataCapacity());
+    device.setDataFolder(board::dataDirectory());
 
     // start the links; the device cannot work without them. On failure the
     // output goes back to the console first: the sink points to the agent,

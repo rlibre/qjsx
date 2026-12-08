@@ -107,6 +107,13 @@ public:
      */
     void           setHint(const char *hint);
 
+    /**
+     * Reserves the file 'path' (absolute; it need not exist): the program can
+     * neither read nor write it, whatever it is granted (the temporary file
+     * of the device's agent). Copied as a real path; one path at most.
+     */
+    void           reserve(const char *path);
+
     // ### Checking (JS thread of the run) #####################################
 
     /**
@@ -125,6 +132,12 @@ public:
      * lies under a granted folder. False with errno EACCES otherwise.
      */
     bool           mayAccess(const char *path, Access access) const;
+
+    /**
+     * True if 'path' (absolute or relative to the system's current folder)
+     * is the reserved file (reserve()).
+     */
+    bool           isReserved(const char *path) const;
 
     /**
      * True if the program may connect to (or listen on) host:port.
@@ -156,6 +169,7 @@ private:
     PermissionList _env;            // variable names
     PermissionList _serial;         // port names
     char          *_hint;           // owned; how to grant a refused access
+    char          *_reserved;       // owned real path out of reach (reserve()); nullptr: none
 };
 
 /**

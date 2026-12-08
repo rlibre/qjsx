@@ -16,6 +16,7 @@
 #include "memory.h"
 #include "files.h"
 #include "modules.h"
+#include "paths.h"
 #include "permissions.h"
 
 namespace {
@@ -39,8 +40,10 @@ public:
             return;
         }
 
-        // a refused access: no path to open
-        if (!permissions->mayAccess(_resolved, access)) {
+        // a refused access: no path to open; the file of the agent first
+        // (its own message)
+        _reserved = permissions->isReserved(_resolved);
+        if (_reserved || !permissions->mayAccess(_resolved, access)) {
             memory::release(_resolved);
             _resolved = nullptr;
             _refused = true;
@@ -86,6 +89,16 @@ public:
             return js::failSystem(errno, _given);
         }
 
+        // the file of the agent: never granted
+        if (_reserved) {
+            char *reserved = (char *)memory::allocate(js::detail::MESSAGE_SIZE);
+            snprintf(reserved, js::detail::MESSAGE_SIZE,
+                     "\"%s\" is reserved for the files the PC sends to the device", _given);
+            js::Failure failure = js::failSystem(EACCES, reserved);
+            memory::release(reserved);
+            return failure;
+        }
+
         // refused: say which access, to what, and how to grant it (on the
         // heap: the stack of a task is small)
         char *what = (char *)memory::allocate(js::detail::MESSAGE_SIZE);
@@ -103,6 +116,7 @@ private:
     rt::Access  _access;    // how the path is used
     char       *_resolved;  // malloc'd; nullptr: no file system, or refused
     bool        _refused;   // the permissions refused the access
+    bool        _reserved;  // refused because it is the agent's reserved file
 };
 
 // The options of mkdirSync.
@@ -420,9 +434,7 @@ struct TreeRemover {
 bool removeChild(void *opaque, const char *name) {
     // build the path "directory/name"
     TreeRemover *remover = (TreeRemover *)opaque;
-    size_t size = strlen(remover->directory) + strlen(name) + 2;
-    char *child = (char *)memory::allocate(size);
-    snprintf(child, size, "%s/%s", remover->directory, name);
+    char *child = paths::join(remover->directory, name);
 
     // remove it, keeping the result for removeTree
     remover->ok = removeTree(child);

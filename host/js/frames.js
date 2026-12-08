@@ -131,6 +131,11 @@ export function encodeFrame(message) {
     return frame;
 }
 
+// Console text is given by flushText() only after this long without any byte
+// received (ms): a frame being received gets bytes all the time, a frame
+// arrives in several pieces on a serial link, and its bytes may be 0x0a.
+const TEXT_IDLE_MS = 100;
+
 /**
  * Splits a byte stream into messages and text. Feed it the received bytes;
  * it calls onMessage(cborBytes) for each valid frame and onText(bytes) for
@@ -144,12 +149,18 @@ export class FrameParser {
         this.onMessage = onMessage;
         this.onText = onText;
         this.pending = [];
+        this.lastByteTime = 0;   // Date.now() of the last bytes fed
     }
 
     /**
-     * Gives received bytes; every 0x00 ends a segment.
+     * Gives received bytes; every 0x00 ends a segment. 'now': the time they
+     * arrived (Date.now(); given by the tests).
      */
-    feed(bytes) {
+    feed(bytes, now = Date.now()) {
+        if (bytes.length > 0) {
+            this.lastByteTime = now;
+        }
+
         for (const byte of bytes) {
             if (byte !== 0) {
                 this.pending.push(byte);
@@ -183,13 +194,16 @@ export class FrameParser {
     }
 
     /**
-     * Console text has no final 0x00: call this when the link is idle to
-     * give the pending bytes as text if they end a line. (A frame is always
-     * sent in one go, so it is never left pending at idle time.)
+     * Console text has no final 0x00: call this regularly; once the link has
+     * been idle for TEXT_IDLE_MS, the pending bytes are given as text if they
+     * end a line. Not before: they may be the first piece of a frame whose
+     * last byte so far happens to be 0x0a. 'now': Date.now() (given by the
+     * tests).
      */
-    flushText() {
+    flushText(now = Date.now()) {
+        const isIdle = now - this.lastByteTime >= TEXT_IDLE_MS;
         const endsLine = this.pending.length > 0 && this.pending[this.pending.length - 1] === 0x0a;
-        if (endsLine) {
+        if (isIdle && endsLine) {
             const segment = Uint8Array.from(this.pending);
             this.pending = [];
             this.onText(segment);

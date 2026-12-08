@@ -18,7 +18,7 @@ const encoder = new TextEncoder();
 const lines = [
     "// é et 😀 avant le code",           // 0
     "function greet(name) {",             // 1
-    "    const text = \"😀 \" + name;",  // 2
+    "    const text = \"😀 \" + name, température = 21;",  // 2
     "    if (name) {",                    // 3
     "        let inner = text.length;",   // 4
     "        return inner;",              // 5
@@ -27,6 +27,7 @@ const lines = [
     "}",                                  // 8
     "",                                   // 9
     "export const value = greet(\"é\");", // 10
+    "export const mesuré = () => 1;",     // 11
 ];
 const source = lines.join("\n");
 
@@ -67,6 +68,10 @@ const greetNumber = script.functions.findIndex(info => info.name === "greet");
 check(greetNumber >= 0, "greet() is in the sidecar");
 equal(script.functionName(greetNumber), "greet", "name of greet()");
 equal(script.functionName(script.functions.length - 1), "<module>", "name of the module code");
+// the arrow function of line 11: neither greet() nor the module code (last)
+const moduleNumber = script.functions.length - 1;
+const arrowNumber = script.functions.findIndex((info, number) => number !== greetNumber && number !== moduleNumber);
+equal(script.functionName(arrowNumber), "mesuré", "a function stored in a variable with an accent is named after it");
 
 // --- breakpoints
 const atReturn = script.breakpointAt(5, 0);
@@ -85,6 +90,7 @@ const describe = scopes.map(scope => `${scope.kind}(${scope.variables.map(variab
 check(scopes[0].kind === "block" && scopes[0].variables.some(variable => variable.name === "inner"), `innermost scope holds 'inner': ${describe}`);
 const allNames = scopes.flatMap(scope => scope.variables.map(variable => variable.name));
 check(allNames.includes("name") && allNames.includes("text"), `'name' and 'text' are visible: ${describe}`);
+check(allNames.includes("température"), `a name with an accent is visible: ${describe}`);
 check(!allNames.some(name => name.startsWith("<")), "internal variables are hidden");
 const atStart = script.scopesAt(greetNumber, script.breakpointAt(2, 0).pc);
 check(!atStart.flatMap(scope => scope.variables).some(variable => variable.name === "inner"), "'inner' is not visible before its block");

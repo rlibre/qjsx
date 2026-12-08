@@ -343,6 +343,8 @@ The detailed documentation is in the [`doc/`](doc/) folder:
   in [jsmanual/](doc/jsmanual/), to read it as it is being written: `npm install` then
   `npm run dev` in that folder;
 - [architecture.md](doc/architecture.md): how it is all designed, and the status of each part;
+- [glossary.md](doc/glossary.md): the names used in the code (agent, twin, part, wiring,
+  sidecar...);
 - [engine-changes.md](doc/engine-changes.md): what was changed in QuickJS, and why;
 - [new-device.md](doc/new-device.md): how to run qjsx on a new board or a new chip;
 - [coding-rules.md](doc/coding-rules.md): the rules the code is written by;

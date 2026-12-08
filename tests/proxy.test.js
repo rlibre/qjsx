@@ -15,10 +15,10 @@ import * as fs from "sys/fs";
 import { build } from "qjsx:build";
 import { Device } from "qjsx:device";
 import { upload } from "qjsx:deploy";
-import { KIND } from "qjsx:protocol";
+import { KIND, KEY, GROUP, VALUE } from "qjsx:protocol";
 import { PackageIndex } from "qjsx:debuginfo";
 import { DebugSession } from "qjsx:debugsession";
-import { check, equal, report } from "./assert.js";
+import { check, equal, rejects, report } from "./assert.js";
 
 const TARGET = process.argv[2];
 const PROJECT = "tests/fixtures/debuggee";
@@ -136,6 +136,22 @@ evaluated = await session.evaluate("1 +");
 check(evaluated.exception?.description?.startsWith("SyntaxError"), "a syntax error is reported without reaching the device");
 evaluated = await session.evaluate("area", { level: 1 });
 equal(evaluated.value?.kind, "function", "evaluate in the calling frame");
+// a long string made by '+' is a rope in the engine (left part over 8192
+// characters): sent as a string, not as undefined
+evaluated = await session.evaluate("\"x\".repeat(9000) + \"y\"");
+equal(evaluated.value?.type, "string", "a string made by concatenation (a rope) is a string");
+check(evaluated.value?.value?.startsWith("xxxx") === true, "and its text is sent");
+// a string longer than a value carries (12000 bytes of UTF-8, made in one
+// piece by repeat()): its start, cut between two characters (the byte limit
+// falls inside an 'é'), and its length
+evaluated = await session.evaluate("\"éa\".repeat(4000)");
+equal(`${evaluated.value?.type}:${evaluated.value?.truncated}:${evaluated.value?.length}`, "string:true:8000",
+    "a long string is sent cut, with its length");
+check(/^(éa)+$/.test(evaluated.value?.value ?? ""), "cut between two characters");
+// the same for a rope, read in place by the device
+evaluated = await session.evaluate("\"x\".repeat(9000) + \"é\".repeat(2000)");
+equal(`${evaluated.value?.truncated}:${evaluated.value?.length}`, "true:11000", "a long rope is sent cut, with its length");
+check(/^x+é*$/.test(evaluated.value?.value ?? ""), "the start of the rope, cut between two characters");
 
 // --- a constant of the module, replaced by its value by the compiler: shown
 // from the debug info, usable in an evaluation, not changeable
@@ -210,7 +226,216 @@ const code = await exits.next();
 equal(code, 0, "exit code");
 equal(output.join(""), "area 12\nspun true\nexpected failure\nsum 3\nticks 1\ndone\n", "program output");
 
-await session.detach();
+// --- a client replaced by another (VS Code's Restart): the old session is
+// detached while the new one attaches. The new one must get the events, the
+// old one must report nothing more
+let oldReports = 0;
+const countOld = () => {
+    oldReports++;
+};
+session.handlers = { onPaused: countOld, onScriptLoaded: countOld, onStarted: countOld, onExited: countOld };
+const detaching = session.detach();
+// its onStarted is async and fails: the failure must reach onError, not end
+// the program that uses the session (this test, like qjsx debug, stops on an
+// unhandled rejection)
+const loads = eventQueue("script load");
+const secondErrors = [];
+const second = new DebugSession(device, index, {
+    onScriptLoaded: module => loads.push(module),
+    onStarted: async () => {
+        throw new Error("handler failure");
+    },
+    onError: error => secondErrors.push(error.message),
+});
+await second.attach();
+await detaching;
+await device.request(KIND.RUN);
+equal(await loads.next(), "src/main.js", "the new session gets SCRIPT_LOADED of the main module");
+equal(await loads.next(), "src/shapes.js", "and resumes it: the imported module loads");
+await device.request(KIND.STOP);
+await second.detach();
+equal(oldReports, 0, "the detached session reports nothing more");
+equal(secondErrors.join("|"), "handler failure", "the failure of an async handler goes to onError");
+
+// --- pause on every exception: shown on the 'throw' of failSoftly(), with
+// the variables of its 'try' block (not on the next statement, inside the
+// 'catch' clause). A third run: paused in spin(), whose loop is ended, then
+// the exception
+const thirdPauses = eventQueue("pause of the third run");
+const third = new DebugSession(device, index, {
+    onPaused: pause => thirdPauses.push(pause),
+    onError: error => check(false, `third session error: ${error.message}`),
+});
+await third.attach();
+await device.request(KIND.RUN);
+await new Promise(resolve => setTimeout(resolve, 200));
+await third.pause();
+pause = await thirdPauses.next();
+equal(pause.frames[0].functionName, "spin", "third run: paused in spin()");
+await third.setVariable(0, "keepSpinning", false);
+await third.setPauseOnExceptions("all");
+await third.resume();
+
+pause = await thirdPauses.next();
+equal(pause.reason, "exception", "paused on the exception of failSoftly()");
+equal(where(pause.frames[0]), `failSoftly:${lineOf(main, "throw new Error(reason);")}`, "the pause is on the 'throw'");
+const throwScopes = await third.scopes(0);
+const throwVariables = new Map(throwScopes.flatMap(scope => scope.variables.map(variable => [variable.name, variable.value])));
+equal(throwVariables.get("reason")?.value, "expected failure", "at the 'throw', the variable of the 'try' block is visible");
+check(!throwVariables.has("error"), "at the 'throw', the variable of the 'catch' clause is not visible");
+await device.request(KIND.STOP);
+await third.detach();
+
+// --- step out of JS code that a caller without breakpoints reached through
+// other instructions than the call opcodes (a getter, a spread call, a
+// generator resumed by for...of): the step stops in that caller, at its next
+// statement. A fourth run: paused in spin(), whose loop is ended, then the
+// breakpoints of readSensor()'s callees
+const fourthPauses = eventQueue("pause of the fourth run");
+const fourth = new DebugSession(device, index, {
+    onPaused: pause => fourthPauses.push(pause),
+    onError: error => check(false, `fourth session error: ${error.message}`),
+});
+await fourth.attach();
+// the mode of the third run outlives its session on the device
+await fourth.setPauseOnExceptions("none");
+await fourth.setBreakpoint("src/main.js", lineOf(main, "const raw = 21;"));
+await fourth.setBreakpoint("src/main.js", lineOf(main, "const total = a + b + c;"));
+await fourth.setBreakpoint("src/main.js", lineOf(main, "yield 1;"));
+await device.request(KIND.RUN);
+await new Promise(resolve => setTimeout(resolve, 200));
+await fourth.pause();
+pause = await fourthPauses.next();
+equal(pause.frames[0].functionName, "spin", "fourth run: paused in spin()");
+await fourth.setVariable(0, "keepSpinning", false);
+await fourth.resume();
+
+pause = await fourthPauses.next();
+equal(pause.frames[0].line, lineOf(main, "const raw = 21;"), "paused in the getter");
+await fourth.stepOut();
+pause = await fourthPauses.next();
+equal(where(pause.frames[0]), `readSensor:${lineOf(main, "const doubled = reading * 2;")}`, "step out of a getter: the next statement of its caller");
+// a BigInt outside the 64-bit range in the frame: it goes back to the device
+// as an argument of every evaluation there
+evaluated = await fourth.evaluate("reading + 1");
+equal(evaluated.value?.value, 22, "an evaluation in a frame holding a large BigInt");
+evaluated = await fourth.evaluate("huge + 1n");
+equal(evaluated.value?.value, "1180591620717411303425", "the large BigInt itself, sent back to the device");
+// a long string of the frame goes back to the device whole (by its handle),
+// not as the cut copy that was shown
+evaluated = await fourth.evaluate("texte.length");
+equal(evaluated.value?.value, 6000, "an evaluation sees the whole long string of the frame");
+await fourth.resume();
+
+pause = await fourthPauses.next();
+equal(pause.frames[0].line, lineOf(main, "const total = a + b + c;"), "paused in a function called with ...args");
+await fourth.stepOut();
+pause = await fourthPauses.next();
+equal(where(pause.frames[0]), `readSensor:${lineOf(main, "const after = sum + 1;")}`, "step out of a spread call: the next statement of its caller");
+await fourth.resume();
+
+pause = await fourthPauses.next();
+equal(pause.frames[0].line, lineOf(main, "yield 1;"), "paused in a generator");
+await fourth.stepOut();
+pause = await fourthPauses.next();
+equal(where(pause.frames[0]), `readSensor:${lineOf(main, "total += item;")}`, "step out of a generator resumed by for...of: the body of the loop");
+await device.request(KIND.STOP);
+await fourth.detach();
+
+// --- the objects of the debug console (group "console", which js-debug never
+// releases): 256 at most, the oldest freed first; all freed when the session
+// ends. A fifth run, paused in spin(); the console objects are made by CALLs
+// of the console group, as js-debug's evaluations while the program runs
+const CONSOLE_HANDLES = 256;
+const fifthPauses = eventQueue("pause of the fifth run");
+const fifth = new DebugSession(device, index, {
+    onPaused: pause => fifthPauses.push(pause),
+    onError: error => check(false, `fifth session error: ${error.message}`),
+});
+await fifth.attach();
+await device.request(KIND.RUN);
+await new Promise(resolve => setTimeout(resolve, 200));
+await fifth.pause();
+pause = await fifthPauses.next();
+equal(pause.frames[0].functionName, "spin", "fifth run: paused in spin()");
+
+const makeObject = await fifth.evaluate("() => ({ made: true })");
+const consoleHandles = [];
+for (let i = 0; i <= CONSOLE_HANDLES; i++) {
+    const answer = await device.request(KIND.CALL, {
+        [KEY.FUNCTION]: [VALUE.HANDLE, makeObject.value.handle], [KEY.ARGUMENTS]: [], [KEY.GROUP]: GROUP.CONSOLE,
+    });
+    consoleHandles.push(answer.get(KEY.VALUE)[1]);
+}
+
+await rejects(device.request(KIND.GET_PROPERTIES, { [KEY.HANDLE]: consoleHandles[0] }), /unknown handle/,
+    "past 256 objects of the console, the oldest is freed");
+const newest = await device.request(KIND.GET_PROPERTIES, { [KEY.HANDLE]: consoleHandles[CONSOLE_HANDLES] });
+equal(newest.get(KEY.PROPERTIES)[0]?.[0], "made", "the newest object of the console is kept");
+
+// the session ends while the program runs: its objects are freed
+await fifth.detach();
+const sixthPauses = eventQueue("pause of the sixth session");
+const sixth = new DebugSession(device, index, {
+    onPaused: pause => sixthPauses.push(pause),
+    onError: error => check(false, `sixth session error: ${error.message}`),
+});
+await sixth.attach();
+await sixth.pause();
+pause = await sixthPauses.next();
+equal(pause.frames[0].functionName, "spin", "a new session pauses the same run in spin()");
+await rejects(device.request(KIND.GET_PROPERTIES, { [KEY.HANDLE]: consoleHandles[CONSOLE_HANDLES] }), /unknown handle/,
+    "the objects of the console of a session that ended are freed");
+await sixth.detach();
+await device.request(KIND.STOP);
+
+// --- process.exit() typed in the debug console during a pause: the program
+// ends when it goes on (it is paused in spin(), a loop that never gives the
+// event loop back: it would spin for ever)
+const seventhPauses = eventQueue("pause of the seventh run");
+const seventhExits = eventQueue("end of the seventh run");
+let seventhStarted = false;
+const seventh = new DebugSession(device, index, {
+    onPaused: pause => seventhPauses.push(pause),
+    onStarted: () => {
+        seventhStarted = true;
+    },
+    onExited: code => {
+        if (seventhStarted) {
+            seventhExits.push(code);
+        }
+    },
+    onError: error => check(false, `seventh session error: ${error.message}`),
+});
+await seventh.attach();
+await device.request(KIND.RUN);
+await new Promise(resolve => setTimeout(resolve, 200));
+await seventh.pause();
+pause = await seventhPauses.next();
+equal(pause.frames[0].functionName, "spin", "seventh run: paused in spin()");
+await seventh.evaluate("process.exit(3)");
+await seventh.resume();
+equal(await seventhExits.next(), 3, "process.exit() typed during a pause ends the program when it goes on");
+
+// the same during a pause on an exception: the program ends, the exception
+// does not reach the 'catch' of failSoftly() (its output would show)
+output.length = 0;
+await device.request(KIND.RUN);
+await new Promise(resolve => setTimeout(resolve, 200));
+await seventh.pause();
+pause = await seventhPauses.next();
+await seventh.setVariable(0, "keepSpinning", false);
+await seventh.setPauseOnExceptions("all");
+await seventh.resume();
+pause = await seventhPauses.next();
+equal(`${pause.reason}:${pause.frames[0].functionName}`, "exception:failSoftly", "seventh run: paused on the exception");
+await seventh.evaluate("process.exit(4)");
+await seventh.resume();
+equal(await seventhExits.next(), 4, "process.exit() typed during a pause on an exception ends the program");
+check(!output.join("").includes("expected failure"), "the exception was not caught after it");
+await seventh.setPauseOnExceptions("none");
+await seventh.detach();
+
 device.close();
 fs.rmSync(`${PROJECT}/build`, { recursive: true, force: true });
 report("proxy");

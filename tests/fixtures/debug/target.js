@@ -74,3 +74,17 @@ export async function asyncCatcher() {
         return "async caught";
     }
 }
+
+// The finally clause catches an exception of its own: "boom" goes on after
+// it, and must not be reported again when the finally clause rethrows it.
+export function throughFinallyWithCatch() {
+    try {
+        thrower();
+    } finally {
+        try {
+            JSON.parse("{");
+        } catch (error) {
+            cleanups++;
+        }
+    }
+}

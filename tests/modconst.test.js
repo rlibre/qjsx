@@ -31,6 +31,10 @@ const RATIO = 3 / 4;
 const DIGITS = "12";
 const NEGATIVE = -TWELVE;
 const SUM = DELAY + MASK + TWELVE;
+const DEBUG = false;
+const VERBOSE = !DEBUG;
+const HIGH = DELAY > 1000;
+const SAME = LABEL === "pin-16";
 const TABLE = [1, 2, 3];              // not a literal: stays a variable
 const COMPUTED = Math.max(1, 2);      // not a literal: stays a variable
 let changing = 1;                     // not a const: stays a variable
@@ -40,6 +44,8 @@ equal([TWELVE, DELAY, MASK, LABEL, RATIO, DIGITS, NEGATIVE, SUM].join(), "12,500
     "constants at the top level");
 equal(typeof DIGITS, "string", "a string of digits stays a string");
 equal(typeof TWELVE, "number", "typeof a constant");
+equal([DEBUG, VERBOSE, HIGH, SAME].join(), "false,true,true,true", "boolean constants, '!' and comparisons of constants");
+equal(typeof DEBUG, "boolean", "typeof a boolean constant");
 equal(TABLE.length + COMPUTED + changing, 6, "what is not a literal constant still works");
 
 // --- in functions, closures, classes, default values, object literals
@@ -117,6 +123,17 @@ equal(withConstant.length, withLiteral.length, "a constant read in a function co
 const chained = bytecodeOf('const A = 5; const B = A * 2; const C = "v" + B; export function f() { return C; }');
 const chainedLiteral = bytecodeOf('export function f() { return "v10"; }');
 equal(chained.length, chainedLiteral.length, "constants made of constants");
+
+const flag = bytecodeOf("const DEBUG = false; export function f() { return DEBUG; }");
+const flagLiteral = bytecodeOf("export function f() { return false; }");
+equal(flag.length, flagLiteral.length, "a boolean constant compiles as its literal");
+
+const deadFlag = bytecodeOf("let y = 0; const DEBUG = false; export function f() { if (DEBUG) { y = 5; } return y; }");
+const noFlag = bytecodeOf("let y = 0; export function f() { return y; }");
+equal(deadFlag.length, noFlag.length, "if (DEBUG) with DEBUG false: the branch is not in the bytecode");
+
+const level = bytecodeOf("let y = 0; const LEVEL = 2; export function f() { if (LEVEL > 2) { y = 5; } return y; }");
+equal(level.length, noFlag.length, "if (LEVEL > 2) with LEVEL 2: the branch is not in the bytecode");
 
 const exported = bytecodeOf("export const A = 5; export function f() { return A; }");
 check(exported.length > withConstant.length, "an exported constant keeps its variable");

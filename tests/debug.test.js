@@ -208,6 +208,15 @@ try {
 equal(target.cleanups, 1, "the finally clause ran");
 equal(events.length, 1, "an exception rethrown by a non-empty 'finally' is reported once");
 events = [];
+try {
+    target.throughFinallyWithCatch();
+} catch (error) {
+    escaped = error.message;
+}
+equal(escaped, "boom", "the exception went through a 'finally' that caught another one");
+equalJson(events.map(event => event.message), ["boom", "expecting property name"],
+    "the exception rethrown by that 'finally' is not reported again");
+events = [];
 equal(await target.asyncCatcher(), "async caught", "asyncCatcher()");
 equalJson(events.map(event => event.message), ["async boom"], "an exception crossing an 'await' is reported once");
 debug.setExceptionReporting(false);

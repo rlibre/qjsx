@@ -436,6 +436,11 @@ JSValue js_create_function(JSContext *ctx, JSFunctionDef *fd)
     if (resolve_labels(ctx, fd))
         goto fail;
 
+    /* qjsx: the constants of the pool that only dead code or folded
+       operands used are removed (compiler/fold.c, engine change AC) */
+    if (remove_unused_constants(ctx, fd))
+        goto fail;
+
     if (compute_stack_size(ctx, fd, &stack_size) < 0)
         goto fail;
 

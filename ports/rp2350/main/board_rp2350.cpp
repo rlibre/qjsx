@@ -610,10 +610,11 @@ const char *dataDirectory() {
 }
 
 /**
- * No file system yet: no capacity to report.
+ * No file system yet: nothing to report.
  */
-uint64_t dataCapacity() {
-    return 0;
+bool dataUsage(DataUsage *out) {
+    (void)out;
+    return false;
 }
 
 /**

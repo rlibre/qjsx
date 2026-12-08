@@ -70,6 +70,7 @@ check "BigInt.asUintN / asIntN as the modular arithmetic" "$BIN/qjsx" run tests/
 check "fixes of QuickJS taken from upstream and PrimJS (engine change AB)" "$BIN/qjsx" run tests/upstream.test.js
 check "debugger support of the engine" "$BIN/qjsx-tests" run -A tests/debug.test.js
 check "region heap (JS heap of a raw region)" "$BIN/qjsx-tests" run -A tests/region_heap.test.js
+check "path names (join, extension, folder)" "$BIN/qjsx-tests" run -A tests/paths.test.js
 check "runtime library" "$BIN/qjsx" run -A tests/runtime.test.js
 check "tasks of the standard library (stop, ticker, mailbox, mutex)" "$BIN/qjsx" run -A tests/tasks.test.js
 check "flasher of the ESP32 family (flashers/esp32.js, a loader played in JS)" "$BIN/qjsx" run -A tests/flasher.test.js
@@ -130,6 +131,8 @@ check "the same without compiler" \
 check "tool modules" "$BIN/qjsx" run -A tests/tools.test.js
 check "protocol (CBOR, COBS, frames)" "$BIN/qjsx" run -A tests/protocol.test.js
 check "debug info (lines, breakpoints, scopes)" "$BIN/qjsx" run -A tests/debuginfo.test.js
+check "the CDP server against a fake session (breakpoint races, a failed attach)" "$BIN/qjsx" run -A tests/cdpserver.test.js
+check "debug session against a fake device (a refused LOAD_FUNCTION)" "$BIN/qjsx" run -A tests/debugsession.test.js
 check "websocket (sha1, base64, frames, server)" "$BIN/qjsx" run -A tests/websocket.test.js
 check "net and serial modules" "$BIN/qjsx" run -A tests/net.test.js
 check "process.exit: qjsx run returns its code, nothing runs after it"     bash -c "out=\$('$BIN/qjsx' run tests/fixtures/exit-async.js 2>&1); test \$? -eq 6 && test -z \"\$out\""

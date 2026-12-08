@@ -160,11 +160,14 @@ void js_debug_mark_exception_reported(JSContext *ctx)
 }
 
 static BOOL js_debug_is_uncaught(JSStackFrame *sf, JSValue *sp, JSValue *stack_buf);
+static JSFunctionBytecode *js_debug_frame_bytecode(JSStackFrame *sf);
+static BOOL js_debug_is_finally_rethrow(JSFunctionBytecode *b, int throw_offset);
 
 void js_debug_on_exception(JSContext *ctx, JSStackFrame *sf, const uint8_t *pc,
                            JSValue *sp, JSValue *stack_buf)
 {
     JSRuntime *rt = ctx->rt;
+    JSFunctionBytecode *b;
     JSValue thrown;
     JSDebugEvent event;
 
@@ -175,6 +178,15 @@ void js_debug_on_exception(JSContext *ctx, JSStackFrame *sf, const uint8_t *pc,
         return;
     if (js_same_value(ctx, rt->debug.reported_exception, rt->current_exception))
         return;
+    /* qjsx: engine change AG. The rethrow at the end of a 'finally' is the
+       value the clause caught, not a new throw: the code of the clause may
+       have reported and caught another exception meanwhile, which replaced
+       the remembered value. 'pc' is inside the throwing instruction. */
+    b = js_debug_frame_bytecode(sf);
+    if (b != NULL && js_debug_is_finally_rethrow(b, pc - b->byte_code_buf)) {
+        js_debug_mark_exception_reported(ctx);
+        return;
+    }
 
     /* the hook runs without pending exception, so that it can call JS */
     thrown = rt->current_exception;
@@ -182,10 +194,18 @@ void js_debug_on_exception(JSContext *ctx, JSStackFrame *sf, const uint8_t *pc,
     js_debug_init_event(&event, JS_DEBUG_REASON_EXCEPTION);
     event.exception = thrown;
     event.uncaught = js_debug_is_uncaught(sf, sp, stack_buf);
-    js_debug_call_hook(ctx, sf, pc, &event);
-    /* an exception left by the hook is dropped: the thrown value goes on */
+    /* qjsx: engine change AH. A hook that returns < 0 with an exception
+       ends the program (process.exit() typed during the pause): its
+       exception, uncatchable, replaces the thrown value */
+    if (js_debug_call_hook(ctx, sf, pc, &event) < 0 && !JS_IsUninitialized(rt->current_exception)) {
+        JS_FreeValue(ctx, thrown);
+        return;
+    }
+    /* an exception left by the hook is dropped: the thrown value goes on,
+       catchable as it was (a throw from the hook may have set the flag) */
     JS_FreeValue(ctx, rt->current_exception);
     rt->current_exception = thrown;
+    rt->current_exception_is_uncatchable = FALSE;
     /* marked after the hook: JS_GetException calls made by the hook (for
        its own evaluations) forget the reported value */
     js_debug_mark_exception_reported(ctx);
@@ -207,6 +227,36 @@ static BOOL js_debug_is_rethrow_handler(JSFunctionBytecode *b, int handler_offse
     return plain_rethrow || finally_rethrow;
 }
 
+/* TRUE if the instruction at 'throw_offset' of 'b' is the rethrow of a
+   'finally': the 'throw' of a rethrow handler (after its gosub, or the
+   handler itself when the clause is empty). Static: the handlers are the
+   targets of the OP_catch of 'b' (only done when a value is thrown with a
+   debugger attached). (qjsx: engine change AG) */
+static BOOL js_debug_is_finally_rethrow(JSFunctionBytecode *b, int throw_offset)
+{
+    int gosub_size = opcode_info[OP_gosub].size;
+    int pos = 0;
+
+    while (pos < b->byte_code_len) {
+        int op = b->byte_code_buf[pos];
+        int size = opcode_info[op].size;
+        if (size <= 0)
+            return FALSE;
+        if (op == OP_catch) {
+            /* the operand is relative to the end of the opcode byte */
+            int handler = pos + 1 + (int32_t)get_u32(b->byte_code_buf + pos + 1);
+            if (js_debug_is_rethrow_handler(b, handler)) {
+                BOOL plain = b->byte_code_buf[handler] == OP_throw;
+                int rethrow = plain ? handler : handler + gosub_size;
+                if (rethrow == throw_offset)
+                    return TRUE;
+            }
+        }
+        pos += size;
+    }
+    return FALSE;
+}
+
 void js_debug_exception_caught(JSRuntime *rt, JSFunctionBytecode *b, int handler_offset)
 {
     if (JS_IsUninitialized(rt->debug.reported_exception))
@@ -215,8 +265,6 @@ void js_debug_exception_caught(JSRuntime *rt, JSFunctionBytecode *b, int handler
         return;
     js_debug_forget_exception(rt);
 }
-
-static JSFunctionBytecode *js_debug_frame_bytecode(JSStackFrame *sf);
 
 /* TRUE if the bytecode offset 'pc' of 'b' lies in the try region of a
    'catch' clause: between an OP_catch and its handler, the handler not
@@ -592,6 +640,96 @@ JSValue JS_DebugGetInternal(JSContext *ctx, JSValueConst obj, JSDebugInternal wh
         return JS_DupValue(ctx, p->u.bound_function->func_obj);
     }
     return JS_UNDEFINED;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Strings: their start read in place (engine change AF) */
+
+static uint32_t js_debug_string_length(JSValueConst str)
+{
+    if (JS_VALUE_GET_TAG(str) == JS_TAG_STRING_ROPE)
+        return JS_VALUE_GET_STRING_ROPE(str)->len;
+    return JS_VALUE_GET_STRING(str)->len;
+}
+
+/* The flat string of a rope that holds the UTF-16 unit 'index', the index of
+   its first unit in *start. A walk down the tree, without recursion nor
+   stack: the depth of a rope is bounded (JS_STRING_ROPE_MAX_DEPTH). */
+static JSString *js_debug_string_piece(JSValueConst str, uint32_t index, uint32_t *start)
+{
+    uint32_t base = 0;
+
+    while (JS_VALUE_GET_TAG(str) == JS_TAG_STRING_ROPE) {
+        JSStringRope *r = JS_VALUE_GET_STRING_ROPE(str);
+        uint32_t left_len = js_debug_string_length(r->left);
+        if (index - base < left_len) {
+            str = r->left;
+        } else {
+            base += left_len;
+            str = r->right;
+        }
+    }
+    *start = base;
+    return JS_VALUE_GET_STRING(str);
+}
+
+/* The UTF-16 unit 'index' of 'str'; *piece and *start keep the flat string
+   last used (*piece NULL at first), so that a walk along a piece does not go
+   down the rope again. */
+static uint32_t js_debug_string_unit(JSValueConst str, uint32_t index,
+                                     JSString **piece, uint32_t *start)
+{
+    JSString *p = *piece;
+
+    if (p == NULL || index < *start || index - *start >= p->len) {
+        p = js_debug_string_piece(str, index, start);
+        *piece = p;
+    }
+    index -= *start;
+    return p->is_wide_char ? p->u.str16[index] : p->u.str8[index];
+}
+
+size_t JS_DebugStringPrefix(JSContext *ctx, JSValueConst str, char *buf, size_t buf_size,
+                            uint32_t *length, uint32_t *taken)
+{
+    JSString *piece = NULL;
+    uint32_t start = 0;
+    uint32_t len;
+    uint32_t pos = 0;
+    size_t written = 0;
+
+    (void)ctx;
+    *length = 0;
+    *taken = 0;
+    if (JS_VALUE_GET_TAG(str) != JS_TAG_STRING && JS_VALUE_GET_TAG(str) != JS_TAG_STRING_ROPE)
+        return 0;
+
+    /* character by character while it fits; a surrogate pair is one
+       character, its halves may be in two pieces of a rope */
+    len = js_debug_string_length(str);
+    while (pos < len) {
+        uint8_t utf8[UTF8_CHAR_LEN_MAX];
+        uint32_t c = js_debug_string_unit(str, pos, &piece, &start);
+        uint32_t units = 1;
+        int bytes;
+
+        if (is_hi_surrogate(c) && pos + 1 < len) {
+            uint32_t next = js_debug_string_unit(str, pos + 1, &piece, &start);
+            if (is_lo_surrogate(next)) {
+                c = from_surrogate(c, next);
+                units = 2;
+            }
+        }
+        bytes = unicode_to_utf8(utf8, c);
+        if (written + bytes > buf_size)
+            break;
+        memcpy(buf + written, utf8, bytes);
+        written += bytes;
+        pos += units;
+    }
+    *length = len;
+    *taken = pos;
+    return written;
 }
 
 int JS_DebugGetFrame(JSContext *ctx, int level, JSDebugFrame *frame)

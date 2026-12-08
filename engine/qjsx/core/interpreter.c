@@ -90,6 +90,19 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         }                                                           \
     } while (0)
 
+    /* qjsx: after an operation that may have run JS code in a callee
+       other than through the call opcodes (a getter, a setter, a Proxy
+       trap, an iterator's next(), a spread call): the debugger state may
+       have changed meanwhile (a step started, stops set), so the dispatch
+       is chosen again. Only on the slow paths of these operations, and
+       only with a debugger attached: without one, a load and a branch
+       never taken. */
+#define REFRESH_AFTER_CALLOUT()                                     \
+    do {                                                            \
+        if (unlikely(rt->debug.hook != NULL))                       \
+            REFRESH_DEBUG_DISPATCH();                               \
+    } while (0)
+
     if (js_poll_interrupts(caller_ctx))
         return JS_EXCEPTION;
     if (unlikely(JS_VALUE_GET_TAG(func_obj) != JS_TAG_OBJECT)) {
@@ -584,6 +597,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JS_FreeValue(ctx, sp[-1]);
                 sp -= 3;
                 *sp++ = ret_val;
+                REFRESH_AFTER_CALLOUT();   /* qjsx */
             }
             BREAK;
         CASE(OP_return):
@@ -1282,6 +1296,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             if (js_for_in_next(ctx, sp))
                 goto exception;
             sp += 2;
+            REFRESH_AFTER_CALLOUT();   /* qjsx */
             BREAK;
         CASE(OP_for_of_start):
             sf->cur_pc = pc;
@@ -1298,6 +1313,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (js_for_of_next(ctx, sp, offset))
                     goto exception;
                 sp += 2;
+                REFRESH_AFTER_CALLOUT();   /* qjsx */
             }
             BREAK;
         CASE(OP_for_await_of_next):
@@ -1305,6 +1321,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             if (js_for_await_of_next(ctx, sp))
                 goto exception;
             sp++;
+            REFRESH_AFTER_CALLOUT();   /* qjsx */
             BREAK;
         CASE(OP_for_await_of_start):
             sf->cur_pc = pc;
@@ -1318,6 +1335,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             if (js_iterator_get_value_done(ctx, sp))
                 goto exception;
             sp += 1;
+            REFRESH_AFTER_CALLOUT();   /* qjsx */
             BREAK;
         CASE(OP_iterator_check_object):
             if (unlikely(!JS_IsObject(sp[-1]))) {
@@ -1336,6 +1354,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (JS_IteratorClose(ctx, sp[-1], FALSE))
                     goto exception;
                 JS_FreeValue(ctx, sp[-1]);
+                REFRESH_AFTER_CALLOUT();   /* qjsx */
             }
             sp--;
             BREAK;
@@ -1368,6 +1387,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     goto exception;
                 JS_FreeValue(ctx, sp[-1]);
                 sp[-1] = ret;
+                REFRESH_AFTER_CALLOUT();   /* qjsx */
             }
             BREAK;
 
@@ -1402,6 +1422,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 }
                 sp[0] = JS_NewBool(ctx, ret_flag);
                 sp += 1;
+                REFRESH_AFTER_CALLOUT();   /* qjsx */
             }
             BREAK;
 
@@ -1466,6 +1487,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     val = JS_GetPropertyInternal(ctx, obj, atom, sp[-1], 0); \
                     if (unlikely(JS_IsException(val)))                  \
                         goto exception;                                 \
+                    REFRESH_AFTER_CALLOUT();   /* qjsx */               \
                 }                                                       \
                 if (keep) {                                             \
                     *sp++ = val;                                        \
@@ -1526,6 +1548,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     sp -= 2;
                     if (unlikely(ret < 0))
                         goto exception;
+                    REFRESH_AFTER_CALLOUT();   /* qjsx */
                 }
                 
             }
@@ -1737,6 +1760,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             sp--;                                       \
                         goto exception;                                 \
                     }                                                   \
+                    REFRESH_AFTER_CALLOUT();   /* qjsx */               \
                 }                                                       \
                 if (keep) {                                             \
                     sp[-1] = val;                                       \
@@ -1796,6 +1820,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     val = JS_GetPropertyValue(ctx, sp[-2], JS_DupValue(ctx, sp[-1]));
                     if (unlikely(JS_IsException(val)))
                         goto exception;
+                    REFRESH_AFTER_CALLOUT();   /* qjsx */
                 }
                 *sp++ = val;
             }
@@ -1836,6 +1861,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     goto exception;
                 sp[0] = val;
                 sp++;
+                REFRESH_AFTER_CALLOUT();   /* qjsx */
             }
             BREAK;
 
@@ -1856,6 +1882,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JS_FreeValue(ctx, sp[-3]);
                 sp[-3] = val;
                 sp -= 2;
+                REFRESH_AFTER_CALLOUT();   /* qjsx */
             }
             BREAK;
 
@@ -1905,6 +1932,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     sp -= 3;
                     if (unlikely(ret < 0))
                         goto exception;
+                    REFRESH_AFTER_CALLOUT();   /* qjsx */
                 }
             }
             BREAK;
@@ -1945,6 +1973,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 sp -= 3;
                 if (unlikely(ret < 0))
                     goto exception;
+                REFRESH_AFTER_CALLOUT();   /* qjsx */
             }
             BREAK;
 
@@ -1969,6 +1998,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 sp -= 4;
                 if (ret < 0)
                     goto exception;
+                REFRESH_AFTER_CALLOUT();   /* qjsx */
             }
             BREAK;
 
@@ -2855,9 +2885,12 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         build_backtrace(ctx, rt->current_exception, NULL, 0, 0, 0);
     }
     /* qjsx: report the throw to the debugger (only in the frame of the
-       throw, not again while it unwinds through the calling frames) */
+       throw, not again while it unwinds through the calling frames).
+       'pc' is past the instruction that threw; 'pc - 1' lies inside it, as
+       build_backtrace() reads it, so that the pause is shown at the
+       throwing statement, not at the next one */
     if (unlikely(rt->debug.hook != NULL))
-        js_debug_on_exception(ctx, sf, pc, sp, stack_buf);
+        js_debug_on_exception(ctx, sf, pc - 1, sp, stack_buf);
     if (!rt->current_exception_is_uncatchable) {
         while (sp > stack_buf) {
             JSValue val = *--sp;

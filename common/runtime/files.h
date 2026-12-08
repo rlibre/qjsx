@@ -115,6 +115,13 @@ void useSlashes(char *path);
 bool isAbsolute(const char *path);
 
 /**
+ * Length of the root of a path with '/' separators, which ".." cannot climb
+ * above: "C:/" (3), "C:" (2), "//server/share/" (UNC), "/" (1); 0 for a
+ * relative path.
+ */
+size_t rootLength(const char *path);
+
+/**
  * The real path of 'path' (malloc'd, freed by the caller; absolute, '/'
  * separators): a relative path is taken from the current directory, "." and
  * ".." are resolved, and the links and junctions of the part that exists are

@@ -68,12 +68,21 @@ const char *dataDirectory();
  */
 bool confineFiles();
 
+// What dataUsage() reports, in bytes.
+struct DataUsage {
+    uint64_t used;    // taken in the storage: blocks of the files AND of the file system's own data
+    uint64_t total;   // size of the storage (the "data" partition of a board)
+};
+
 /**
- * Bytes of the storage of dataDirectory() (the "data" partition of a board),
- * reported by INFO; 0 when unknown (the desktop: the PC's disk) or without
- * file system.
+ * Space taken and size of the storage of dataDirectory(), as the file system
+ * counts it (LittleFS: blocks in use, without walking the folders), reported
+ * by INFO. False when the board cannot tell: the desktop agent, the twin and
+ * the Linux boards (the folder is on a disk shared with everything else; the
+ * agent then adds up the sizes of the files itself) and a board without file
+ * system. Called by the agent's link thread, at each INFO.
  */
-uint64_t dataCapacity();
+bool dataUsage(DataUsage *out);
 
 /**
  * Restarts the chip: does not return on a target, whose pending output (the

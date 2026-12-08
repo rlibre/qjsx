@@ -39,7 +39,11 @@ const SLOT_LOCAL = 2;
 const SLOT_CLOSURE = 3;
 
 const PACKAGE_EXTENSION = ".qjspkg";
-const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+// An IdentifierName of JavaScript, Unicode ("température", "mesuré"), as the
+// source of a regular expression with the 'u' flag; the internal names of the
+// compiler ("<ret>", "new.target") are not
+const NAME = "[\\p{ID_Start}$_][\\p{ID_Continue}$\\u200C\\u200D]*";
+const IDENTIFIER = new RegExp(`^${NAME}$`, "u");
 
 // ### Packages ################################################################
 
@@ -143,9 +147,9 @@ function readManifest(file) {
 }
 
 // Patterns of inferFunctionName: a method at the start of a function, a
-// variable or a property before it.
-const METHOD_START = /^(?:async\s+)?(?:static\s+)?(?:get\s+|set\s+)?\*?\s*(#?[A-Za-z_$][\w$]*)\s*\(/;
-const STORED_BEFORE = /([A-Za-z_$][\w$]*)\s*(?<![=!<>])(?:=|:)\s*(?:async\s*)?$/;
+// variable or a property before it. Names are Unicode identifiers (NAME).
+const METHOD_START = new RegExp(`^(?:async\\s+)?(?:static\\s+)?(?:get\\s+|set\\s+)?\\*?\\s*(#?${NAME})\\s*\\(`, "u");
+const STORED_BEFORE = new RegExp(`(${NAME})\\s*(?<![=!<>])(?:=|:)\\s*(?:async\\s*)?$`, "u");
 const AROUND = 80;   // bytes looked at on each side of the start
 
 /**

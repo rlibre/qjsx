@@ -178,8 +178,9 @@ const char *dataDirectory() {
 /**
  * No file system yet.
  */
-uint64_t dataCapacity() {
-    return 0;
+bool dataUsage(DataUsage *out) {
+    (void)out;
+    return false;
 }
 
 /**

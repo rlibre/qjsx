@@ -39,7 +39,9 @@
  *
  * ¹ LittleFS on the "data" partition, mounted on `/data` (`process.cwd()`); a program
  * reaches nothing outside it. A file is committed when it is closed: a power cut during
- * `writeFileSync` keeps the old content whole.
+ * `writeFileSync` keeps the old content whole. The name `/data/.qjsx-write.part` is
+ * reserved for the files the PC sends (`qjsx device write`, `qjsx deploy --data`): a
+ * program cannot read nor write it (`EACCES`); the same in the twin and the desktop agent.
  *
  * ² No file system on the RP2350 and the i.MX RT1062 yet: every function throws (`code` `"ENOSYS"`) except
  * `existsSync`, which returns false.

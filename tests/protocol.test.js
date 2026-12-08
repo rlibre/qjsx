@@ -27,6 +27,8 @@ for (const [value, expected] of vectors) {
     equal(hex(encode(value)), expected, `cbor encode ${String(value)}`);
 }
 equal(decode(Uint8Array.from([0xf9, 0x3c, 0x00])), 1, "half float");
+// -0 is a safe integer for JS, but an integer has no sign of zero: a float
+check(Object.is(decode(encode(-0)), -0), "cbor keeps the sign of -0");
 equal(decode(Uint8Array.from([0xfa, 0x47, 0xc3, 0x50, 0x00])), 100000, "single float");
 const nested = decode(encode({ 1: "a", 2: [true, null, bytes(9)], name: { 3: -5 } }));
 check(nested instanceof Map && nested.get(1) === "a", "map with integer keys");
@@ -66,6 +68,28 @@ equal(messages[0].id, 1, "first message id");
 equal(messages[0].payload.get(KEY.PROTOCOL), 1, "first message payload");
 equal(messages[1].payload.get(KEY.TEXT), "hi\n", "second message payload");
 equal(texts.join("|"), "boot rom v1\n|noise", "console text kept apart");
+
+// --- a frame received in two pieces, the first ending with a byte 0x0a: the
+// regular flushText() of a serial link must not take that piece for a line
+// of console text while bytes are still arriving
+const splitFrame = encodeFrame(encodeMessage(KIND.LOG, 0, { [KEY.STREAM]: 1, [KEY.TEXT]: "one\ntwo" }));
+const newline = splitFrame.indexOf(0x0a, 1);
+check(newline > 0 && newline < splitFrame.length - 2, "the frame holds a byte 0x0a");
+messages.length = 0;
+texts.length = 0;
+parser.feed(splitFrame.subarray(0, newline + 1), 1000);
+parser.flushText(1050);
+parser.feed(splitFrame.subarray(newline + 1), 1060);
+equal(messages.length, 1, "a frame cut after a byte 0x0a arrives whole");
+equal(messages[0]?.payload.get(KEY.TEXT), "one\ntwo", "and decodes");
+equal(texts.length, 0, "no piece of it taken for console text");
+
+// --- console text without a final 0x00 is given once the link is idle
+parser.feed(text("log line\n"), 2000);
+parser.flushText(2050);
+equal(texts.length, 0, "not yet: the link was idle for 50 ms only");
+parser.flushText(2100);
+equal(texts.join("|"), "log line\n", "given after 100 ms without a byte");
 
 // --- a corrupted frame is ignored (CRC)
 const corrupted = encodeFrame(encodeMessage(KIND.INFO, 2, {}));

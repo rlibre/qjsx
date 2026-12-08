@@ -75,6 +75,7 @@
 #include "host.h"
 #include "memory.h"
 #include "modules.h"
+#include "paths.h"
 #include "platform.h"
 #include "protocol.h"
 #include "quickjs.h"
@@ -297,16 +298,6 @@ bool parseOptions(int argc, char **argv, Options *options) {
 }
 
 /**
- * "<folder>/<name>", owned by the caller.
- */
-char *joinPath(const char *folder, const char *name) {
-    size_t size = strlen(folder) + 1 + strlen(name) + 1;
-    char *path = (char *)memory::allocate(size);
-    snprintf(path, size, "%s/%s", folder, name);
-    return path;
-}
-
-/**
  * The integer property 'name' of 'object' into *out, when it is one from 1
  * to 65535 (a port); false (after printing why) when it is something else.
  * A missing property leaves *out alone.
@@ -413,7 +404,7 @@ bool readProjectTwin(const char *folder, ProjectTwin *twin) {
     *twin = ProjectTwin{};
 
     // the file, if any
-    char *file = joinPath(folder, PROJECT_FILE);
+    char *file = paths::join(folder, PROJECT_FILE);
     size_t size = 0;
     uint8_t *text = files::readAll(file, &size);
     if (text == nullptr) {
@@ -539,13 +530,12 @@ bool applyProject(Options *options) {
     }
 
     // the board: a name, or a description file of the project
-    size_t length = strlen(twin.board);
-    bool isFile = length > 5 && strcmp(twin.board + length - 5, ".json") == 0;
+    bool isFile = paths::hasExtension(twin.board, ".json");
     bool isRelativeFile = isFile && !files::isAbsolute(twin.board);
     if (options->board == nullptr) {
         options->board = twin.board;
         if (isRelativeFile) {
-            options->board = joinPath(folder, twin.board);
+            options->board = paths::join(folder, twin.board);
         }
     }
 
@@ -587,7 +577,7 @@ bool applyProject(Options *options) {
 
     // the storage in the project when it is elsewhere
     if (options->projectGiven && !options->storageGiven) {
-        options->storage = joinPath(folder, "build/agent");
+        options->storage = paths::join(folder, "build/agent");
     }
 
     // the folder of the parts, for the twin's runtime
@@ -602,21 +592,21 @@ bool applyProject(Options *options) {
  */
 char *boardPath(const char *executable, const char *board) {
     // a file given as is
-    size_t length = strlen(board);
-    bool isFile = length > 5 && strcmp(board + length - 5, ".json") == 0;
-    if (isFile) {
-        return memory::copyText(board, length);
+    if (paths::hasExtension(board, ".json")) {
+        return memory::copyText(board, strlen(board));
     }
 
-    // the folder of the executable ('/' separators: main.cpp made them so)
-    const char *slash = strrchr(executable, '/');
-    const char *folder = slash != nullptr ? executable : ".";
-    size_t folderLength = slash != nullptr ? (size_t)(slash - executable) : 1;
+    // the boards folder next to the executable ('/' separators: main.cpp
+    // made them so)
+    char *folder = paths::folder(executable);
+    char *boards = paths::join(folder, "boards");
+    memory::release(folder);
 
-    // <folder>/boards/<board>.json
-    size_t size = folderLength + strlen("/boards/") + length + strlen(".json") + 1;
+    // <boards>/<board>.json
+    size_t size = strlen(boards) + 1 + strlen(board) + strlen(".json") + 1;
     char *path = (char *)memory::allocate(size);
-    snprintf(path, size, "%.*s/boards/%s.json", (int)folderLength, folder, board);
+    snprintf(path, size, "%s/%s.json", boards, board);
+    memory::release(boards);
     return path;
 }
 

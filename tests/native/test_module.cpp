@@ -327,6 +327,11 @@ void registerProfileTestModule();   // profile_module.cpp
 void registerDrawTestModule();   // draw_test_module.cpp
 
 /**
+ * Registers the module "paths_test".
+ */
+void registerPathsTestModule();   // paths_module.cpp
+
+/**
  * Registers the native test modules; called by main() in qjsx-tests only.
  * The modules of a board (device/gpio..., and sys/draw of a board with a
  * display) too, registered elsewhere only in the digital twin:
@@ -349,4 +354,5 @@ void registerTestModules() {
     registerRegionHeapTestModule();
     registerProfileTestModule();
     registerDrawTestModule();
+    registerPathsTestModule();
 }

@@ -25,6 +25,7 @@ struct Debugger::Request {
     size_t   size;    // bytes of 'data'
     int64_t  kind;    // protocol request kind
     int64_t  id;      // request id, for the answer
+    uint64_t session; // host session that sent it (Agent::hostSession())
     bool     taken;   // running on the JS thread: stays queued until answered
     Request *next;    // next in the queue; nullptr: last
 };
@@ -146,6 +147,12 @@ const int PAUSE_WAIT_MS = 50;
 // Bytes of a GET_PROPERTIES answer around its two arrays: message header,
 // keys, array heads.
 const size_t PROPERTIES_OVERHEAD = 64;
+// Bytes of a GET_STACK or GET_SLOTS answer around its items: message header,
+// keys, array head, NEXT.
+const size_t PAGE_OVERHEAD = 48;
+// Most handles of the console group (js-debug never releases it): past it,
+// the oldest made by an earlier request is freed (user, 2026-12-08).
+const int MAX_CONSOLE_HANDLES = 256;
 
 // most arguments of a CALL (js-debug helpers take a few; the count comes from
 // the wire and sizes an allocation)
@@ -275,9 +282,9 @@ Debugger::Debugger(Agent *agent)
     : _agent(agent), _firstRequest(nullptr), _lastRequest(nullptr), _pendingCount(0), _attached(false),
       _runAborted(false), _exceptionMode(EXCEPTIONS_NONE), _mailbox(nullptr), _loopSource{ -1, 0 },
       _runActive(false), _ctx(nullptr), _loop(nullptr), _hookInstalled(false), _paused(false),
-      _resumeRequested(false), _requestDepth(0), _pausedAtReturn(false), _stepMode(StepMode::None),
+      _answerSession(ANY_HOST_SESSION), _resumeRequested(false), _requestDepth(0), _stringLimit(0), _pausedAtReturn(false), _stepMode(StepMode::None),
       _stepStartFrame(0), _stepFrames(nullptr), _stepFrameCount(0), _stepCapacity(0), _stepAsyncFrame(0),
-      _handles(nullptr), _handleCount(0), _handleCapacity(0), _nextHandle(1), _scripts(nullptr), _scriptCount(0) {
+      _handles(nullptr), _handleCount(0), _handleCapacity(0), _nextHandle(1), _requestFirstHandle(1), _scripts(nullptr), _scriptCount(0) {
 }
 
 /**
@@ -335,14 +342,16 @@ void Debugger::post(const uint8_t *message, size_t size) {
         return;
     }
 
-    // copy the message into a new Request: the caller's buffer does not
-    // outlive this call
+    // copy the message into a new Request, with the host session that sent
+    // it: the caller's buffer does not outlive this call
+    uint64_t session = _agent->hostSession();
     Request *request = (Request *)memory::allocate(sizeof(Request));
     request->data = (uint8_t *)memory::allocate(size);
     memcpy(request->data, message, size);
     request->size = size;
     request->kind = kind;
     request->id = id;
+    request->session = session;
     request->taken = false;
     request->next = nullptr;
 
@@ -352,7 +361,7 @@ void Debugger::post(const uint8_t *message, size_t size) {
     // again here, then the queue (still waiting or running: dropped, its
     // answer will come)
     _signal.lock();
-    bool repeated = _agent->resendAnswer(id) || isKnownRequest(id);
+    bool repeated = _agent->resendAnswer(id) || isKnownRequest(id, session);
 
     // a new request while a run exists: append it to the queue and count it
     bool queued = !repeated && _runActive;
@@ -383,11 +392,13 @@ void Debugger::post(const uint8_t *message, size_t size) {
 
     _signal.unlock();
 
-    // answer a request applied now, outside the lock
+    // answer a request applied now, outside the lock (transport thread: not
+    // through respond(), which is for the request the JS thread handles)
     if (appliedNow && error != nullptr) {
-        respondError(id, error);
+        _agent->answerDebugError(id, session, error);
     } else if (appliedNow) {
-        respondEmpty(id);
+        cbor::Writer empty;
+        _agent->answerDebugRequest(id, session, &empty, 0);
     }
 
     // not queued: free the copy
@@ -436,9 +447,15 @@ const char *Debugger::applyWithoutRuntime(int64_t kind, const Fields *fields) {
  * in waitInPauseLoop().
  */
 void Debugger::hostGone() {
-    // debugging off (under _signal: the JS thread reads it)
+    // the session of the host that replaces it (or of none): the requests
+    // of the others are dropped
+    uint64_t session = _agent->hostSession();
+
+    // debugging off (under _signal: the JS thread reads it); the requests of
+    // the previous host still waiting leave the queue
     _signal.lock();
     _attached = false;
+    Request *dropped = unlinkStaleRequests(session);
 
     // wake the idle event loop, if a run exists: the JS thread removes the
     // hook when it sees the change
@@ -449,6 +466,15 @@ void Debugger::hostGone() {
     // and wake the pause loop: a paused program goes on
     _signal.notify();
     _signal.unlock();
+
+    // outside the lock: free the dropped requests, without answer (their
+    // host is gone)
+    while (dropped != nullptr) {
+        Request *request = dropped;
+        dropped = request->next;
+        memory::release(request->data);
+        memory::release(request);
+    }
 }
 
 /**
@@ -536,7 +562,7 @@ void Debugger::finish() {
     while (orphans != nullptr) {
         Request *request = orphans;
         orphans = request->next;
-        respondError(request->id, "the program has ended");
+        _agent->answerDebugError(request->id, request->session, "the program has ended");
         memory::release(request->data);
         memory::release(request);
     }
@@ -629,16 +655,54 @@ void Debugger::finishRequest(Request *request) {
 }
 
 /**
- * True if a request with this id is queued, waiting or taken (_signal held).
+ * True if a request of this host session with this id is queued, waiting or
+ * taken (_signal held).
  */
-bool Debugger::isKnownRequest(int64_t id) {
+bool Debugger::isKnownRequest(int64_t id, uint64_t session) {
     for (Request *request = _firstRequest; request != nullptr; request = request->next) {
-        if (request->id == id) {
+        if (request->id == id && request->session == session) {
             return true;
         }
     }
 
     return false;
+}
+
+/**
+ * Unlinks the waiting requests of the other host sessions; returns them as a
+ * list (_signal held).
+ */
+Debugger::Request *Debugger::unlinkStaleRequests(uint64_t session) {
+    Request *stale = nullptr;
+    Request *previous = nullptr;
+    Request *request = _firstRequest;
+
+    // walk the queue: a waiting request of another session moves to the
+    // 'stale' list (and out of the waiting count); the others stay
+    while (request != nullptr) {
+        Request *next = request->next;
+        bool isStale = !request->taken && request->session != session;
+
+        if (isStale) {
+            if (previous != nullptr) {
+                previous->next = next;
+            } else {
+                _firstRequest = next;
+            }
+
+            request->next = stale;
+            stale = request;
+            __atomic_sub_fetch(&_pendingCount, 1, __ATOMIC_RELEASE);
+        } else {
+            previous = request;
+        }
+
+        request = next;
+    }
+
+    // the last request kept is the new tail
+    _lastRequest = previous;
+    return stale;
 }
 
 /**
@@ -651,11 +715,13 @@ bool Debugger::followHost() {
     bool attached = _attached;
     _signal.unlock();
 
-    // the host went away while the hook is installed: debugging off
+    // the host went away while the hook is installed: debugging off, and
+    // what it kept freed
     bool hostLeft = !attached && _hookInstalled;
     if (hostLeft) {
         removeHook();
         JS_DebugClearAllStops(_ctx);
+        releaseSessionHandles();
     }
 
     return attached;
@@ -680,7 +746,16 @@ void Debugger::processRequests(Context context) {
             break;
         }
 
+        // its answers go with its host session (the requests run nested when
+        // one of them runs JS code that pauses: keep the outer one's)
+        uint64_t outerSession = _answerSession;
+        int64_t outerFirstHandle = _requestFirstHandle;
+        _answerSession = request->session;
+        _requestFirstHandle = _nextHandle;
         handle(request, context);
+        _answerSession = outerSession;
+        _requestFirstHandle = outerFirstHandle;
+
         finishRequest(request);
     }
 }
@@ -735,7 +810,7 @@ void Debugger::handle(Request *request, Context context) {
             break;
         }
         case KIND_GET_STACK: {
-            handleGetStack(id, context);
+            handleGetStack(id, &requestFields, context);
             break;
         }
         case KIND_GET_SLOTS: {
@@ -795,9 +870,12 @@ void Debugger::handleDetach(int64_t id) {
     _attached = false;
     _signal.unlock();
 
-    // remove the hook and every stop, then leave a pause, if any
+    // remove the hook and every stop, free what the host kept (console and
+    // persistent groups: the next host loads its own), then leave a pause, if
+    // any (its own handles are freed when it ends)
     removeHook();
     JS_DebugClearAllStops(_ctx);
+    releaseSessionHandles();
     _resumeRequested = true;
     respondEmpty(id);
 }
@@ -979,53 +1057,83 @@ void Debugger::handleListScripts(int64_t id) {
 }
 
 /**
- * Answers GET_STACK with { FRAMES }, innermost frame first. Paused only.
+ * Answers GET_STACK with { FRAMES, NEXT? }, innermost frame first, from the
+ * level START, as many as fit in a message. Paused only.
  */
-void Debugger::handleGetStack(int64_t id, Context context) {
+void Debugger::handleGetStack(int64_t id, const Fields *fields, Context context) {
     // paused only
     if (context != Context::Paused || !_paused) {
         respondError(id, "GET_STACK: the program is not paused");
         return;
     }
 
-    // one entry per frame, level 0 (innermost) first, into a separate writer
-    // (the count is known only at the end): [frame id, module name or null
-    // (native frame), function number, pc, argument count, local count,
-    // closure count]
-    cbor::Writer frames;
-    int count = 0;
-    JSDebugFrame frame;
-
-    while (JS_DebugGetFrame(_ctx, count, &frame) == 0) {
-        frames.array(7);
-        frames.integer((int64_t)frame.id);
-        if (frame.is_bytecode && frame.module_name != JS_ATOM_NULL) {
-            const char *module = JS_AtomToCString(_ctx, frame.module_name);
-            frames.text(module != nullptr ? module : "");
-            JS_FreeCString(_ctx, module);
-        } else {
-            frames.null();
-        }
-
-        frames.integer(frame.function_number);
-        frames.integer(frame.pc);
-        frames.integer(frame.argument_count);
-        frames.integer(frame.local_count);
-        frames.integer(frame.closure_count);
-        count++;
+    // from the level START (0 when absent)
+    int64_t start = 0;
+    fields->integer(KEY_START, &start);
+    if (start < 0) {
+        respondError(id, "GET_STACK: START must not be negative");
+        return;
     }
 
-    // answer { FRAMES }: the array header, then those entries
+    // one entry per frame, innermost first, into a separate writer (the count
+    // is known only at the end), while they fit in the message: [frame id,
+    // module name or null (native frame), function number, pc, argument
+    // count, local count, closure count]
+    size_t budget = _agent->maxMessage() > PAGE_OVERHEAD ? _agent->maxMessage() - PAGE_OVERHEAD : 0;
+    cbor::Writer frames;
+    int level = (int)start;
+    int count = 0;
+    bool full = false;
+    JSDebugFrame frame;
+
+    while (!full && JS_DebugGetFrame(_ctx, level, &frame) == 0) {
+        // the entry apart, to know its size
+        cbor::Writer entry;
+        entry.array(7);
+        entry.integer((int64_t)frame.id);
+        if (frame.is_bytecode && frame.module_name != JS_ATOM_NULL) {
+            const char *module = JS_AtomToCString(_ctx, frame.module_name);
+            entry.text(module != nullptr ? module : "");
+            JS_FreeCString(_ctx, module);
+        } else {
+            entry.null();
+        }
+
+        entry.integer(frame.function_number);
+        entry.integer(frame.pc);
+        entry.integer(frame.argument_count);
+        entry.integer(frame.local_count);
+        entry.integer(frame.closure_count);
+
+        // in this answer if it fits (the first one always), else in the next
+        full = count > 0 && frames.size() + entry.size() > budget;
+        if (!full) {
+            frames.encoded(entry.data(), entry.size());
+            level++;
+            count++;
+        }
+    }
+
+    // answer { FRAMES, NEXT? }: the array header, then those entries; NEXT
+    // when frames are left
     cbor::Writer payload;
     payload.integer(KEY_FRAMES);
     payload.array(count);
     payload.encoded(frames.data(), frames.size());
-    respond(id, &payload, 1);
+    int fieldCount = 1;
+
+    if (full) {
+        payload.integer(KEY_NEXT);
+        payload.integer(level);
+        fieldCount++;
+    }
+
+    respond(id, &payload, fieldCount);
 }
 
 /**
- * Answers GET_SLOTS with { VALUES }: every slot of one kind in one frame.
- * Paused only.
+ * Answers GET_SLOTS with { VALUES, NEXT? }: the slots of one kind in one
+ * frame from START, as many as fit in a message. Paused only.
  */
 void Debugger::handleGetSlots(int64_t id, const Fields *fields, Context context) {
     // LEVEL and SLOT_KIND
@@ -1048,26 +1156,55 @@ void Debugger::handleGetSlots(int64_t id, const Fields *fields, Context context)
         return;
     }
 
-    // write every slot of that kind as a value
-    int count = slotCount(&frame, kind);
+    // from the slot START (0 when absent)
+    int64_t start = 0;
+    fields->integer(KEY_START, &start);
+    if (start < 0) {
+        respondError(id, "GET_SLOTS: START must not be negative");
+        return;
+    }
+
+    // the slots of that kind as values, into a separate writer (the count is
+    // known only at the end), while they fit in the message
+    int slots = slotCount(&frame, kind);
+    size_t budget = _agent->maxMessage() > PAGE_OVERHEAD ? _agent->maxMessage() - PAGE_OVERHEAD : 0;
+    cbor::Writer values;
+    int index = (int)start;
+    int count = 0;
+    bool full = false;
+
+    while (!full && index < slots) {
+        // a slot the engine cannot give (closure variable not created yet)
+        // is written as undefined
+        JSValue value = JS_DebugGetSlot(_ctx, (int)level, engineSlotKind(kind), index);
+        if (JS_IsException(value)) {
+            value = JS_UNDEFINED;
+        }
+
+        // in this answer if it fits, else in the next
+        full = !addValueToPage(&values, value, (int)group, budget, count == 0);
+        JS_FreeValue(_ctx, value);
+        if (!full) {
+            index++;
+            count++;
+        }
+    }
+
+    // answer { VALUES, NEXT? }: the array header, then those values; NEXT
+    // when slots are left
     cbor::Writer payload;
     payload.integer(KEY_VALUES);
     payload.array(count);
+    payload.encoded(values.data(), values.size());
+    int fieldCount = 1;
 
-    for (int i = 0; i < count; i++) {
-        // a slot the engine cannot give (closure variable not created yet)
-        // is written as undefined
-        JSValue value = JS_DebugGetSlot(_ctx, (int)level, engineSlotKind(kind), i);
-        if (JS_IsException(value)) {
-            payload.undefined();
-            continue;
-        }
-
-        writeValue(&payload, value, (int)group);
-        JS_FreeValue(_ctx, value);
+    if (full) {
+        payload.integer(KEY_NEXT);
+        payload.integer(index);
+        fieldCount++;
     }
 
-    respond(id, &payload, 1);
+    respond(id, &payload, fieldCount);
 }
 
 /**
@@ -1109,8 +1246,9 @@ void Debugger::handleSetSlot(int64_t id, const Fields *fields, Context context) 
 }
 
 /**
- * Answers GET_PROPERTIES with { PROPERTIES, INTERNALS } of the object of
- * HANDLE. Runs no getter.
+ * Answers GET_PROPERTIES with { PROPERTIES, INTERNALS, NEXT? } of the object
+ * of HANDLE, from the key START (internals with the first page only). Runs no
+ * getter.
  */
 void Debugger::handleGetProperties(int64_t id, const Fields *fields) {
     // HANDLE
@@ -1124,6 +1262,14 @@ void Debugger::handleGetProperties(int64_t id, const Fields *fields) {
     // the optional GROUP of the handles (default: pause)
     fields->integer(KEY_GROUP, &group);
 
+    // from the key START (0 when absent)
+    int64_t start = 0;
+    fields->integer(KEY_START, &start);
+    if (start < 0) {
+        respondError(id, "GET_PROPERTIES: START must not be negative");
+        return;
+    }
+
     // the object (new reference)
     JSValue object = JS_UNDEFINED;
     if (!findHandle(handle, &object)) {
@@ -1131,23 +1277,26 @@ void Debugger::handleGetProperties(int64_t id, const Fields *fields) {
         return;
     }
 
-    // its internals into a separate writer (the count is known only at the
-    // end)
+    // its internals, with the first page only, into a separate writer (the
+    // count is known only at the end)
     cbor::Writer internals;
     int internalCount = 0;
-    writeInternals(&internals, object, (int)group, &internalCount);
+    if (start == 0) {
+        writeInternals(&internals, object, (int)group, &internalCount);
+    }
 
     // its own properties into another one, in what the message has left;
     // the object is no longer needed
     cbor::Writer properties;
     int propertyCount = 0;
+    int64_t next = -1;
     size_t used = internals.size() + PROPERTIES_OVERHEAD;
     size_t budget = _agent->maxMessage() > used ? _agent->maxMessage() - used : 0;
-    writeProperties(&properties, object, (int)group, budget, &propertyCount);
+    writeProperties(&properties, object, (int)group, budget, (uint32_t)start, &propertyCount, &next);
     JS_FreeValue(_ctx, object);
 
-    // answer { PROPERTIES, INTERNALS }: each array header followed by its
-    // entries
+    // answer { PROPERTIES, INTERNALS, NEXT? }: each array header followed by
+    // its entries; NEXT when properties are left
     cbor::Writer payload;
     payload.integer(KEY_PROPERTIES);
     payload.array(propertyCount);
@@ -1155,7 +1304,15 @@ void Debugger::handleGetProperties(int64_t id, const Fields *fields) {
     payload.integer(KEY_INTERNALS);
     payload.array(internalCount);
     payload.encoded(internals.data(), internals.size());
-    respond(id, &payload, 2);
+    int fieldCount = 2;
+
+    if (next >= 0) {
+        payload.integer(KEY_NEXT);
+        payload.integer(next);
+        fieldCount++;
+    }
+
+    respond(id, &payload, fieldCount);
 }
 
 /**
@@ -1555,6 +1712,19 @@ int Debugger::onHook(const JSDebugEvent *event) {
         }
     }
 
+    // the program asked to end during the pause (process.exit() or
+    // board.restart() typed in the debug console): the exception that
+    // unwinds its JS code was taken by that CALL; thrown again here, so
+    // that the program ends where it paused, as if the call were in its code
+    // (the interpreter unwinds on a negative result; for an exception pause
+    // this exception replaces the thrown value, engine change AH)
+    bool exitRequested = _loop != nullptr && _loop->exitRequested();
+    if (exitRequested) {
+        JS_ThrowInternalError(_ctx, "process.exit");
+        JS_SetUncatchableException(_ctx, true);
+        return -1;
+    }
+
     // the program goes on (and an exception keeps unwinding)
     return 0;
 }
@@ -1572,30 +1742,8 @@ void Debugger::pause(int reason, const JSDebugEvent *event) {
     _pausedAtReturn = event->at_return;
     _resumeRequested = false;
 
-    // build PAUSED { REASON, EXCEPTION?, UNCAUGHT?, RETURN_VALUE? }: the
-    // thrown value at an exception stop, as a handle of the pause group, and
-    // whether a handler will catch it
-    cbor::Writer payload;
-    int fieldCount = 1;
-    payload.integer(KEY_REASON);
-    payload.integer(reason);
-    if (event->reason == JS_DEBUG_REASON_EXCEPTION) {
-        payload.integer(KEY_EXCEPTION);
-        writeValue(&payload, event->exception, GROUP_PAUSE);
-        payload.integer(KEY_UNCAUGHT);
-        payload.boolean(event->uncaught);
-        fieldCount += 2;
-    }
-
-    // the return value at a return stop, as a handle of the pause group
-    if (event->at_return) {
-        payload.integer(KEY_RETURN_VALUE);
-        writeValue(&payload, event->return_value, GROUP_PAUSE);
-        fieldCount++;
-    }
-
     // tell the host
-    sendEvent(KIND_PAUSED, &payload, fieldCount);
+    sendPaused(reason, event);
 
     // run the requests until the program goes on; a STEP there turns
     // stepping on again
@@ -1606,6 +1754,63 @@ void Debugger::pause(int reason, const JSDebugEvent *event) {
     releaseGroup(GROUP_PAUSE);
     cbor::Writer empty;
     sendEvent(KIND_RESUMED, &empty, 0);
+}
+
+/**
+ * PAUSED with its values at the usual string length, then with shorter ones
+ * (halved down to MIN_PAGE_STRING), then without them: the agent drops an
+ * event too large for the link, and a lost PAUSED leaves the program stopped
+ * while the host believes it runs.
+ */
+void Debugger::sendPaused(int reason, const JSDebugEvent *event) {
+    size_t budget = _agent->maxMessage() > PAGE_OVERHEAD ? _agent->maxMessage() - PAGE_OVERHEAD : 0;
+
+    // with its values, strings shorter at each try
+    for (size_t limit = maxString(); limit >= MIN_PAGE_STRING; limit /= 2) {
+        cbor::Writer payload;
+        _stringLimit = limit;
+        int fieldCount = writePausedFields(&payload, reason, event, true);
+        _stringLimit = 0;
+
+        if (payload.size() <= budget) {
+            sendEvent(KIND_PAUSED, &payload, fieldCount);
+            return;
+        }
+    }
+
+    // without them: the reason alone
+    cbor::Writer payload;
+    int fieldCount = writePausedFields(&payload, reason, event, false);
+    sendEvent(KIND_PAUSED, &payload, fieldCount);
+}
+
+/**
+ * REASON; at an exception stop the thrown value (a handle of the pause group)
+ * and whether a handler will catch it; at a return stop the return value.
+ */
+int Debugger::writePausedFields(cbor::Writer *payload, int reason, const JSDebugEvent *event, bool withValues) {
+    // the reason
+    int fieldCount = 1;
+    payload->integer(KEY_REASON);
+    payload->integer(reason);
+
+    // the thrown value and whether it is caught
+    if (withValues && event->reason == JS_DEBUG_REASON_EXCEPTION) {
+        payload->integer(KEY_EXCEPTION);
+        writeValue(payload, event->exception, GROUP_PAUSE);
+        payload->integer(KEY_UNCAUGHT);
+        payload->boolean(event->uncaught);
+        fieldCount += 2;
+    }
+
+    // the return value
+    if (withValues && event->at_return) {
+        payload->integer(KEY_RETURN_VALUE);
+        writeValue(payload, event->return_value, GROUP_PAUSE);
+        fieldCount++;
+    }
+
+    return fieldCount;
 }
 
 /**
@@ -1676,6 +1881,12 @@ void Debugger::moduleLoaded(const char *name) {
  * never reused.
  */
 int64_t Debugger::addHandle(JSValueConst value, int group) {
+    // the console group full: free its oldest handle made by an earlier
+    // request (the handles of this answer stay valid)
+    if (group == GROUP_CONSOLE) {
+        releaseOldestConsoleHandle();
+    }
+
     // full: grow the array (32, then doubling)
     if (_handleCount == _handleCapacity) {
         int capacity = _handleCapacity == 0 ? 32 : _handleCapacity * 2;
@@ -1742,8 +1953,44 @@ void Debugger::releaseHandle(int64_t handle) {
 }
 
 /**
- * Frees every handle (end of a run); the array itself is kept for the next
- * run.
+ * Frees the handles a host keeps over pauses (console and persistent groups),
+ * at the end of its session; those of a pause in progress stay until it ends.
+ */
+void Debugger::releaseSessionHandles() {
+    releaseGroup(GROUP_CONSOLE);
+    releaseGroup(GROUP_PERSISTENT);
+}
+
+/**
+ * With MAX_CONSOLE_HANDLES handles in the console group, frees the oldest one
+ * made by an earlier request (the array keeps the order they were made in).
+ */
+void Debugger::releaseOldestConsoleHandle() {
+    // the console handles, and the oldest one made before this request
+    int consoleCount = 0;
+    int64_t oldest = 0;
+
+    for (int i = 0; i < _handleCount; i++) {
+        if (_handles[i].group != GROUP_CONSOLE) {
+            continue;
+        }
+
+        consoleCount++;
+        bool isEarlier = _handles[i].id < _requestFirstHandle;
+        if (oldest == 0 && isEarlier) {
+            oldest = _handles[i].id;
+        }
+    }
+
+    // free it when the group is full
+    if (consoleCount >= MAX_CONSOLE_HANDLES && oldest != 0) {
+        releaseHandle(oldest);
+    }
+}
+
+/**
+ * Frees every handle (end of a run, end of a debug session); the array
+ * itself is kept for the next run.
  */
 void Debugger::releaseAllHandles() {
     for (int i = 0; i < _handleCount; i++) {
@@ -1759,7 +2006,7 @@ void Debugger::releaseAllHandles() {
  * Sends the answer through the agent (kept as the debugger's last answer).
  */
 void Debugger::respond(int64_t id, const cbor::Writer *payload, int fieldCount) {
-    _agent->answerDebugRequest(id, payload, fieldCount);
+    _agent->answerDebugRequest(id, _answerSession, payload, fieldCount);
 }
 
 /**
@@ -1775,7 +2022,7 @@ void Debugger::respondEmpty(int64_t id) {
  * answer).
  */
 void Debugger::respondError(int64_t id, const char *message) {
-    _agent->answerDebugError(id, message);
+    _agent->answerDebugError(id, _answerSession, message);
 }
 
 /**

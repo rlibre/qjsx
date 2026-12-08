@@ -26,12 +26,21 @@ const CASES = [
     '"ab" + "cd"', '"qsdqsd" + "qsqsd"', '"v" + 1 + 2', '1 + 2 + "v"', '"a" + 1.5', '"a" + 1e21', '"a" + 0.000001',
     '"a" + 1e-7', '"a" + -0', '"a" + (1 / 0)', '"1" + "2"', '"1" + 2', '1 + "2"', '"" + ""', '"é€" + "ü"',
     '"a" + "\\u0000" + "b"', '"x" + 12 * 2', '"line\\n" + "tab\\t"',
+    // '!' on any constant (engine change AC)
+    "!0", "!1", "!-0", '!""', '!"a"', '!"0"', "!true", "!false", "!!5", "!(0 / 0)", "!(1 - 1)",
+    // comparisons of numbers, strings and booleans (AC)
+    "1 < 2", "2 < 1", "1 <= 1", "2 >= 3", "1 > 0.5", "-1 < -0.5", "0 / 0 < 1", "0 / 0 >= 0 / 0",
+    '"a" < "b"', '"b" < "a"', '"a" <= "a"', '"Z" < "a"', '"10" < "9"', '"10" < 9', '"abc" < 1', '"é" < "z"',
+    '"ab" > "a"', "1 == 1", "1 === 1.0", '1 == "1"', '1 === "1"', '"1" != 1', '"1" !== 1', '"a" == "a"',
+    '"" == 0', '" 12 " == 12', '"0x10" == 16', "0 / 0 == 0 / 0", "0 / 0 != 0 / 0", "-0 === 0", "-0 == 0",
+    "true == 1", "true === 1", 'true == "1"', "false == 0", 'false == ""', "true < 2", "true > false",
+    "true === true", "true !== false", "false != 0", "2 * 3 === 6", '"v" + 1 === "v1"', "!(2 > 1) === false",
     // left to run time, and still right
     '"😀" + "a"', '"\\ud83d" + "\\ude00"', "1n + 2n", "true + 1", "null + 1", '"a" + null', '"a" + undefined',
-    '"a" + true', "1 < 2", '"a" < "b"', "typeof 1",
+    '"a" + true', "typeof 1", "null == undefined", "null == 0", "1n < 2", "-true", "true * 2",
 ];
 
-const LITERAL = /"(?:[^"\\]|\\.)*"|0x[0-9a-f]+|\d+n|\d+(?:\.\d+)?(?:e[-+]?\d+)?|true|null|undefined/gi;
+const LITERAL = /"(?:[^"\\]|\\.)*"|0x[0-9a-f]+|\d+n|\d+(?:\.\d+)?(?:e[-+]?\d+)?|true|false|null|undefined/gi;
 
 /**
  * The value of 'expression' with every literal read from an array, so that
@@ -85,6 +94,43 @@ equal(computed.length, literal.length, "5 * 1000 compiles to the bytecode of 500
 const float = bytecodeOf("export const ratio = 0.75;");
 const computedFloat = bytecodeOf("export const ratio = 3 / 4;");
 equal(computedFloat.length, float.length, "3 / 4 compiles to the bytecode of 0.75");
+
+// --- a test of a folded boolean is removed by the compiler: the dead branch
+// leaves the bytecode, a live one keeps its code without the test (AC). The
+// branch writes a variable of the module: a global read in dead code (console)
+// still leaves its closure variable, and a folded operand that is a constant
+// of the pool ("1") its entry
+const BRANCH = "{ y = 5; }";
+const moduleAlone = bytecodeOf("export let y = 0;");
+const moduleWithBranch = bytecodeOf(`export let y = 0; ${BRANCH}`);
+for (const test of ["false", "!1", "!true", "1 > 2", '"a" === "b"', "2 * 3 !== 6"]) {
+    const compiled = bytecodeOf(`export let y = 0; if (${test}) ${BRANCH}`);
+    equal(compiled.length, moduleAlone.length, `if (${test}): the dead branch is not in the bytecode`);
+}
+for (const test of ["true", "!0", "2 > 1", '"a" < "b"', '2 == "2.0"']) {
+    const compiled = bytecodeOf(`export let y = 0; if (${test}) ${BRANCH}`);
+    equal(compiled.length, moduleWithBranch.length, `if (${test}): the branch stays, without the test`);
+}
+const elseBranch = bytecodeOf(`export let y = 0; if (1 < 0) { y = 6; } else ${BRANCH}`);
+equal(elseBranch.length, moduleWithBranch.length, "if (1 < 0) ... else: only the else branch stays");
+
+// --- the constants of the pool that only dead code or folded operands used
+// leave the bytecode: a function declared in a dead branch, an operand
+// (a function declared in a block also declares a variable of the block,
+// whose description stays, as for "let helper": compared with that)
+const deadFunction = bytecodeOf('export let y = 0; if (false) { function helper() { return "only dead code calls it"; } y = helper(); }');
+const deadVariable = bytecodeOf("export let y = 0; if (false) { let helper = 1; y = helper; }");
+equal(deadFunction.length, deadVariable.length, "a function declared in a dead branch is not in the bytecode");
+const deadArrow = bytecodeOf("export let y = 0; if (false) { y = () => 1; }");
+equal(deadArrow.length, moduleAlone.length, "an arrow function of a dead branch is not in the bytecode");
+const foldedOperand = bytecodeOf('export let y = 0; y = 1 == "1";');
+const foldedLiteral = bytecodeOf("export let y = 0; y = true;");
+equal(foldedOperand.length, foldedLiteral.length, '1 == "1" compiles to the bytecode of true (the operand "1" is gone)');
+const liveAfterDead = bytecodeOf("export let y = 0; if (false) { y = () => 1; } y = () => 2;");
+const liveOnly = bytecodeOf("export let y = 0; y = () => 2;");
+equal(liveAfterDead.length, liveOnly.length, "a live function after a removed one: its constant moved down");
+equal(new Function("if (false) { var f = () => 1; } var g = () => 2; return g();")(), 2,
+    "the moved constant is the right one at run time");
 
 // --- a conditional between constants is not folded across its branches
 function pick(flag) {

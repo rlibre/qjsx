@@ -97,7 +97,8 @@ export class Device {
         link.onData(bytes => this.parser.feed(bytes));
         link.onClose(() => this.onLinkClosed());
 
-        // Console text on a serial link has no frame delimiter: flush it when idle.
+        // Console text on a serial link has no frame delimiter: the parser
+        // gives it once the link has been idle (checked every 100 ms).
         this.textTimer = undefined;
         if (isSerial) {
             this.textTimer = setInterval(() => this.parser.flushText(), 100);

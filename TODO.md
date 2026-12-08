@@ -6,11 +6,25 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
 
 ## Où on en est
 
+- (08/12) : **revue du débogueur et de l'agent** (`working_on.md`) : points 1 à 24 et 28
+  corrigés, chacun avec son test écrit d'abord (`doc/history.md` 08/12) ; changements
+  moteur AC (constantes booléennes, code mort), AD (pause sur exception à la bonne
+  ligne), AE (pas à pas après un getter / `...args` / `for...of`, mesuré : rien sur le
+  PC, +1-2 % sur les chemins lents de l'Open Nextion), AF (début d'une chaîne lu en
+  place), AG (relance d'un `finally` signalée une fois), AH (`process.exit()` en pause
+  sur exception). Protocole : chaînes et BigInt longs par handle, pages `START` / `NEXT`
+  (GET_STACK / GET_SLOTS / GET_PROPERTIES), groupe console borné à 256 et libéré en fin
+  de session, envois abandonnés au HELLO, fichier temporaire unique et réservé
+  `/data/.qjsx-write.part`. `board::dataUsage()` (place utilisée selon LittleFS),
+  `common/runtime/paths.*`, `doc/glossary.md`. **À faire** : reflasher les cartes
+  (firmwares et outil de la même version ; premier build ESP32 avec `reconfigure`,
+  RP2350 / Teensy `configure`), la section « mineurs » de `working_on.md` (réponse
+  perdue rejouée, 25-27, 29-32) et les points 33-34 trouvés en chemin.
 - (07/12, soir) : **changement moteur AB**, 21 corrections reprises de QuickJS amont
   et de PrimJS (`doc/engine-changes.md` AB) ; l'itérateur d'un tableau dense lu
   directement (`for...of` −40 %) ; `BigInt.asUintN` (AA) ; `doc/upstream-watch.md` ;
   `device/board` `description()` ; `stdlib/touch` `calibration` ; démos `demos/`
-  (calculatrice de la Tab5, thermostat de l'Open Nextion). Reste : AB sur une carte.
+  (calculatrice de la Tab5, thermostat de l'Open Nextion). AB testé sur l'Open Nextion.
 - Derniers travaux (07/12) : **`stdlib/ui` écrit et essayé** (jumeau de l'Open Nextion
   et la carte, démo `temp/onx35/uitest` ; `tests/ui.test.js` 82 contrôles ; guide
   `guides/ui.md` du manuel ; `doc/architecture.md` 5.4). **`Display.polyline()`**
@@ -118,10 +132,10 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
       temps en temps (tous les quelques mois, avant une release), selon
       `doc/upstream-watch.md` ; le journal des revues est à la fin de ce fichier.
       Revue du 07/12 faite (changements AA et AB, amont jusqu'au 28/11/2026, PrimJS
-      jusqu'à #581). Reste d'AB : `tests/upstream.test.js` sur une carte (Open Nextion,
-      firmware à recompiler et flasher : cas de 2^29 + 1 éléments), puis reflasher les
-      cartes à écran (la Tab5 n'a ni AA ni AB). Écartées « pour plus tard » : n° 11, 20,
-      24-29 de la liste du 07/12 (leurs intitulés n'ont pas été gardés).
+      jusqu'à #581) ; testée sur l'Open Nextion (reflashée, 23/23). Reste d'AB :
+      reflasher les autres cartes à écran (la Tab5 n'a ni AA ni AB). Écartées « pour
+      plus tard » : n° 11, 20, 24-29 de la liste du 07/12 (leurs intitulés n'ont pas été
+      gardés).
 - [ ] **jsbind, chemin d'un appel sans `thread_local`** (≈ 5 accès par appel, coûteux sur
       la Teensy), valeur empruntée pour les arguments `js::Value` ; mesuré
       (`temp/bindbench`), pas fait. Autres pistes vues sur `device/gpio` (`write` 2,6 µs
@@ -138,9 +152,19 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
       lentes depuis le paquet en place. Essai possible : cache d'instructions de 32 Ko
       (coûte de la RAM). engine-changes.md Q.
 - [ ] **Optimiseur de bytecode, suite** : constantes exportées remplacées dans les modules
-      qui les importent (3 dans l'application cliente), booléens, entrées mortes du pool de
-      constantes, opcodes fusionnés (après une mesure sur la carte : cache de 16 Ko).
-      engine-changes.md R.
+      qui les importent (3 dans l'application cliente), opcodes fusionnés (après une
+      mesure sur la carte : cache de 16 Ko). engine-changes.md R. (Booléens, `!`,
+      comparaisons et entrées mortes du pool : FAITS le 08/12, changement AC.)
+- [ ] **COMPLEXE : plus tard, voire jamais** (utilisateur, 08/12). Un global lu
+      seulement dans du code mort (`console.log(...)` dans `if (false)`) garde sa variable
+      de fermeture `JS_CLOSURE_GLOBAL` dans la fonction du module : environ 13 octets dans
+      le paquet et un `JSVarRef` en RAM au chargement, une fois par global distinct. La
+      retirer demande de savoir qu'aucune fonction du module ne s'en sert (à toute
+      profondeur), puis de renuméroter TOUTES les variables de fermeture du module
+      (imports et variables du module compris) et de corriger ces indices dans les
+      fonctions déjà compilées : beaucoup de risque pour peu de gain. Même famille, aussi
+      laissée : une fonction déclarée dans un bloc mort garde la description de sa
+      variable de bloc (4 octets). engine-changes.md AC.
 - [ ] **Pistes notées par Bellard (« XXX » de quickjs.c)** : `for (x of tableau)` sans
       itérateur, lecture de propriété sans chemin lent pour les tableaux, `loc(a) += expr`
       en `add_loc`, `fill` / `includes` / `slice` / `sort` spécialisés pour les tableaux

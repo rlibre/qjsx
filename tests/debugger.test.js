@@ -18,8 +18,9 @@ import { Device } from "qjsx:device";
 import { upload } from "qjsx:deploy";
 import {
     KIND, KEY, VALUE, OBJECT_KIND, STEP_KIND, STOP_KIND, EXCEPTION_MODE, SLOT_KIND, GROUP,
-    PAUSE_REASON, encodeStops,
+    PAUSE_REASON, encodeStops, encodeMessage,
 } from "qjsx:protocol";
+import { encodeFrame } from "qjsx:frames";
 import { check, equal, report } from "./assert.js";
 
 const TARGET = process.argv[2];
@@ -56,6 +57,15 @@ function nextEvent() {
     });
 }
 
+// Waits until the program has printed 'text' (LOG events).
+async function expectOutput(text, message) {
+    const deadline = Date.now() + EVENT_TIMEOUT;
+    while (!output.join("").includes(text) && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    check(output.join("").includes(text), message);
+}
+
 async function expectEvent(kind, message) {
     const event = await nextEvent();
     equal(event.kind, kind, message);
@@ -84,8 +94,9 @@ function readPackage(path) {
     const manifest = decode("manifest.json");
     const modules = new Map();
     for (const script of manifest.scripts) {
-        const source = new TextDecoder().decode(entries.get(script.source));
-        modules.set(script.path, { source, functions: decode(script.debug).functions });
+        // the source as bytes: the positions of the debug info are byte offsets
+        const sourceBytes = entries.get(script.source);
+        modules.set(script.path, { sourceBytes, functions: decode(script.debug).functions });
     }
     return modules;
 }
@@ -105,8 +116,14 @@ function functionNamed(module, name) {
 }
 
 // pc of the statement of 'info' whose source starts with 'text'.
+// The source from the byte offset 'offset' to the end of its line.
+function lineFrom(module, offset) {
+    const rest = new TextDecoder().decode(module.sourceBytes.subarray(offset));
+    return rest.slice(0, rest.indexOf("\n"));
+}
+
 function statementPc(module, info, text) {
-    const stop = stopPositions(info).find(position => module.source.startsWith(text, position.offset));
+    const stop = stopPositions(info).find(position => lineFrom(module, position.offset).startsWith(text));
     return stop?.pc;
 }
 
@@ -116,8 +133,7 @@ function statementAt(module, info, pc) {
     if (stop === undefined) {
         return undefined;
     }
-    const lineEnd = module.source.indexOf("\n", stop.offset);
-    return module.source.slice(stop.offset, lineEnd).trim();
+    return lineFrom(module, stop.offset).trim();
 }
 
 function isObjectValue(value, kind) {
@@ -302,6 +318,32 @@ await expectEvent(KIND.RESUMED, "resumed after the async steps");
 const exited = await expectEvent(KIND.EXITED, "program ended");
 equal(exited.get(KEY.CODE), 0, "exit code");
 equal(output.join(""), "area 20\nspun true\nexpected failure\nsum 3\nticks 1\ndone\n", "program output");
+
+// --- a new host on the same link. A serial board sees no disconnection: a
+// new host shows itself only by its HELLO, which must end the debug session
+// of the previous one. Here the program waits at its first SCRIPT_LOADED for
+// a host that is gone; the new host numbers its requests from 1
+await device.request(KIND.RUN);
+await expectStarted("program started again");
+await expectEvent(KIND.SCRIPT_LOADED, "main module loaded, the program waits for the host");
+output.length = 0;
+device.nextId = 1;
+await device.hello();
+await expectOutput("area 12\n", "after a new HELLO the program goes on without the debugger");
+
+// the program now spins in spin(): a request of this host that only runs
+// when the program is idle (GET_PROPERTIES) waits in the queue. Another host
+// says HELLO and sends a request with the same id: it must be answered, not
+// taken for a repeat of the waiting one
+const staleId = device.nextId + 10;
+device.link.write(encodeFrame(encodeMessage(KIND.GET_PROPERTIES, staleId, { [KEY.HANDLE]: 1 })));
+device.nextId = staleId - 1;
+await device.hello();
+const listed = await device.request(KIND.LIST_SCRIPTS, {}, { timeout: 2000, attempts: 1 });
+equal(listed.get(KEY.SCRIPTS)?.join(","), "src/main.js,src/shapes.js",
+    "a request with the id of a waiting request of the previous host is answered");
+await device.request(KIND.STOP);
+await expectEvent(KIND.EXITED, "spinning program stopped");
 
 await device.request(KIND.DEBUG_DETACH);
 device.close();

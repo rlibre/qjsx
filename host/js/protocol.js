@@ -59,16 +59,21 @@ export const KIND = {
                         //   MISSING: number of functions not found
     SET_EXCEPTIONS: 46, // { MODE } -> {}   EXCEPTION_MODE
     LIST_SCRIPTS: 47,   // {} -> { SCRIPTS: [module name] }
-    GET_STACK: 48,      // {} -> { FRAMES: [[id, module, number, pc, argumentCount,
-                        //   localCount, closureCount]] }   paused only; module null and
-                        //   counts 0 for a native function
-    GET_SLOTS: 49,      // { LEVEL, SLOT_KIND, GROUP } -> { VALUES: [value] }
+    GET_STACK: 48,      // { START? } -> { FRAMES: [[id, module, number, pc, argumentCount,
+                        //   localCount, closureCount]], NEXT? }   paused only; module null
+                        //   and counts 0 for a native function. From the level START (0);
+                        //   NEXT: the level to ask from, when the frames left did not fit
+    GET_SLOTS: 49,      // { LEVEL, SLOT_KIND, GROUP, START? } -> { VALUES: [value], NEXT? }
+                        //   from the slot START (0); NEXT: the slot to ask from, when the
+                        //   values left did not fit in the message
     SET_SLOT: 50,       // { LEVEL, SLOT_KIND, INDEX, VALUE } -> {}
-    GET_PROPERTIES: 51, // { HANDLE, GROUP } -> { PROPERTIES: [[name, flags, value,
-                        //   getter, setter]], INTERNALS: [[name, value]] }
+    GET_PROPERTIES: 51, // { HANDLE, GROUP, START? } -> { PROPERTIES: [[name, flags, value,
+                        //   getter, setter]], INTERNALS: [[name, value]], NEXT? }
                         //   own properties only; name: text or a symbol value; value is
                         //   undefined for an accessor, getter / setter undefined otherwise.
-                        //   Getters are never called.
+                        //   Getters are never called. From the key START (0); NEXT: the key
+                        //   to ask from when the properties left did not fit; INTERNALS
+                        //   with the first page only.
     LOAD_FUNCTION: 52,  // { DATA, GROUP } -> { VALUE }   DATA: bytecode of a script
                         //   compiled on the host whose completion value is a function
     CALL: 53,           // { FUNCTION, THIS, ARGUMENTS, GROUP } -> { VALUE } or { EXCEPTION }
@@ -85,7 +90,8 @@ export const KIND = {
     // system on this device...)
     FILE_LIST: 70,        // { PATH } -> { ENTRIES: [[name, size, isDirectory]] }
     FILE_READ: 71,        // { PATH, OFFSET } -> { DATA (FILE_CHUNK bytes at most), SIZE (of the file) }
-    FILE_WRITE_BEGIN: 72, // { PATH, SIZE } -> {}   written to "<path>.qjsx-part"
+    FILE_WRITE_BEGIN: 72, // { PATH, SIZE } -> {}   written to ".qjsx-write.part" (root of the
+                          //   data folder, a reserved name: EACCES), dropped by the next HELLO
     FILE_WRITE_CHUNK: 73, // { OFFSET, DATA } -> {}
     FILE_WRITE_END: 74,   // {} -> {}   every byte arrived: renamed onto PATH
     FILE_REMOVE: 75,      // { PATH } -> {}   a file, or an empty folder
@@ -149,7 +155,7 @@ export const KEY = {
     PATH: 45,           // FILE_*: a path in the data folder
     ENTRIES: 46,        // FILE_LIST answer
     TO: 47,             // FILE_RENAME: the new path
-    DATA_USED: 48,      // INFO answer: bytes used by the files of the data folder (no file system: absent)
+    DATA_USED: 48,      // INFO answer: bytes taken in the data folder: a board's file system blocks, else the sizes of its files (no file system: absent)
     DATA_TOTAL: 49,     // INFO answer: bytes of the data partition (absent when unknown: the desktop)
     JS_HEAP_USED: 50,   // INFO answer: bytes of the JS heap of the running program (0 when none runs)
     JS_HEAP_PEAK: 51,   // INFO answer: most bytes of JS heap of the current, or last, run
@@ -168,6 +174,8 @@ export const KEY = {
     MODULES: 64,        // PROFILE_STOP: module names, by index
     STACKS: 65,         // PROFILE_STOP: the distinct stacks and their counts
     DURATION: 66,       // PROFILE_STOP: ms from start to stop
+    START: 67,          // GET_STACK, GET_SLOTS, GET_PROPERTIES: the first item asked for (0 when absent)
+    NEXT: 68,           // their answer: the item to ask from next (absent: all sent)
 };
 
 export const STREAM = { STDOUT: 1, STDERR: 2 };
@@ -188,9 +196,17 @@ export const PAUSE_REASON = { BREAKPOINT: 1, STEP: 2, DEBUGGER: 3, EXCEPTION: 4 
 //       bytecode function, else null
 //   [SYMBOL, handle, description]
 //   [BIGINT, decimal text]
+//   [BIGINT, first characters, handle, length]
+//                            a BigInt longer than a value carries; the handle
+//                            gives it whole back
 //   [UNINITIALIZED]          a variable in its temporal dead zone
-//   [HANDLE, handle]         host -> device only: an object known by its handle
-export const VALUE = { OBJECT: 1, SYMBOL: 2, BIGINT: 3, UNINITIALIZED: 4, HANDLE: 5 };
+//   [HANDLE, handle]         host -> device only: an object (or a long string)
+//                            known by its handle
+//   [LONG_STRING, handle, start, length]
+//                            a string longer than a value carries: its start
+//                            (UTF-8, cut between two characters) and its length
+//                            in UTF-16 units; the handle gives it whole back
+export const VALUE = { OBJECT: 1, SYMBOL: 2, BIGINT: 3, UNINITIALIZED: 4, HANDLE: 5, LONG_STRING: 6 };
 
 // Same order as JSDebugObjectKind (engine/qjsx/quickjs-debug.h).
 export const OBJECT_KIND = {

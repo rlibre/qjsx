@@ -11,10 +11,13 @@
 // Paths are relative to the data folder, '/' separators; a leading '/' is
 // the data folder itself; "." components are skipped; ".." and empty names
 // are refused (EINVAL): nothing outside the folder can be reached. A file is
-// written to a temporary file next to it ("<name>.qjsx-part"), renamed onto
-// it once complete: a cut transfer never leaves half a file, and a program
-// reading it sees the old content or the new one. Every method returns 0 or
-// an errno (ENOSYS: the device has no file system). Transport thread only.
+// written to the one temporary file of the agent (DATA_WRITE_TEMPORARY, at
+// the root of the folder), renamed onto it once complete: a cut transfer
+// never leaves half a file, and a program reading it sees the old content or
+// the new one. That name is reserved (EACCES), here and for the programs
+// (rt::Permissions::reserve); a temporary file left (a host gone, a power
+// cut) is removed by dropLeftovers(). Every method returns 0 or an errno
+// (ENOSYS: the device has no file system). Transport thread only.
 #pragma once
 
 #include <stddef.h>
@@ -22,6 +25,10 @@
 #include <stdio.h>
 
 namespace agent {
+
+// The temporary file of a write, at the root of the data folder: a name
+// reserved for the agent (user, 2026-12-08).
+const char DATA_WRITE_TEMPORARY[] = ".qjsx-write.part";
 
 // One entry of a folder.
 struct FileEntry {
@@ -90,6 +97,13 @@ public:
     void        abortWrite();
 
     /**
+     * Drops what a host left: the write in progress, and a temporary file
+     * left by a power cut (no write tracks it any more). At start and at the
+     * HELLO of each host.
+     */
+    void        dropLeftovers();
+
+    /**
      * Removes file 'path', or folder 'path' if empty (ENOTEMPTY otherwise).
      * The data folder itself cannot be removed (EINVAL).
      */
@@ -108,6 +122,9 @@ public:
 
     /**
      * Bytes used by the files of the data folder (all its folders), in *used.
+     * Recursive, one level of calls per folder level: only for a board whose
+     * threads have large stacks (the desktop agent, the twin, Linux boards);
+     * a board with a file system of its own answers board::dataUsage().
      */
     int         usedBytes(uint64_t *used);
 

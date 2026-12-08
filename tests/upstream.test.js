@@ -14,10 +14,20 @@
 // around are played too: on the PC they would allocate gigabytes.
 //
 //   qjsx run tests/upstream.test.js
+//
+// On a board: copy it with assert.js and fixtures/upstream/ into a project
+// and `qjsx deploy <package> --ram --monitor --until-exit` (passed on the
+// Open Nextion, 2026-12-07). The parser fixes are left out there: no
+// compiler on a board (new Function throws).
 import { check, equal, throws, report } from "./assert.js";
 import { first, second, third } from "./fixtures/upstream/exports.js";
 
 const IS_DEVICE = ["esp32", "rp2350", "imxrt1062"].includes(process.platform);
+
+// Links of the chains that overflow the native stack: 200000 on the PC (a
+// stack of megabytes); a board runs out of memory before that, and its stack
+// of a few tens of KB overflows far earlier.
+const CHAIN = IS_DEVICE ? 20000 : 200000;
 
 // ### memory safety reachable from JS ##########################################
 
@@ -33,21 +43,21 @@ const IS_DEVICE = ["esp32", "rp2350", "imxrt1062"].includes(process.platform);
 // a chain of built-in iterators: a stack overflow thrown, no crash
 {
     let iterator = [1, 2, 3].values();
-    for (let i = 0; i < 200000; i++) {
+    for (let i = 0; i < CHAIN; i++) {
         iterator = iterator.drop(0);
     }
-    throws(() => iterator.next(), /stack/i, "a chain of 200000 iterator helpers: a stack overflow error");
+    throws(() => iterator.next(), /stack/i, `a chain of ${CHAIN} iterator helpers: a stack overflow error`);
 }
 
 // a chain of bound functions in instanceof: an error, no crash
 {
     let bound = function () {};
-    for (let i = 0; i < 200000; i++) {
+    for (let i = 0; i < CHAIN; i++) {
         bound = bound.bind(null);
         // its name reset: each bind names it "bound " + the name it binds
         Object.defineProperty(bound, "name", { value: "" });
     }
-    throws(() => ({}) instanceof bound, /stack/i, "instanceof through 200000 bound functions: a stack overflow error");
+    throws(() => ({}) instanceof bound, /stack/i, `instanceof through ${CHAIN} bound functions: a stack overflow error`);
 }
 
 // JSON.stringify with a rope string as its space
@@ -129,8 +139,9 @@ if (IS_DEVICE) {
 
 // ### wrong results #############################################################
 
-// a class element after a line break following get / static
-{
+// a class element after a line break following get / static (the compiler:
+// on the PC only)
+if (!IS_DEVICE) {
     const getter = new Function("return class { get\n value() { return 1; } }")();
     equal(new getter().value, 1, "class { get <line break> value() }: a getter");
     const statics = new Function("return class { static\n make() { return 2; } }")();

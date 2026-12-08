@@ -148,6 +148,8 @@ enum Key {
     KEY_MODULES = 64,
     KEY_STACKS = 65,
     KEY_DURATION = 66,
+    KEY_START = 67,
+    KEY_NEXT = 68,
 };
 
 enum Stream {
@@ -179,9 +181,10 @@ enum PauseReason {
 enum ValueTag {
     VALUE_OBJECT = 1,          // [1, handle, kind, className, description, size, location]
     VALUE_SYMBOL = 2,          // [2, handle, description]
-    VALUE_BIGINT = 3,          // [3, decimal text]
+    VALUE_BIGINT = 3,          // [3, decimal text] or [3, first characters, handle, length] when long
     VALUE_UNINITIALIZED = 4,   // [4]  variable in its temporal dead zone
     VALUE_HANDLE = 5,          // [5, handle]  host -> agent: an object known by its handle
+    VALUE_LONG_STRING = 6,     // [6, handle, start, length]  a string longer than a value carries
 };
 
 // Property flags (GET_PROPERTIES).

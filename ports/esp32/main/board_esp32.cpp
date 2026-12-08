@@ -655,17 +655,22 @@ const char *dataDirectory() {
 }
 
 /**
- * The size of the LittleFS of the "data" partition; 0 when not mounted.
+ * Blocks in use and size of the LittleFS of the "data" partition; false when
+ * not mounted. LittleFS counts its blocks itself, without recursion: walking
+ * the folders here could overflow the small stack of the agent's link task
+ * (one level of calls per folder level).
  */
-uint64_t dataCapacity() {
+bool dataUsage(DataUsage *out) {
     // from LittleFS, if mounted
     size_t total = 0;
     size_t used = 0;
     if (!dataMounted || esp_littlefs_info(DATA_PARTITION, &total, &used) != ESP_OK) {
-        return 0;
+        return false;
     }
 
-    return total;
+    out->used = used;
+    out->total = total;
+    return true;
 }
 
 /**

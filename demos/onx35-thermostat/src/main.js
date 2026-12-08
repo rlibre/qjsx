@@ -8,20 +8,24 @@
 // A thermostat on the ITEAD Open Nextion 3.5" (320 x 480, portrait), in a
 // light style. Pages chosen by a tab bar:
 //   - Temp.: a knob turned by the finger in a ring colored from blue to red,
-//     the setpoint in large digits, the reading under them, two modes
-//     (heating, eco);
+//     the setpoint in large digits, the reading under them, two buttons:
+//     the mode (each tap: heat, fresh, off) and eco;
 //   - Schedule: four periods a day per room (their start, their
-//     temperature set by - and +), a bar of the day colored by them;
+//     temperature set by - and +, for one day or for all at once), a bar
+//     of the day colored by them;
 //   - History: the last 24 hours as a curve (made up at the start: a night
 //     setback, then the live readings, one point every 10 minutes);
-//   - Info: the room, the heater, the firmware, memory and load;
-//   - Settings: heating, eco and how much it lowers, units, brightness,
+//   - Info: the room, the unit (heating, cooling, idle), the firmware,
+//     memory and load;
+//   - Settings: the mode, eco and how much it moves the setpoint, units,
+//     brightness,
 //     and the calibration of the touch panel (four targets: applied for
 //     the session and printed, to copy into the board's description,
 //     boards/open-nextion-35.json, where stdlib/touch takes it).
 // Rooms chosen by the arrows of the header, each with its setpoint; the
-// temperatures are made up (they drift toward the setpoint while heating,
-// toward 17 °C otherwise).
+// temperatures are made up (they drift toward the setpoint while the unit
+// heats or cools, otherwise toward the outside: 17 °C, 26 °C in fresh mode,
+// a summer, so that cooling has something to do).
 import { Display } from "stdlib/display";
 import { Touch } from "stdlib/touch";
 import { Ui, defaultTheme, Component, VBox, HBox, Label, Button, Switch, Slider } from "stdlib/ui";
@@ -64,6 +68,7 @@ const ICON = {
     info: 0xE2CE,
     gear: 0xE272,
     flame: 0xE624,
+    snowflake: 0xE5AA,
     leaf: 0xE2DA,
     left: 0xE138,
     right: 0xE13A,
@@ -77,6 +82,9 @@ const TEXT = 0x252b33;
 const MUTED = 0x535b66;
 const ACCENT = 0x2f80ed;
 const ACCENT_SOFT = 0xdde8f8;
+const HEAT_ON = 0xf06a1d;           // the flame in heat mode: orange
+const FRESH_ON = 0x1e9bd7;          // the snowflake in fresh mode: blue
+const ECO_ON = 0x2e9d5b;            // the leaf while eco is on
 const KNOB_LOW = 0xbcc2ca;          // the knob's face, lit from above: its lowest edge
 const KNOB_HIGH = 0xfbfcfd;         // ... its top
 const KNOB_STEPS = 12;              // discs from the one to the other
@@ -141,16 +149,25 @@ const HISTORY_HIGH = 50;
 const HISTORY_GRID = 10;            // a line every that many degrees
 const NIGHT_SETBACK = 3;            // the made-up past: 3 °C lower from 23:00 to 06:30
 
+// heating / cooling: the unit of the room works at the moment
 const rooms = [
-    { name: "Livingroom", temperature: 19.4, setpoint: 21, heating: false, history: [] },
-    { name: "Bedroom", temperature: 17.8, setpoint: 18, heating: false, history: [] },
-    { name: "Kitchen", temperature: 20.1, setpoint: 20, heating: false, history: [] },
+    { name: "Livingroom", temperature: 19.4, setpoint: 21, heating: false, cooling: false, history: [] },
+    { name: "Bedroom", temperature: 17.8, setpoint: 18, heating: false, cooling: false, history: [] },
+    { name: "Kitchen", temperature: 20.1, setpoint: 20, heating: false, cooling: false, history: [] },
 ];
+
+// the modes, in the order of the taps on their button, and their names
+const MODES = ["heat", "fresh", "off"];
+const MODE_NAMES = { heat: "Heat", fresh: "Fresh", off: "Off" };
+
+const OUTSIDE = 17;                 // where a room drifts while its unit rests, °C
+const OUTSIDE_SUMMER = 26;          // ... in fresh mode
+
 const state = {
     room: 0,                        // index in rooms
-    heatingOn: true,
+    mode: "heat",                   // one of MODES
     eco: false,
-    ecoOffset: 2,                   // eco: the heater aims that much lower, °C
+    ecoOffset: 2,                   // eco: the unit aims that much lower (heat) or higher (fresh), °C
     fahrenheit: false,              // temperatures shown in °F
     tab: 0,                         // the tab chosen
 };
@@ -160,9 +177,12 @@ function room() {
     return rooms[state.room];
 }
 
-/** What the heater of a room aims at. */
+/** What the unit of a room aims at: eco saves energy, lower to heat, higher to cool. */
 function aimOf(place) {
-    return state.eco ? place.setpoint - state.ecoOffset : place.setpoint;
+    if (!state.eco) {
+        return place.setpoint;
+    }
+    return state.mode === "fresh" ? place.setpoint + state.ecoOffset : place.setpoint - state.ecoOffset;
 }
 
 /** A temperature (°C) as shown: in the units chosen, 'decimals' digits after the point. */
@@ -398,19 +418,25 @@ class Dial extends Component {
     }
 }
 
-// ### the modes: heating, eco ##################################################
+// ### the modes: heat / fresh / off, eco #######################################
+
+/** The next mode (heat, fresh, off, heat...), shown on the Temp page and in Settings. */
+function nextMode() {
+    state.mode = MODES[(MODES.indexOf(state.mode) + 1) % MODES.length];
+    modeButton.text = MODE_NAMES[state.mode];
+    modes.invalidate();
+}
 
 class Modes extends Component {
     onPointerDown(event) {
         return true;
     }
 
-    /** A tap on the left half: heating on / off; on the right half: eco. */
+    /** A tap on the left half: the next mode; on the right half: eco. */
     onPointerUp(event) {
         const isLeft = event.offsetX < this.box.width / 2;
         if (isLeft) {
-            state.heatingOn = !state.heatingOn;
-            heatingSwitch.checked = state.heatingOn;
+            nextMode();
         } else {
             state.eco = !state.eco;
             ecoSwitch.checked = state.eco;
@@ -429,8 +455,13 @@ class Modes extends Component {
         display.fillRect(box.x + 24, box.y, box.width - 48, 1, LINE);
         display.fillRect(cx, box.y + 12, 1, box.height - 24, LINE);
 
-        drawIcon(display, ICON.flame, ICONS_LARGE, cx - 70, cy, state.heatingOn ? ACCENT : MUTED);
-        drawIcon(display, ICON.leaf, ICONS_LARGE, cx + 70, cy, state.eco ? ACCENT : MUTED);
+        // the mode: an orange flame, a blue snowflake, or a gray flame when off
+        if (state.mode === "fresh") {
+            drawIcon(display, ICON.snowflake, ICONS_LARGE, cx - 70, cy, FRESH_ON);
+        } else {
+            drawIcon(display, ICON.flame, ICONS_LARGE, cx - 70, cy, state.mode === "heat" ? HEAT_ON : MUTED);
+        }
+        drawIcon(display, ICON.leaf, ICONS_LARGE, cx + 70, cy, state.eco ? ECO_ON : MUTED);
     }
 
     _measureContent() {
@@ -516,7 +547,7 @@ class History extends Component {
     }
 }
 
-// ### Info: the room, the heater, the board ###################################
+// ### Info: the room, the unit, the board #####################################
 
 /** A duration in ms as "1 h 02 min" or "3 min 05 s". */
 function duration(ms) {
@@ -534,15 +565,21 @@ class Info extends Component {
     /** The rows: [label, value]. */
     #rows() {
         const place = room();
-        const heater = !state.heatingOn ? "Off" : (place.heating ? "Heating" : "Idle");
+        let unit = "Off";
+        if (state.mode === "heat") {
+            unit = place.heating ? "Heating" : "Idle";
+        } else if (state.mode === "fresh") {
+            unit = place.cooling ? "Cooling" : "Idle";
+        }
+        const ecoSign = state.mode === "fresh" ? "+" : "-";
         const status = memory();
         const kilobytes = bytes => `${Math.round(bytes / 1024)} KB`;
         return [
             ["Room", place.name],
             ["Temperature", shown(place.temperature, 1)],
             ["Setpoint", shown(place.setpoint)],
-            ["Heater", heater],
-            ["Eco", state.eco ? `on (-${shownDifference(state.ecoOffset)})` : "off"],
+            ["Unit", unit],
+            ["Eco", state.eco ? `on (${ecoSign}${shownDifference(state.ecoOffset)})` : "off"],
             ["Firmware", `qjsx ${process.versions.qjsx}`],
             ["Chip", process.platform],
             ["Running for", duration(Date.now() - startedAt)],
@@ -574,16 +611,19 @@ class Info extends Component {
 
 /** The text of the eco setting. */
 function ecoText() {
-    return `Eco lowers the setpoint by ${shownDifference(state.ecoOffset)}`;
+    return `Eco moves the setpoint by ${shownDifference(state.ecoOffset)}`;
 }
 
-const heatingSwitch = new Switch({
-    text: "Heating",
-    checked: state.heatingOn,
-    onChange: on => {
-        state.heatingOn = on;
-        modes.invalidate();
-    },
+// the mode: its name on a button, each tap the next one (as its icon on Temp)
+const modeButton = new Button({
+    text: MODE_NAMES[state.mode],
+    className: "secondary",
+    style: { width: 96 },
+    onClick: nextMode,
+});
+const modeRow = new HBox({
+    style: { alignItems: "center", gap: 8 },
+    children: [new Label({ text: "Mode", style: { flex: 1 } }), modeButton],
 });
 const ecoSwitch = new Switch({
     text: "Eco mode",
@@ -743,7 +783,7 @@ const calibrateButton = new Button({
 const settings = new VBox({
     style: { flex: 1, padding: [8, 20], gap: 4 },
     children: [
-        heatingSwitch,
+        modeRow,
         ecoSwitch,
         ecoLabel,
         ecoSlider,
@@ -757,6 +797,8 @@ const settings = new VBox({
 // ### Schedule: four periods a day per room ####################################
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const ALL_DAYS = DAYS.length;       // the choice after the days: every day at once
+const DAY_CHOICES = [...DAYS, "All"];
 const TODAY = 2;                    // no clock set on the board: a Wednesday...
 const NOW_MINUTES = 15 * 60;        // ... at 15:00, as the made-up history
 
@@ -785,23 +827,28 @@ function makeDay(place, day) {
 for (const place of rooms) {
     place.week = DAYS.map((_, day) => makeDay(place, day));
 }
-state.day = TODAY;
+state.day = TODAY;                  // a day, or ALL_DAYS
+state.dayShown = TODAY;             // the day whose periods are shown: the last day chosen
 
-/** The periods of the day chosen, for the room shown. */
+/** The periods shown, for the room shown: the day chosen, or the last one for "All". */
 function periods() {
-    return room().week[state.day];
+    return room().week[state.dayShown];
 }
 
-/** The days of the week: the one chosen in blue, today underlined. */
+/** The days of the week then "All": the one chosen in blue, today underlined. */
 class DayPicker extends Component {
     onPointerDown(event) {
         return true;
     }
 
-    /** The day under the finger is chosen. */
+    /** The day under the finger is chosen; "All" keeps the periods of the last day shown. */
     onPointerUp(event) {
-        const index = Math.min(DAYS.length - 1, Math.floor((event.offsetX - 12) * DAYS.length / (this.box.width - 24)));
+        const count = DAY_CHOICES.length;
+        const index = Math.min(count - 1, Math.floor((event.offsetX - 12) * count / (this.box.width - 24)));
         state.day = Math.max(0, index);
+        if (state.day !== ALL_DAYS) {
+            state.dayShown = state.day;
+        }
         showSchedule();
     }
 
@@ -809,16 +856,17 @@ class DayPicker extends Component {
         super.draw(ctx);
         const display = ctx.display;
         const box = this.box;
-        const slot = (box.width - 24) / DAYS.length;
+        const slot = (box.width - 24) / DAY_CHOICES.length;
+        const pill = Math.min(38, Math.floor(slot) - 2);   // the blue of the choice, narrower than its slot
         const cy = box.y + (box.height >> 1);
 
-        for (let i = 0; i < DAYS.length; i++) {
+        for (let i = 0; i < DAY_CHOICES.length; i++) {
             const cx = box.x + 12 + Math.round(slot * (i + 0.5));
             const isChosen = i === state.day;
             if (isChosen) {
-                display.fillRoundRect(cx - 19, cy - 14, 38, 28, 14, ACCENT);
+                display.fillRoundRect(cx - (pill >> 1), cy - 14, pill, 28, 14, ACCENT);
             }
-            drawCentered(display, DAYS[i], FONT_TINY, cx, cy, isChosen ? 0xffffff : (i === TODAY ? ACCENT : MUTED));
+            drawCentered(display, DAY_CHOICES[i], FONT_TINY, cx, cy, isChosen ? 0xffffff : (i === TODAY ? ACCENT : MUTED));
             if (i === TODAY && !isChosen) {
                 display.fillRect(cx - 8, cy + 11, 16, 2, ACCENT);
             }
@@ -885,10 +933,17 @@ function makePeriodRow(index) {
     const name = new Label({ text: "", style: { flex: 1 } });
     const temperature = new Label({ text: "", style: { width: 56, textAlign: "center", font: "title" } });
 
-    /** Its temperature changed by 'step' degrees, kept within the setpoints allowed. */
+    /**
+     * Its temperature changed by 'step' degrees, kept within the setpoints
+     * allowed; with "All", that temperature given to this period of every day.
+     */
     const change = step => {
         const period = periods()[index];
-        period.temperature = Math.max(LOWEST - NIGHT_SETBACK, Math.min(HIGHEST, period.temperature + step));
+        const temperature = Math.max(LOWEST - NIGHT_SETBACK, Math.min(HIGHEST, period.temperature + step));
+        const days = state.day === ALL_DAYS ? room().week : [periods()];
+        for (const day of days) {
+            day[index].temperature = temperature;
+        }
         showSchedule();
     };
     const row = new HBox({
@@ -1015,10 +1070,20 @@ let lastPointAt = Date.now();       // when the last point of the histories bega
 
 setInterval(() => {
     for (const place of rooms) {
-        // the heater with 0.2 °C of hysteresis, then the room toward it
+        // the unit with 0.2 °C of hysteresis: heats below its aim, cools
+        // above it, depending on the mode
         const aim = aimOf(place);
-        place.heating = state.heatingOn && (place.temperature < aim - 0.2 || (place.heating && place.temperature < aim + 0.2));
-        const toward = place.heating ? aim + 1.5 : 17;
+        const temperature = place.temperature;
+        place.heating = state.mode === "heat" && (temperature < aim - 0.2 || (place.heating && temperature < aim + 0.2));
+        place.cooling = state.mode === "fresh" && (temperature > aim + 0.2 || (place.cooling && temperature > aim - 0.2));
+
+        // the room toward what the unit does, or toward the outside
+        let toward = state.mode === "fresh" ? OUTSIDE_SUMMER : OUTSIDE;
+        if (place.heating) {
+            toward = aim + 1.5;
+        } else if (place.cooling) {
+            toward = aim - 1.5;
+        }
         const noise = (Math.random() - 0.5) * 0.06;
         place.temperature += (toward - place.temperature) * 0.04 + noise;
 

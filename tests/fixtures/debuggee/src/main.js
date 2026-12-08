@@ -28,7 +28,8 @@ function spin() {
 
 function failSoftly() {
     try {
-        throw new Error("expected failure");
+        const reason = "expected failure";
+        throw new Error(reason);
     } catch (error) {
         return error.message;
     }
@@ -74,9 +75,44 @@ function showTicks(count) {
     console.log("done");
 }
 
+// JS code run by instructions other than the call opcodes (a getter, a
+// spread call, a generator resumed by for...of): a step out of it must stop
+// in readSensor(), which has no breakpoint of its own
+const sensor = {
+    get value() {
+        const raw = 21;
+        return raw;
+    },
+};
+
+function addAll(a, b, c) {
+    const total = a + b + c;
+    return total;
+}
+
+function* numbers() {
+    yield 1;
+    yield 2;
+}
+
+function readSensor() {
+    const huge = 2n ** 70n;   // outside the 64-bit range: evaluations still work
+    const texte = "é".repeat(6000);   // longer than what a value carries
+    const reading = sensor.value;
+    const doubled = reading * 2;
+    const sum = addAll(...[reading, doubled, 1]);
+    const after = sum + 1;
+    let total = 0;
+    for (const item of numbers()) {
+        total += item;
+    }
+    return total + after;
+}
+
 console.log("area", compute(3, 4));
 console.log("spun", spin() > 0);
 console.log(failSoftly());
+readSensor();
 debugger;
 console.log("sum", add(first(), second()));
 waitAndCount().then(showTicks);

@@ -40,6 +40,10 @@ namespace agent {
 
 class Agent;
 
+// Shortest string of a value cut down to fit in a message (a page of
+// variables, a PAUSED event): the strings are halved down to it.
+const size_t MIN_PAGE_STRING = 64;
+
 class Debugger {
 public:
     /**
@@ -69,9 +73,11 @@ public:
     void             post(const uint8_t *message, size_t size);
 
     /**
-     * The host is gone: debugging off, a paused program goes on. Transport
-     * thread; the JS thread removes the hook and the stops at its next debug
-     * event or when it next processes the queue.
+     * The host is gone (or another one said HELLO): debugging off, a paused
+     * program goes on, the requests of a previous host still waiting in the
+     * queue are dropped without answer. Transport thread; the JS thread
+     * removes the hook and the stops at its next debug event or when it next
+     * processes the queue.
      */
     void             hostGone();
 
@@ -140,10 +146,18 @@ private:
     void             finishRequest(Request *request);
 
     /**
-     * True if a request with this id is in the queue, waiting or running
-     * (_signal held).
+     * True if a request of host session 'session' with this id is in the
+     * queue, waiting or running (_signal held).
      */
-    bool             isKnownRequest(int64_t id);
+    bool             isKnownRequest(int64_t id, uint64_t session);
+
+    /**
+     * Unlinks the waiting (not taken) requests of the host sessions other
+     * than 'session' and returns them as a list, to be freed by the caller
+     * (_signal held). A taken request stays: it is running further up the
+     * JS stack; its answer will be dropped by the agent.
+     */
+    Request         *unlinkStaleRequests(uint64_t session);
 
     /**
      * JS thread: runs the queued requests allowed in 'context' (only the
@@ -229,13 +243,15 @@ private:
     void             handleListScripts(int64_t id);
 
     /**
-     * Answers GET_STACK with { FRAMES }, innermost frame first. Paused only.
+     * Answers GET_STACK with { FRAMES, NEXT? }, innermost frame first, from
+     * the level START, as many as fit in a message. Paused only.
      */
-    void             handleGetStack(int64_t id, Context context);
+    void             handleGetStack(int64_t id, const Fields *fields, Context context);
 
     /**
-     * Answers GET_SLOTS { LEVEL, SLOT_KIND, GROUP? } with { VALUES }: every
-     * slot of that kind in that frame. Paused only.
+     * Answers GET_SLOTS { LEVEL, SLOT_KIND, GROUP?, START? } with { VALUES,
+     * NEXT? }: the slots of that kind in that frame from START, as many as fit
+     * in a message. Paused only.
      */
     void             handleGetSlots(int64_t id, const Fields *fields, Context context);
 
@@ -245,8 +261,10 @@ private:
     void             handleSetSlot(int64_t id, const Fields *fields, Context context);
 
     /**
-     * Answers GET_PROPERTIES { HANDLE, GROUP? } with { PROPERTIES, INTERNALS }
-     * of the object. Runs no getter.
+     * Answers GET_PROPERTIES { HANDLE, GROUP?, START? } with { PROPERTIES,
+     * INTERNALS, NEXT? } of the object: its properties from the key START,
+     * as many as fit in a message; its internals with the first page only.
+     * Runs no getter.
      */
     void             handleGetProperties(int64_t id, const Fields *fields);
 
@@ -290,6 +308,20 @@ private:
      * program goes on, RESUMED event. 'reason' is a protocol REASON_*.
      */
     void             pause(int reason, const JSDebugEvent *event);
+
+    /**
+     * Sends PAUSED { REASON, EXCEPTION?, UNCAUGHT?, RETURN_VALUE? } so that
+     * it fits in a message: its values with shorter strings if needed, else
+     * without them (REASON alone always fits). A pause is never lost.
+     */
+    void             sendPaused(int reason, const JSDebugEvent *event);
+
+    /**
+     * Writes the fields of PAUSED into 'payload', its values only if
+     * 'withValues'; returns the number of fields.
+     */
+    int              writePausedFields(cbor::Writer *payload, int reason, const JSDebugEvent *event,
+                                       bool withValues);
 
     /**
      * Runs the requests (Paused context) until RESUME / STEP / DEBUG_DETACH,
@@ -337,24 +369,43 @@ private:
     void             writeValue(cbor::Writer *writer, JSValueConst value, int group);
 
     /**
+     * Writes a string value: plain text when it fits in maxString() bytes,
+     * else [VALUE_LONG_STRING, handle in 'group', start, length]. Reads the
+     * string in place (no copy of a long string, a rope stays in pieces).
+     */
+    void             writeString(cbor::Writer *writer, JSValueConst string, int group);
+
+    /**
      * Writes an object value: handle in 'group', kind, class name,
      * description, size and function location.
      */
     void             writeObject(cbor::Writer *writer, JSValueConst object, int group);
 
     /**
-     * Writes the own properties of 'object' (at most MAX_PROPERTIES, and
-     * while 'writer' stays within 'budget' bytes) and adds their number to
-     * *propertyCount. The caller writes the array header.
+     * Writes the own properties of 'object' from the key 'start' on (at
+     * most MAX_PROPERTIES keys in all, and while 'writer' stays within
+     * 'budget' bytes: the first one always) and adds their number to
+     * *propertyCount; *next = the key to go on from, -1 when none is left.
+     * The caller writes the array header.
      */
     void             writeProperties(cbor::Writer *writer, JSValueConst object, int group, size_t budget,
-                                     int *propertyCount);
+                                     uint32_t start, int *propertyCount, int64_t *next);
 
     /**
      * Longest string sent in a value: MAX_STRING, or a quarter of the
-     * largest message of the link if that is less.
+     * largest message of the link if that is less; _stringLimit if set
+     * and less.
      */
     size_t           maxString() const;
+
+    /**
+     * Appends 'value' to the page 'items' if it still fits in 'budget'
+     * bytes; the first value of a page always goes in, its strings cut
+     * shorter until it fits. False when the value is left for the next
+     * page.
+     */
+    bool             addValueToPage(cbor::Writer *items, JSValueConst value, int group, size_t budget,
+                                    bool isFirst);
 
     /**
      * Writes the internal properties of 'object' ([[Prototype]]...) and sets
@@ -406,6 +457,17 @@ private:
     void             releaseHandle(int64_t handle);
 
     /**
+     * With MAX_CONSOLE_HANDLES handles in the console group, frees the
+     * oldest one made by an earlier request.
+     */
+    void             releaseOldestConsoleHandle();
+
+    /**
+     * Frees the console and persistent groups: the end of a debug session.
+     */
+    void             releaseSessionHandles();
+
+    /**
      * Frees every handle (end of a run).
      */
     void             releaseAllHandles();
@@ -413,7 +475,9 @@ private:
     // ### answers #############################################################
 
     /**
-     * Answers request 'id' with a payload map of 'fieldCount' fields.
+     * Answers request 'id' with a payload map of 'fieldCount' fields. The
+     * answers below are for the request being handled (JS thread): they go
+     * with its host session (_answerSession), dropped if that host is gone.
      */
     void             respond(int64_t id, const cbor::Writer *payload, int fieldCount);
 
@@ -457,8 +521,10 @@ private:
     rt::Loop        *_loop;             // loop of the run; nullptr: no run
     bool             _hookInstalled;    // debug hook set in the engine
     bool             _paused;           // in the pause loop (program stopped in the hook)
+    uint64_t         _answerSession;    // host session of the request being handled (Agent::hostSession())
     bool             _resumeRequested;  // RESUME / STEP received: leave the pause loop
     int              _requestDepth;     // > 0 while a request runs JS code: no pause then
+    size_t           _stringLimit;      // > 0: strings of the value being written cut shorter than maxString()
     bool             _pausedAtReturn;   // the current pause is at a return position
     StepMode         _stepMode;         // step in progress; None: not stepping
     uint64_t         _stepStartFrame;   // activation number of the frame where an over / out step started; 0: none
@@ -470,6 +536,7 @@ private:
     int              _handleCount;      // used entries of _handles
     int              _handleCapacity;   // allocated entries of _handles
     int64_t          _nextHandle;       // id of the next handle (from 1; 0 is never used)
+    int64_t          _requestFirstHandle; // first handle id made by the request being handled
     char           **_scripts;          // modules loaded by this run
     int              _scriptCount;      // entries of _scripts
 };

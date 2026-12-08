@@ -1153,6 +1153,11 @@ __exception int resolve_labels(JSContext *ctx, JSFunctionDef *s)
                 int line1 = -1;
                 /* Use custom matcher because multiple labels can follow */
                 label = find_jump_target(s, label, &op1, &line1);
+                /* qjsx: the dead code after the jump is skipped first, so
+                   that a jump over dead code only ("if (false) { ... }")
+                   is seen as a jump to the next instruction (engine
+                   change AC) */
+                pos_next = skip_dead_code(s, bc_buf, bc_len, pos_next, &line_num);
                 if (code_has_label(&cc, pos_next, label)) {
                     /* jump to next instruction: remove jump */
                     update_label(s, label, -1);
@@ -1371,6 +1376,14 @@ __exception int resolve_labels(JSContext *ctx, JSFunctionDef *s)
                         update_label(s, cc.label, -1);
                         break;
                     }
+                }
+                /* qjsx: remove the push/drop pairs of a boolean too, as of
+                   an integer below (the initialization of a constant of the
+                   module removed by compiler/fold.c, engine change AC) */
+                if (op != OP_null && code_match(&cc, pos_next, OP_drop, -1)) {
+                    if (cc.line_num >= 0) line_num = cc.line_num;
+                    pos_next = cc.pos;
+                    break;
                 }
             }
             goto no_change;
