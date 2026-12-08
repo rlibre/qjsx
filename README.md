@@ -1,8 +1,11 @@
-# qjsx
+![qjsx: modern JavaScript on microcontrollers, from GPIO to display, all included and free](doc/images/banner.jpg)
 
-**Modern JavaScript on a microcontroller, written and debugged from your PC.**
+**From GPIO to display, all included & free.**
 
 *Think CircuitPython or MicroPython, but in modern JavaScript — with a real debugger in VS Code.*
+
+*And for touch screens, think LVGL — but your interface is plain JavaScript, sent to the board
+in a second instead of compiled into its firmware.*
 
 qjsx runs JavaScript programs on small boards such as the ESP32-S3 or the Teensy 4.0. You write the program on
 your computer, one command prepares it, another sends it to the board, and it starts.
@@ -23,7 +26,8 @@ guides, and the reference of every module.
 - **The PC does the heavy work.** It compiles the program and keeps everything that debugging
   needs (sources, variable names, positions).
 - **The board stays light.** It receives a program that is already compiled, and runs it.
-  There is no compiler on the board: the firmware is about 700 KB.
+  There is no compiler on the board: a firmware is about 0.7 MB on a Teensy 4.0, and 1.1 to
+  1.4 MB on an ESP32, ESP-IDF included.
 - **One firmware per board.** You flash it once; after that you only send programs, in a
   second or two.
 
@@ -102,16 +106,21 @@ the board does not have.
   send, start, stop and watch a program, read and write the files of the board, and see which
   functions take its time (`qjsx profile`).
 - **Firmwares for the boards**: the ESP32 family — the original ESP32 and the ESP32-S3 over
-  their serial port, the ESP32-P4 over the chip's own USB — then the Teensy 4.0 and the RP2350,
+  their serial port, the ESP32-P4 and the ESP32-C6 over the chip's own USB — then the Teensy
+  4.0 and the RP2350,
   over their own USB port. Each one receives programs and runs them. A board that runs Linux
   needs no firmware: the cross-built tool runs there and plays the device.
 - **Color displays**: `stdlib/display` draws rectangles, lines, arcs, rounded rectangles,
-  smoothed text and PNG images, on an SPI display (the ST7796 of the WT32-SC01: about 15 images
-  a second for two animated gauges) or on the panel built into the board (720 x 1280 on the two
-  ESP32-P4 boards: about 185 images a second, drawn by a task of its own); `stdlib/touch` reads
-  the touch panel in front of it. On an SPI display nothing keeps a copy of the screen — the
-  image is rendered a few rows at a time while it goes out — and the fonts and the images stay
-  in flash.
+  polylines, smoothed text and PNG images, on an SPI display (the ST7796 of the WT32-SC01 and
+  of the ITEAD Open Nextion 3.5: about 15 images a second for two animated gauges) or on the
+  panel built into the board (720 x 1280 on the two ESP32-P4 boards: about 185 images a
+  second, drawn by a task of its own); `stdlib/touch` reads the touch panel in front of it.
+  On an SPI display nothing keeps a copy of the screen — the image is rendered a few rows at
+  a time while it goes out — and the fonts and the images stay in flash.
+- **User interfaces**: `stdlib/ui` builds the pages of a touch screen from components
+  (buttons, switches, checkboxes, sliders, lists, tabs, images, title bars, areas the
+  program draws itself), laid out in rows and columns, with styles and themes;
+  `stdlib/scroll` makes any area scroll under the finger, with momentum.
 - **Libraries**: the standard library (`stdlib`) comes with the tool, and you can make your
   own with `qjsx mklib`. Only the modules a program really imports go to the board (see
   below), and inside them only what it uses: `qjsx build` leaves out the functions, classes
@@ -119,8 +128,11 @@ the board does not have.
   board), and says which.
 - **What it takes to write native modules**: a small C++ library that exposes C++ code to
   JavaScript without the usual pain.
-- **The foundations of a debugger**: breakpoints, stepping, pause, reading and changing
-  variables already work on the board.
+- **A debugger in VS Code**: breakpoints, stepping (also through `await`), pause on
+  exceptions, the call stack, reading and changing variables, and a debug console whose
+  expressions are compiled on the PC and run on the board. It survives a VS Code that
+  leaves or a board that restarts, and shows long strings and large numbers without
+  sending them whole over the link.
 
 What `qjsx build` produces, and what of it reaches the board:
 
@@ -133,7 +145,8 @@ prepared for another version of the engine instead of crashing.
 
 Programs of a board are tasks that wait (`await`): the engine waits without allocating
 memory, so an `await` of an async function costs a few microseconds on an ESP32-S3 or a
-Teensy 4.0.
+Teensy 4.0. `stdlib/tasks` gives them a name, a pace (`every(period)`), mailboxes, a mutex,
+and a way to stop them.
 
 ## A digital twin of the board
 
@@ -180,6 +193,19 @@ qjsx deploy         # "target": "twin" sends the program to it
 
 The twin runs at the speed of the PC, not of the board.
 
+## Demos
+
+Two complete programs are in [`demos/`](demos/), each a project of its own:
+
+![The thermostat demo on the ITEAD Open Nextion 3.5: temperature, schedule and 24-hour history pages](doc/images/thermostat.svg)
+
+- `tab5-calculator`, for the M5Stack Tab5: a scientific and programmer's calculator, with
+  its own expression parsers (there is no `eval` on a board) and 64-bit hex and binary;
+- `onx35-thermostat`, for the ITEAD Open Nextion 3.5": a thermostat with a knob turned by
+  the finger, a schedule, a 24-hour history and the calibration of the touch panel.
+
+Both are written with `stdlib/ui`.
+
 ## Where the project stands
 
 What a program, and the tool, can do on each chip:
@@ -217,30 +243,33 @@ What a program, and the tool, can do on each chip:
 | **The screen** | | | | | | |
 | `sys/draw`, `stdlib/display` ¹³ | — | ✓ | ✓ | — | — | ✓ |
 | `stdlib/touch` ¹³ | — | ✓ | ✓ | — | — | ✓ |
+| `stdlib/ui`, `stdlib/scroll` ¹³ | — | ✓ | ✓ | — | — | ~ |
 
 **✓** works, and was tried on the real hardware (for the PC and the twin: by the test suite).
 **~** it is in the build and compiles, but has not been seen working on that hardware, often
 because nothing was wired to the board at hand. **—** not there.
 
 The columns: **PC** a program of the PC (`qjsx run`); **Twin** the digital twin of a board;
-**ESP32** the original ESP32 (WT32-SC01), the ESP32-S3 (YD-ESP32-S3, ESP32-S3-DevKitC-1 N8R8)
-and the ESP32-P4 (M5Stack Tab5, Waveshare ESP32-P4-Module-DEV-KIT); **RP2350** Olimex
+**ESP32** the original ESP32 (WT32-SC01), the ESP32-S3 (YD-ESP32-S3, ESP32-S3-DevKitC-1 N8R8,
+ITEAD Open Nextion 3.5), the ESP32-P4 (M5Stack Tab5, Waveshare ESP32-P4-Module-DEV-KIT) and
+the ESP32-C6 (a custom board, not in this repository); **RP2350** Olimex
 PICO2-XXL; **RT1062** Teensy 4.0; **Linux** a board running Linux, where the tool itself is
 the agent (STM32MP157-DK2).
 
 ¹ One firmware serves every ESP32 chip, so a mark in that column holds for the whole family
-unless a footnote says otherwise. There is one original ESP32 board here, two ESP32-S3 and two
-ESP32-P4, and not every module could be tried on each: `device/i2c`, `qjsx flash` and the fonts
-and images read in flash were seen on the original ESP32 and on an ESP32-P4, not on an S3;
-`device/spi` only on the original ESP32 (its display); `device/rmt` with `stdlib/rgbled`,
-`device/usb`, `device/board` and a package loaded in RAM only on an S3; the files of `/data` on
-the original ESP32 and an S3, not on a P4; `device/pwm` on an S3 (with an oscilloscope) and on a
-P4, whose timer clock is taken as 80 MHz from the PLL without having been measured;
-`device/adc` on none of them.
+unless a footnote says otherwise. There is one original ESP32 board here, three ESP32-S3, two
+ESP32-P4 and one ESP32-C6, and not every module could be tried on each: `device/spi` on the
+original ESP32 and an S3 (their displays); `device/rmt` with `stdlib/rgbled`, `device/usb` and
+a package loaded in RAM only on an S3; the files of `/data` on the original ESP32 and an S3,
+not on a P4; `device/pwm` on an S3 (with an oscilloscope) and on a P4, whose timer clock is
+taken as 80 MHz from the PLL without having been measured; `device/adc` on none of them. The
+ESP32-C6, a chip with one core, on a board without PSRAM, was tried with the link, `qjsx
+deploy`, the debugger and `qjsx flash`, not yet with its hardware modules.
 
 ² The link of the agent is the console of the board: UART0 where the board has a USB-serial
 bridge (the original ESP32 and the ESP32-S3 boards here), the chip's own USB Serial/JTAG where
-the board has nothing else (both ESP32-P4 boards; the original ESP32 has no USB at all, and no
+the board has nothing else (both ESP32-P4 boards and the ESP32-C6 board; the original ESP32 has
+no USB at all, and no
 S3 board here puts its console there). The RP2350 and the Teensy 4.0 have only their own USB.
 The PC sees either one as a serial port.
 
@@ -273,10 +302,10 @@ the S3, not the P4. Flashed on the original ESP32; its output has not been measu
 ¹² Only the chips with USB OTG: the ESP32-S2, S3 and P4; tried on an S3. This is the board's
 own USB port offered to a host as a device, not the link of the agent.
 
-¹³ A screen needs a firmware built for a board that has one: the WT32-SC01 (an ST7796 on SPI)
-and the two ESP32-P4 boards (a MIPI-DSI panel built into the board), each with its touch
-controller on I2C. No ESP32-S3 board here has a display. On a Linux board the display is the
-kernel's (DRM) and the touch panel is read as an input device.
+¹³ A screen needs a firmware built for a board that has one: the WT32-SC01 and the ITEAD Open
+Nextion 3.5 (an ST7796 on SPI) and the two ESP32-P4 boards (a MIPI-DSI panel built into the
+board), each with its touch controller on I2C. On a Linux board the display is the kernel's
+(DRM) and the touch panel is read as an input device; `stdlib/ui` has not been run there yet.
 
 ¹⁴ On a board, `device/serial` opens the UARTs of the chip (never the one that carries the
 link of the agent). On the PC and on a Linux board it opens the serial ports of the system
@@ -287,8 +316,9 @@ Linux board, which is cross built. Its test suite passes on Windows and on Linux
 macOS build has not been made yet.
 
 In short: programs run and are debugged from VS Code on the original ESP32, the ESP32-S3, the
-ESP32-P4, the RP2350, the Teensy 4.0 and a Linux board. Pins, PWM, I2C, SPI, a color display
-with its touch panel, the files of the board and USB are there; WiFi, and with it the network
+ESP32-P4, the ESP32-C6, the RP2350, the Teensy 4.0 and a Linux board. Pins, PWM, I2C, SPI, a
+color display with its touch panel and the components of a user interface, the files of the
+board and USB are there; WiFi, and with it the network
 and a link over TCP to a board, is the main piece missing. Several modules compile but have
 never been wired to a board: the table says which.
 
@@ -318,12 +348,14 @@ The firmwares, one per board:
 | Boards | Folder | Built with |
 |---|---|---|
 | ESP32-S3: YD-ESP32-S3, ESP32-S3-DevKitC-1 N8R8 | `ports/esp32` | [ESP-IDF](https://docs.espressif.com/projects/esp-idf/) 6.1 (`tools/idf.ps1`) |
+| ESP32-S3: ITEAD Open Nextion 3.5 (display and touch) | `ports/esp32` | the same |
 | Original ESP32: WT32-SC01 (display and touch) | `ports/esp32` | the same |
 | ESP32-P4: M5Stack Tab5, Waveshare ESP32-P4-Module-DEV-KIT (display and touch) | `ports/esp32` | the same |
 | Teensy 4.0 (i.MX RT1062) | `ports/imxrt1062` | NXP's [MCUXpresso SDK](https://github.com/nxp-mcuxpresso) 26.06 LTS, FreeRTOS, the Arm GNU toolchain; flashed with `teensy_loader_cli` (`tools/teensy.ps1`) |
 | RP2350: Olimex PICO2-XXL | `ports/rp2350` | the pico-sdk, FreeRTOS, the Arm GNU toolchain (`tools/pico.ps1`) |
 
-One firmware serves every board of the same chip family; the board is chosen at build time.
+One firmware serves every board of the same chip family; the board is chosen at build time
+(the ESP32-C6 runs too, but its only board here is not in the repository).
 An ESP32 board is flashed by the tool itself (`qjsx flash --board <name> --port COM3`). A
 Teensy running qjsx is flashed again without its button: the tool asks it for its loader
 through its USB serial port.
@@ -346,6 +378,8 @@ The detailed documentation is in the [`doc/`](doc/) folder:
 - [glossary.md](doc/glossary.md): the names used in the code (agent, twin, part, wiring,
   sidecar...);
 - [engine-changes.md](doc/engine-changes.md): what was changed in QuickJS, and why;
+- [upstream-watch.md](doc/upstream-watch.md): how the fixes of QuickJS and of PrimJS are
+  followed and taken over;
 - [new-device.md](doc/new-device.md): how to run qjsx on a new board or a new chip;
 - [coding-rules.md](doc/coding-rules.md): the rules the code is written by;
 - [known-bugs.md](doc/known-bugs.md) and [history.md](doc/history.md): the known defects, and

@@ -198,6 +198,11 @@ qjsx device mv <from> <to>          # a file replaces a file; folders never repl
 qjsx device info                    # also: the space used in /data, the memory
 ```
 
+On a board, the space used in `/data` is what LittleFS counts: whole blocks (4 KB on
+the ESP32), its own bookkeeping included: an empty `/data` already uses some, a very
+small file may live inside the blocks of its folder, a larger one takes whole blocks.
+The desktop agent and the twin give the sizes of the files added up.
+
 `qjsx deploy --data` also writes the files of the project's `"data"` folder (see
 [The project file](../project/)): files of the same name are replaced, the others
 (what the program wrote itself) are kept. A file is written to a temporary file then put

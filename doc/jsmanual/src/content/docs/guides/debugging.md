@@ -58,3 +58,29 @@ Conditional breakpoints, logpoints and hit counts are not there yet.
 
 The debug information stays on the PC, next to the package: the device runs the same
 bytecode with or without a debugger.
+
+## Good to know
+
+- **Same version for the tool and the firmware.** The debugger's messages change between
+  versions of qjsx: flash the firmware that comes with your `qjsx` (`qjsx flash`). `qjsx
+  device info` shows the firmware's version, and `qjsx deploy` warns when it differs.
+- **Long strings and large BigInts** are shown by their start, an ellipsis and their
+  length: `"abc…" (5000 characters)`, `12345…n (300 digits)`. Only the start travels
+  from the device; the value itself stays whole there, so the debug console works on the
+  whole value (`s.length` gives 5000, `s.slice(4990)` the end).
+- **No completion after a call.** VS Code evaluates what you type to offer completions;
+  an expression that would run code on the device (`relay.toggle().`) is refused, so
+  nothing is offered after it. Hovering over a call shows nothing either.
+- **The debug console keeps the last 256 objects** it showed. An older one can no
+  longer be expanded: evaluate it again. Everything the debugger kept on the device is
+  freed when VS Code disconnects.
+- **`process.exit()` typed in the console during a pause** ends the program when it
+  resumes, as if the program had called it there.
+- **A breakpoint on a `return x;` line stops twice**: at the start of the statement,
+  then at the return itself, with the returned value. A step out from the first stop
+  lands on the second. (A known limit, to be fixed.)
+- **Steps and implicit calls.** A step over or out of a `valueOf()` or `toString()`
+  called by a conversion (`obj + 1`, `` `${obj}` ``), of a `Symbol.hasInstance` method
+  (`instanceof`), or of code called from inside a `with` block, may stop later than
+  expected in the calling function. Getters, setters, `...args` calls and iterators are
+  followed.
