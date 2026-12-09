@@ -4,11 +4,12 @@ This document describes the architecture of qjsx: a JavaScript runtime based on 
 development machine (Windows, macOS, Linux) and for devices (see below), together with a
 debugger usable from VS Code.
 
-It gathers the decisions taken (recorded in [`CLAUDE.md`](../CLAUDE.md)), the description
+It gathers the decisions taken (recorded in [`decisions.md`](decisions.md), indexed in
+[`CLAUDE.md`](../CLAUDE.md)), the description
 of the split engine ([quickjs-map.md](quickjs-map.md)), the measurements
 ([quickjs-split-perf.md](quickjs-split-perf.md)), the generator
 ([tools/quickjs-split](../tools/quickjs-split/README.md)) and the task list
-([`TODO.md`](../TODO.md)). If this document and `CLAUDE.md` disagree, `CLAUDE.md`
+([`TODO.md`](../TODO.md)). If this document and `decisions.md` disagree, `decisions.md`
 prevails.
 
 **Device.** In this document, a *device* is a target board that runs the programs
@@ -42,7 +43,7 @@ Each section carries an explicit status:
 | **designed, not implemented** | the decision is taken, no code exists |
 | **to verify** | a point that the sources explicitly mark as still to be confirmed |
 
-The decisions marked as taken in `CLAUDE.md` are not reopened without the author of the
+The decisions marked as taken in `decisions.md` are not reopened without the author of the
 project.
 
 ## Contents
@@ -1871,6 +1872,21 @@ interface framework in JS (`lib/stdlib/src/ui.js`) over `stdlib/display` and
 and states, styles resolved on a change of state), the names from the web and React
 Native; no code of them.
 
+Its code is in parts (user, 2026-12-09: one file of 3 600 lines was too long to read),
+each a module of the library with its typing next to it: `lib/stdlib/src/ui/base.js`
+(states, rule selectors and their order `nextRuleOrder()`, rectangles), `theme.js`
+(`Theme`, `defaultTheme`), `component.js` (`Component`, styles, layout, `VBox`, `HBox`),
+`screen.js` (`Ui` and its `Painter`), `controls.js` (`Label`, `Button`, `Switch`,
+`Checkbox`, `Slider`, `Image`, `Canvas`, `AppBar`), `list.js`, `tabs.js`. `ui.js` (the
+module `stdlib/ui`, the one programs import) only re-exports the public names, by name
+(not `export *`: `base` exports what the parts share, which is not public); `ui.d.ts`
+likewise (`export { ... } from`, `export type { ... } from`). The parts' typings mark
+what is not public `@internal` and carry no `@compatibility` (they are not in the
+manual: TypeDoc documents the re-exported names on the page of `stdlib/ui`).
+`Component` calls the `Ui` through `this._ui` without importing `screen`: no cycle. Cost
+measured on the Open Nextion (`temp/onx35/uibench`): the same speed, the JS heap
++8.3 KB (458 536 -> 466 872 bytes, 7 modules more), the package +18 KB.
+
 - **Tree and pages**: `Component` (box, children, states as bits: active 1, checked 2,
   disabled 4), `VBox` / `HBox`, `Label`, `Button`, `Switch` / `Checkbox` (a private
   `Toggle`), `Slider`, `List` (rows drawn from data, no component per row), `Image`,
@@ -1891,6 +1907,12 @@ Native; no code of them.
   the parent's, the root from the theme), the padding as four sides and the insets
   (padding + border). Cached per (part, states), dropped for the subtree when a state, a
   class or a rule changes, and for everything when the theme's `version` changes. The
+  cache makes no string (2026-12-09): a `Map` part -> table of 8 (states are 0 to 7, the
+  table filled with null so that QuickJS keeps it a fast array), and the main part in the
+  states asked last in a field of its own, returned first (most calls). Measured on the
+  Open Nextion (`temp/onx35/uibench`, a page of 77 components): `_style` 21-24 % of the
+  JS thread -> 5-6 %; an image with a layout of the page 343-356 -> 254 ms, an image of a
+  scrolling VBox 125 -> 101 ms. The
   theme describes its styles by component NAME, so importing it pulls no class (pruning
   of unused declarations, 4.5).
 - **Layout**: one pass from the page at each image that needs it; `_measure` (kept for the
@@ -1946,6 +1968,28 @@ Native; no code of them.
   with a thermostat demo whose slider moves (its value in a Label): 173 -> 83 ms an
   image, the JS besides drawing 110 -> 27 ms (a layout of the page at each new text).
   `Component.invalidate(area)` draws again only a part of a large component.
+- **Layout from a change** (user, 2026-12-09, "K"): a change (`_changed()`: a text, a
+  child added or removed, `items`; from the PARENT for what places the component:
+  `hidden`, a state, a class or a style, `#placementChanged()`) puts the component in the
+  Ui's `#changed` set; the next image lays out from each one (`#layoutChanged()`), not
+  the whole page (only `show` / `push` / `pop` do, `_pass + 1`). The limit
+  (`_layoutLimit()`): from the component, each one is measured again in the room of its
+  last measure (the room its parent placed it with: a measure is kept per component,
+  the last one of the pass); while its size changes, its parent is looked at, and when
+  the parent places it by that size (`_placesBySize()`: a length along the line unless
+  the child has flex, a length across unless stretched and within the line; an absolute
+  or hidden child, wrapped lines: always) the limit goes up to the parent. The walk
+  stops at the first size that does not change, unless that component's size depends on
+  its room (a '%' size or wrapped lines, in it or in a child of its flow: user's rule),
+  or at the page. The limit is laid out again in its own box; the measures of the rest
+  of the page stay in cache (same pass); a change of style drops the measures of the
+  subtree (a font may change). `Tabs` places its content by its room
+  (`_placesBySize()` false). Checked by `tests/ui.test.js` (4b: after each kind of
+  change, the boxes equal those of a layout of the whole page). Measured on the Open
+  Nextion (`temp/onx35/uibench`, 77 components): an image after a text of another
+  width 180-260 -> 32 ms, after a pressed button 254 -> 32 ms. Not done (user: when a
+  program needs it): leaving out a limit that lies under another limit of the same
+  image (today both are laid out, the lower one for nothing).
 - **Two images** (user, 2026-12-07: tearing seen on the Tab5, vertical lines on the knob
   of a gauge and on large digits): with one frame buffer the DSI DMA scans the image while
   the render task writes it (and the cache writes it back in any order). `new
@@ -3228,7 +3272,9 @@ The inconsistencies noticed when this document was written have been fixed in th
 
 | Document | Content |
 |---|---|
-| [`CLAUDE.md`](../CLAUDE.md) | reference list of the decisions taken, repository layout, build |
+| [`CLAUDE.md`](../CLAUDE.md) | index of the decisions, the boards, repository layout, build, working rules |
+| [decisions.md](decisions.md) | every decision taken, in full (moved from `CLAUDE.md` on 2026-12-09) |
+| [boards.md](boards.md) | each board: chip, port, MAC, what was tried; the ports' folders; the toolchains |
 | [`TODO.md`](../TODO.md) | tasks of the author of the project |
 | [quickjs-map.md](quickjs-map.md) | map of `quickjs.c` (modules, dependencies, compiler couplings, debugger entry points) and description of the split version |
 | [quickjs-items.csv](quickjs-items.csv) | every item of `quickjs.c`: module, kind, name, lines |

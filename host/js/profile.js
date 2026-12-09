@@ -1,4 +1,3 @@
-
 /*          _
  *  __ _   (_)  ___ __ __    qjsx - JavaScript for devices
  * / _` |  | | (_-< \ \ /    Author: Etienne Cochard + Opus 5.5
@@ -19,15 +18,27 @@
 // that is undercounted.
 import { KEY } from "qjsx:protocol";
 
-// The module index of a frame whose module the device had no room for.
-const NO_MODULE = 0xFFFF;
+// ### Constants ###############################################################
+
+const NO_MODULE = 0xFFFF;   // module index of a frame whose module the device had no room for
+
+// #############################################################################
 
 /**
  * The answer of PROFILE_STOP as a plain object: { durationMs, intervalMs,
  * samples, idle, overflow, modules, stacks: [{ count, frames }] }.
  */
 export function readReport(answer) {
-    const stacks = (answer.get(KEY.STACKS) ?? []).map(([count, ...frames]) => ({ count, frames }));
+    // each stack comes as [count, frame, frame...]
+    const stacks = [];
+
+    for (const stack of answer.get(KEY.STACKS) ?? []) {
+        const count = stack[0];
+        const frames = stack.slice(1);
+        stacks.push({ count, frames });
+    }
+
+    // the counters of the answer, 0 when absent
     return {
         durationMs: answer.get(KEY.DURATION) ?? 0,
         intervalMs: answer.get(KEY.INTERVAL) ?? 0,
@@ -56,11 +67,42 @@ function describeFrame(frame, report, pkg) {
         return { key, name: `function #${number}`, where: module };
     }
 
-    // the name, and the line where the function starts (1-based)
+    // the name, and the line where the function starts (1-based) when known
+    let where = module;
     const info = script.functions[number];
-    const line = info === undefined ? undefined : script.lines.position(info.start).line + 1;
-    const where = line === undefined ? module : `${module}:${line}`;
+    if (info !== undefined) {
+        const line = script.lines.position(info.start).line + 1;
+        where = `${module}:${line}`;
+    }
+
     return { key, name: script.functionName(number), where };
+}
+
+/**
+ * The row of 'frame' in 'rows' (key -> row), made the first time the function
+ * is seen: { key, row }.
+ */
+function rowOf(rows, frame, report, pkg) {
+    // made the first time the function is seen, at zero
+    const { key, name, where } = describeFrame(frame, report, pkg);
+    if (!rows.has(key)) {
+        rows.set(key, { name, where, self: 0, total: 0 });
+    }
+
+    return { key, row: rows.get(key) };
+}
+
+/**
+ * Order of two rows: the larger self time first, then the larger total time.
+ */
+function compareRows(a, b) {
+    // different self times: they decide
+    if (a.self !== b.self) {
+        return b.self - a.self;
+    }
+
+    // the same self time: the total decides
+    return b.total - a.total;
 }
 
 /**
@@ -70,29 +112,17 @@ function describeFrame(frame, report, pkg) {
 export function functionTimes(report, pkg) {
     const rows = new Map();   // key -> row
 
-    /**
-     * The row of a frame, made on first sight.
-     */
-    const rowOf = frame => {
-        const { key, name, where } = describeFrame(frame, report, pkg);
-        if (!rows.has(key)) {
-            rows.set(key, { name, where, self: 0, total: 0 });
-        }
-
-        return { key, row: rows.get(key) };
-    };
-
     for (const stack of report.stacks) {
         // self: the innermost frame
         if (stack.frames.length > 0) {
-            rowOf(stack.frames[0]).row.self += stack.count;
+            rowOf(rows, stack.frames[0], report, pkg).row.self += stack.count;
         }
 
         // total: each function once per stack
         const counted = new Set();
 
         for (const frame of stack.frames) {
-            const { key, row } = rowOf(frame);
+            const { key, row } = rowOf(rows, frame, report, pkg);
             if (!counted.has(key)) {
                 counted.add(key);
                 row.total += stack.count;
@@ -101,7 +131,22 @@ export function functionTimes(report, pkg) {
     }
 
     // by self time, then by total time
-    return [...rows.values()].sort((a, b) => b.self - a.self || b.total - a.total);
+    const sorted = Array.from(rows.values());
+    sorted.sort(compareRows);
+    return sorted;
+}
+
+/**
+ * 'count' samples as a share of 'all', in percent with one decimal ("12.5 %").
+ */
+function shareText(count, all) {
+    // no sample at all: nothing to divide by
+    if (all === 0) {
+        return "0.0 %";
+    }
+
+    const percent = (count * 100) / all;
+    return `${percent.toFixed(1)} %`;
 }
 
 /**
@@ -109,17 +154,22 @@ export function functionTimes(report, pkg) {
  * functions, shares of all the samples (working and idle).
  */
 export function profileText(report, pkg, top = 20) {
+    // every sample, working or idle: what the shares are of
     const all = report.samples + report.idle;
-    const share = count => (all === 0 ? "0.0 %" : `${((count * 100) / all).toFixed(1)} %`);
     const lines = [];
 
     // the summary
     const seconds = (report.durationMs / 1000).toFixed(1);
-    lines.push(`JS thread ${share(report.samples)} busy over ${seconds} s (${all} samples every ${report.intervalMs} ms, idle ${share(report.idle)})`);
+    const busy = shareText(report.samples, all);
+    const idle = shareText(report.idle, all);
+    lines.push(`JS thread ${busy} busy over ${seconds} s (${all} samples every ${report.intervalMs} ms, idle ${idle})`);
+
+    // samples the device could not keep
     if (report.overflow > 0) {
         lines.push(`(${report.overflow} samples whose stack did not fit in the table of the device: not counted below)`);
     }
 
+    // no debug files: the functions are only numbers
     if (pkg === undefined) {
         lines.push("(no debug files of the package the device runs: functions by number; build it in this project)");
     }
@@ -128,7 +178,9 @@ export function profileText(report, pkg, top = 20) {
     lines.push("   self    total  function");
 
     for (const row of functionTimes(report, pkg).slice(0, top)) {
-        lines.push(`${share(row.self).padStart(7)}  ${share(row.total).padStart(7)}  ${row.name}  ${row.where}`);
+        const self = shareText(row.self, all).padStart(7);
+        const total = shareText(row.total, all).padStart(7);
+        lines.push(`${self}  ${total}  ${row.name}  ${row.where}`);
     }
 
     return lines.join("\n");

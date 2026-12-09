@@ -1,4 +1,3 @@
-
 /*          _
  *  __ _   (_)  ___ __ __    qjsx - JavaScript for devices
  * / _` |  | | (_-< \ \ /    Author: Etienne Cochard + Opus 5.5
@@ -11,21 +10,30 @@
 // js-debug asks for /json/version or /json/list over HTTP, then opens a
 // WebSocket and speaks JSON messages on it.
 //
-//   const server = startServer({ host: "127.0.0.1", port: 9339,
-//       routes: path => (path === "/json/version" ? { Browser: "qjsx" } : undefined),
-//       acceptsSocket: path => path === "/qjsx",
+//   const server = startServer({
+//       host: "127.0.0.1",
+//       port: 9339,
+//       routes: path => {
+//           return path === "/json/version" ? { Browser: "qjsx" } : undefined;
+//       },
+//       acceptsSocket: path => {
+//           return path === "/qjsx";
+//       },
 //       onSocket: socket => {
-//           socket.onMessage(text => socket.send(text));   // echo
-//           socket.onClose(() => ...);
+//           socket.onMessage(text => {
+//               socket.send(text);   // echo
+//           });
 //       },
 //   });
-//   server.port(); server.close();
 //
 // Only what a debugger needs: GET requests answered with JSON, text messages
 // (fragmented or not), ping / pong, close. No extensions, no TLS. connect()
 // is the client side, for the tests.
 import { listen, connect as netConnect } from "sys/net";
-import { sha1 } from "sys/crypto";
+import { sha1, randomBytes } from "sys/crypto";
+import { concatBytes } from "qjsx:util";
+
+// ### Constants ###############################################################
 
 // Added to the key of the client to make Sec-WebSocket-Accept (RFC 6455 1.3).
 const HANDSHAKE_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -33,12 +41,16 @@ const HANDSHAKE_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 // Frame opcodes (RFC 6455 5.2).
 export const OPCODE = { CONTINUATION: 0x0, TEXT: 0x1, BINARY: 0x2, CLOSE: 0x8, PING: 0x9, PONG: 0xa };
 
-// Largest HTTP request head and largest message accepted (bytes).
-const MAX_REQUEST_HEAD = 16 * 1024;
-const MAX_MESSAGE = 64 * 1024 * 1024;
+const MAX_REQUEST_HEAD = 16 * 1024;        // bytes of the largest HTTP request head accepted
+const MAX_MESSAGE = 64 * 1024 * 1024;      // bytes of the largest frame accepted
 
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+const LINE_END = "\r\n";                   // ends a line of an HTTP head
+const HEAD_END = "\r\n\r\n";               // ends an HTTP head (a blank line)
+
+const encoder = new TextEncoder();         // text -> UTF-8 bytes
+const decoder = new TextDecoder();         // UTF-8 bytes -> text
+
+// #############################################################################
 
 // ### Handshake ###############################################################
 
@@ -55,22 +67,25 @@ export function acceptKey(key) {
  */
 export function parseRequestHead(text) {
     // the request line: method, path, version
-    const lines = text.split("\r\n");
+    const lines = text.split(LINE_END);
     const requestLine = /^([A-Z]+) (\S+) HTTP\/1\.[01]$/.exec(lines[0]);
     if (requestLine === null) {
         return null;
     }
 
-    // the headers, "name: value"; lines without a name are skipped
+    // the headers, "name: value"
     const headers = new Map();
 
     for (const line of lines.slice(1)) {
+        // a line without a name: skipped
         const colon = line.indexOf(":");
         if (colon <= 0) {
             continue;
         }
 
-        headers.set(line.slice(0, colon).trim().toLowerCase(), line.slice(colon + 1).trim());
+        const name = line.slice(0, colon).trim().toLowerCase();
+        const value = line.slice(colon + 1).trim();
+        headers.set(name, value);
     }
 
     return { method: requestLine[1], path: requestLine[2], headers };
@@ -111,38 +126,39 @@ export function encodeFrame(opcode, payload, mask) {
         view.setUint32(6, length >>> 0);
     }
 
-    // the payload, masked or not
+    // the payload as it is, without mask
     const payloadStart = 2 + extended + maskSize;
     if (mask === undefined) {
         frame.set(payload, payloadStart);
         return frame;
     }
 
+    // else the mask, then the payload masked by it
     frame.set(mask, 2 + extended);
 
     for (let i = 0; i < length; i++) {
-        frame[payloadStart + i] = payload[i] ^ mask[i & 3];
+        frame[payloadStart + i] = payload[i] ^ mask[i % 4];
     }
 
     return frame;
 }
 
 /**
- * Cuts a stream of bytes into frames: feed() the bytes as they come,
- * onFrame({ fin, opcode, payload }) is called for each complete frame (the
- * payload unmasked). Throws on a frame larger than MAX_MESSAGE.
+ * Cuts a stream of bytes into frames: feed() the bytes as they come, it
+ * returns the frames they complete. Throws on a frame larger than MAX_MESSAGE.
  */
 export class FrameParser {
     /**
-     * onFrame({ fin, opcode, payload }) receives each complete frame.
+     * A parser with nothing received yet.
      */
-    constructor(onFrame) {
-        this.onFrame = onFrame;
-        this.pending = new Uint8Array(0);
+    constructor() {
+        this.pending = new Uint8Array(0);   // start of a frame not complete yet
     }
 
     /**
-     * Gives received bytes; the end of an incomplete frame is kept for the next call.
+     * Gives received bytes; returns the frames they complete, in order:
+     * [{ fin, opcode, payload }] (the payload unmasked). The end of an
+     * incomplete frame is kept for the next call.
      */
     feed(bytes) {
         // append to what is left of the previous calls
@@ -151,20 +167,23 @@ export class FrameParser {
         joined.set(bytes, this.pending.length);
 
         // take every complete frame
+        const frames = [];
         let position = 0;
 
         for (;;) {
+            // the rest is not a whole frame: wait for more bytes
             const frame = readFrame(joined, position);
             if (frame === null) {
                 break;
             }
 
             position = frame.end;
-            this.onFrame({ fin: frame.fin, opcode: frame.opcode, payload: frame.payload });
+            frames.push({ fin: frame.fin, opcode: frame.opcode, payload: frame.payload });
         }
 
         // keep the start of the next frame
         this.pending = joined.slice(position);
+        return frames;
     }
 }
 
@@ -173,6 +192,7 @@ export class FrameParser {
  * { fin, opcode, payload, end }.
  */
 function readFrame(bytes, start) {
+    // not even its first two bytes yet
     if (bytes.length - start < 2) {
         return null;
     }
@@ -184,7 +204,7 @@ function readFrame(bytes, start) {
     let length = bytes[start + 1] & 0x7f;
     let position = start + 2;
 
-    // the extended length
+    // the extended length, when its bytes are there
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     if (length === 126) {
         if (bytes.length - position < 2) {
@@ -202,11 +222,12 @@ function readFrame(bytes, start) {
         position += 8;
     }
 
+    // a frame too large is refused before it is received
     if (length > MAX_MESSAGE) {
         throw new Error(`websocket: frame of ${length} bytes, too large`);
     }
 
-    // the mask, then the payload
+    // the mask, then the payload, when they are all there
     const maskSize = masked ? 4 : 0;
     if (bytes.length - position < maskSize + length) {
         return null;
@@ -215,9 +236,11 @@ function readFrame(bytes, start) {
     const mask = bytes.slice(position, position + maskSize);
     position += maskSize;
     const payload = bytes.slice(position, position + length);
+
+    // the payload unmasked
     if (masked) {
         for (let i = 0; i < length; i++) {
-            payload[i] ^= mask[i & 3];
+            payload[i] ^= mask[i % 4];
         }
     }
 
@@ -229,8 +252,8 @@ function readFrame(bytes, start) {
 /**
  * One WebSocket over a net connection, either side ('masking': true on the
  * client side, which masks what it sends).
- *   socket.onMessage(text => ...)   a whole text message (fragments joined)
- *   socket.onClose(() => ...)
+ *   socket.onMessage(text => { ... })   a whole text message (fragments joined)
+ *   socket.onClose(() => { ... })
  *   socket.send(text)
  *   socket.close()
  */
@@ -239,18 +262,23 @@ export class WebSocket {
      * Takes the connection over (its data and close handlers).
      */
     constructor(connection, { masking = false } = {}) {
-        this.connection = connection;
-        this.masking = masking;
-        this.messageHandler = undefined;
-        this.closeHandler = undefined;
-        this.waiting = [];          // messages received before onMessage(), in order
-        this.fragments = [];        // payloads of a message not finished yet
-        this.closed = false;
-        this.broken = false;        // a write failed: closing, nothing more is sent
-        this.parser = new FrameParser(frame => this.onFrame(frame));
+        this.connection = connection;       // the net connection
+        this.masking = masking;             // true: the frames sent are masked (client side)
+        this.messageHandler = undefined;    // onMessage()'s handler; undefined: none yet
+        this.closeHandler = undefined;      // onClose()'s handler; undefined: none
+        this.waiting = [];                  // messages received before onMessage(), in order
+        this.fragments = [];                // payloads of a message not finished yet
+        this.closed = false;                // true once the connection closed
+        this.broken = false;                // a write failed: closing, nothing more is sent
+        this.parser = new FrameParser();    // the bytes received, cut into frames
 
-        connection.onData(bytes => this.onData(bytes));
-        connection.onClose(() => this.onConnectionClosed());
+        connection.onData(bytes => {
+            this.onData(bytes);
+        });
+
+        connection.onClose(() => {
+            this.onConnectionClosed();
+        });
     }
 
     /**
@@ -259,6 +287,7 @@ export class WebSocket {
      * packet as its answer).
      */
     onMessage(handler) {
+        // the handler, then the messages that waited for it
         this.messageHandler = handler;
         const waiting = this.waiting;
         this.waiting = [];
@@ -286,6 +315,7 @@ export class WebSocket {
      * Sends a close frame, then closes the connection.
      */
     close() {
+        // closed already: nothing to send
         if (this.closed) {
             return;
         }
@@ -301,13 +331,14 @@ export class WebSocket {
      * connection reports it. So sending never throws.
      */
     sendFrame(opcode, payload) {
+        // closed, broken, or the connection gone: nothing is sent
         const cannotSend = this.closed || this.broken || !this.connection.isOpen();
         if (cannotSend) {
             return;
         }
 
         // write the frame; a failure closes the connection
-        const mask = this.masking ? randomMask() : undefined;
+        const mask = this.masking ? randomBytes(4) : undefined;
         try {
             this.connection.write(encodeFrame(opcode, payload, mask));
         } catch {
@@ -320,11 +351,20 @@ export class WebSocket {
      * Bytes received on the connection.
      */
     onData(bytes) {
+        // cut into frames; a frame too large: the peer is not a debugger we
+        // can serve
+        let frames;
         try {
-            this.parser.feed(bytes);
-        } catch (error) {
-            // a frame too large: the peer is not a debugger we can serve
+            frames = this.parser.feed(bytes);
+        } catch {
             this.connection.close();
+            return;
+        }
+
+        // each frame to its handler, outside the try: an exception of a
+        // handler is a bug, it goes to the loop like any other
+        for (const frame of frames) {
+            this.onFrame(frame);
         }
     }
 
@@ -336,10 +376,11 @@ export class WebSocket {
             case OPCODE.TEXT:
             case OPCODE.BINARY:
             case OPCODE.CONTINUATION: {
-                // a piece of a message; the last one gives the whole message
+                // a piece of a message; the last one gives the whole message,
+                // to the handler or kept until there is one
                 this.fragments.push(payload);
                 if (fin) {
-                    const text = decoder.decode(joinBytes(this.fragments));
+                    const text = decoder.decode(concatBytes(this.fragments));
                     this.fragments = [];
                     if (this.messageHandler !== undefined) {
                         this.messageHandler(text);
@@ -351,6 +392,7 @@ export class WebSocket {
                 break;
             }
             case OPCODE.PING: {
+                // answered by a pong with the same payload
                 this.sendFrame(OPCODE.PONG, payload);
                 break;
             }
@@ -371,6 +413,7 @@ export class WebSocket {
      * The connection closed: the close handler is called, once.
      */
     onConnectionClosed() {
+        // told already
         if (this.closed) {
             return;
         }
@@ -378,36 +421,6 @@ export class WebSocket {
         this.closed = true;
         this.closeHandler?.();
     }
-}
-
-/**
- * The byte arrays 'parts' joined into one.
- */
-function joinBytes(parts) {
-    const size = parts.reduce((total, part) => total + part.length, 0);
-    const joined = new Uint8Array(size);
-    let offset = 0;
-
-    for (const part of parts) {
-        joined.set(part, offset);
-        offset += part.length;
-    }
-
-    return joined;
-}
-
-/**
- * A mask for a client frame: RFC 6455 wants it unpredictable for proxies;
- * Math.random is enough between a debugger and its local tool.
- */
-function randomMask() {
-    const mask = new Uint8Array(4);
-
-    for (let i = 0; i < 4; i++) {
-        mask[i] = Math.floor(Math.random() * 256);
-    }
-
-    return mask;
 }
 
 // ### Server ##################################################################
@@ -427,18 +440,31 @@ function randomMask() {
  *                   is not (x4js asks for "messaging")
  * Returns { port(), close() }.
  */
-export function startServer({ host = "127.0.0.1", port, routes, pages = () => undefined, acceptsSocket, onSocket,
-                             protocols = [] }) {
-    // listen; each connection is served on its own
+export function startServer({ host = "127.0.0.1", port, routes, pages = noPage, acceptsSocket, onSocket, protocols = [] }) {
+    // what each connection gets
     const handlers = { routes, pages, acceptsSocket, onSocket, protocols };
+
+    // listen; each connection is served on its own
     const server = listen({ host, port }, connection => {
         serveConnection(connection, handlers);
     });
 
+    // what the caller may do with it
     return {
-        port: () => server.port(),
-        close: () => server.close(),
+        port: () => {
+            return server.port();
+        },
+        close: () => {
+            return server.close();
+        },
     };
+}
+
+/**
+ * The 'pages' of a server that serves no page: every GET goes to 'routes'.
+ */
+function noPage() {
+    return undefined;
 }
 
 /**
@@ -446,17 +472,19 @@ export function startServer({ host = "127.0.0.1", port, routes, pages = () => un
  * JSON or upgrades it to a WebSocket.
  */
 function serveConnection(connection, handlers) {
-    let received = "";
-    let answered = false;
+    let received = "";       // the head received so far
+    let answered = false;    // true once the request is answered
 
     connection.onData(bytes => {
+        // answered: what follows is not ours (a WebSocket took it, or closing)
         if (answered) {
             return;
         }
 
-        // wait for the whole head (a debugger sends GET requests: no body)
+        // wait for the whole head (a debugger sends GET requests: no body);
+        // a head too large is not a debugger's: the connection is closed
         received += decoder.decode(bytes);
-        const headEnd = received.indexOf("\r\n\r\n");
+        const headEnd = received.indexOf(HEAD_END);
         if (headEnd < 0) {
             if (received.length > MAX_REQUEST_HEAD) {
                 answered = true;
@@ -474,6 +502,23 @@ function serveConnection(connection, handlers) {
 
     // nothing to do at the close: the answer closes the connection itself
     connection.onClose(() => {});
+}
+
+/**
+ * The first subprotocol that 'asked' (the value of Sec-WebSocket-Protocol,
+ * names separated by ',') names and that the server speaks; undefined: none.
+ */
+function chosenProtocol(asked, protocols) {
+    for (const name of (asked ?? "").split(",")) {
+        // one the server speaks: the first one wins
+        const trimmed = name.trim();
+        if (protocols.includes(trimmed)) {
+            return trimmed;
+        }
+    }
+
+    // none
+    return undefined;
 }
 
 /**
@@ -499,8 +544,7 @@ function answerRequest(connection, request, { routes, pages, acceptsSocket, onSo
         }
 
         // the subprotocol: the first one asked that the server speaks
-        const asked = (request.headers.get("sec-websocket-protocol") ?? "").split(",").map(name => name.trim());
-        const protocol = asked.find(name => protocols.includes(name));
+        const protocol = chosenProtocol(request.headers.get("sec-websocket-protocol"), protocols);
 
         // the answer of the handshake
         const head = [
@@ -509,12 +553,14 @@ function answerRequest(connection, request, { routes, pages, acceptsSocket, onSo
             "Connection: Upgrade",
             `Sec-WebSocket-Accept: ${acceptKey(key)}`,
         ];
+
         if (protocol !== undefined) {
             head.push(`Sec-WebSocket-Protocol: ${protocol}`);
         }
 
+        // the blank line that ends the head
         head.push("", "");
-        connection.write(head.join("\r\n"));
+        connection.write(head.join(LINE_END));
         onSocket(new WebSocket(connection));
         return;
     }
@@ -527,7 +573,7 @@ function answerRequest(connection, request, { routes, pages, acceptsSocket, onSo
         return;
     }
 
-    // a JSON route
+    // a JSON route, or nothing
     const answer = routes(path);
     if (answer === undefined) {
         writeResponse(connection, "404 Not Found", "text/plain", "not found\n");
@@ -543,14 +589,19 @@ function answerRequest(connection, request, { routes, pages, acceptsSocket, onSo
  */
 function writeResponse(connection, status, contentType, body) {
     const bodyBytes = typeof body === "string" ? encoder.encode(body) : body;
+
+    // the head, ended by a blank line
     const head = [
         `HTTP/1.1 ${status}`,
         `Content-Type: ${contentType}`,
         `Content-Length: ${bodyBytes.length}`,
         "Connection: close",
-        "", "",
-    ].join("\r\n");
-    connection.write(head);
+        "",
+        "",
+    ];
+
+    // then the body, and the end
+    connection.write(head.join(LINE_END));
     connection.write(bodyBytes);
     connection.close();
 }
@@ -566,33 +617,36 @@ function writeResponse(connection, status, contentType, body) {
 export async function connect({ host = "127.0.0.1", port, path, protocol }) {
     // the connection, and a random key of 16 bytes in base64 (RFC 6455 4.1)
     const connection = await netConnect({ host, port });
-    const key = new Uint8Array(16).map(() => Math.floor(Math.random() * 256)).toBase64();
+    const key = randomBytes(16).toBase64();
 
     return new Promise((resolve, reject) => {
         let received = new Uint8Array(0);
 
         connection.onData(bytes => {
             // wait for the end of the head of the answer
-            received = joinBytes([received, bytes]);
+            received = concatBytes([received, bytes]);
             const text = decoder.decode(received);
-            const headEnd = text.indexOf("\r\n\r\n");
+            const headEnd = text.indexOf(HEAD_END);
             if (headEnd < 0) {
                 return;
             }
 
-            // the answer must accept our key
+            // the answer must accept our key, and our subprotocol if any
             const head = text.slice(0, headEnd);
             const keyAccepted = head.startsWith("HTTP/1.1 101") && head.includes(`Sec-WebSocket-Accept: ${acceptKey(key)}`);
             const protocolAccepted = protocol === undefined || head.includes(`Sec-WebSocket-Protocol: ${protocol}`);
             if (!keyAccepted || !protocolAccepted) {
+                const statusLine = head.split(LINE_END)[0];
                 connection.close();
-                reject(new Error(`websocket: upgrade refused: ${head.split("\r\n")[0]}`));
+                reject(new Error(`websocket: upgrade refused: ${statusLine}`));
                 return;
             }
 
-            // the socket takes the connection over, with the bytes after the head
+            // the socket takes the connection over, with the bytes after the
+            // head (counted in UTF-8 bytes, not in characters)
             const socket = new WebSocket(connection, { masking: true });
-            const rest = received.slice(encoder.encode(text.slice(0, headEnd + 4)).length);
+            const headBytes = encoder.encode(text.slice(0, headEnd + HEAD_END.length)).length;
+            const rest = received.slice(headBytes);
             if (rest.length > 0) {
                 socket.onData(rest);
             }
@@ -609,11 +663,13 @@ export async function connect({ host = "127.0.0.1", port, path, protocol }) {
             `Sec-WebSocket-Key: ${key}`,
             "Sec-WebSocket-Version: 13",
         ];
+
         if (protocol !== undefined) {
             request.push(`Sec-WebSocket-Protocol: ${protocol}`);
         }
 
+        // the blank line that ends the head
         request.push("", "");
-        connection.write(request.join("\r\n"));
+        connection.write(request.join(LINE_END));
     });
 }

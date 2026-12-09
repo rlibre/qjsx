@@ -207,7 +207,7 @@ Only the Canvas is drawn again, not the rest of the screen. A curve goes in one
 ## A component of your own
 
 A component of the program is a subclass of `Component` (or of another component). It
-draws itself in `draw(ctx)`, tells the size of its content in `_measureContent()`, and
+draws itself in `draw(ctx)`, tells the size of its content in `measureContent()`, and
 reacts to the finger with `onPointerDown` (return `true` to take the finger),
 `onPointerMove`, `onPointerUp` and `onPointerCancel`:
 
@@ -230,7 +230,7 @@ class Gauge extends Component {
         ctx.display.arc(x + (width >> 1), y + (height >> 1), radius, -135, -135 + 270 * this.#value, 10, style.color);
     }
 
-    _measureContent() {
+    measureContent() {
         return { width: 120, height: 120 };
     }
 }

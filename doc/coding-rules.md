@@ -6,7 +6,7 @@ coding assistant: this file can be copied into the project and referenced from i
 `CLAUDE.md`.
 
 They are written for C and C++ and apply to JavaScript and TypeScript wherever they make
-sense: writing (one idea per line, named conditions, no duplication, no nested ternary),
+sense: writing (human code, one idea per line, named conditions, no duplication, no nested ternary),
 braces and blank lines, a `/** */` comment block on every function and method, the flow as
 pseudo-code in the body, section separators, naming. What only exists in C / C++ (casts,
 references, headers, allocations, the stack) does not concern JS and TS.
@@ -47,11 +47,60 @@ Contents:
 
 - **A condition that has a meaning gets a name**: `bool isDot = ...;` then `if (isDot)`. Avoid
   the inline condition that has to be decoded.
-- **No trick without a comment.** A bit computation, an unusual conversion or a behavior that
-  depends on a detail of the library is explained on the line above.
-- **No duplication.** A piece of code written twice becomes a function.
+- **Human code, never clever.** Write the code the way a person would write it, and as it
+  reads at a glance: plain statements, not a loop, a table, a spread or a chain of calls
+  that hides what is done. Three obvious lines are better than one smart line the reader
+  has to decode. A rule of the user, very important.
+
+  ```js
+  // no: the reader must guess that 16, 8 and 0 are red, green and blue; and the
+  // literal array is made again at each call
+  for (const shift of [16, 8, 0]) {
+      const from = (a >> shift) & 0xff;
+      const to = (b >> shift) & 0xff;
+      mixed |= Math.round(from + (to - from) * amount) << shift;
+  }
+
+  // yes: each channel by its name
+  const red = mixChannel((a >> 16) & 0xff, (b >> 16) & 0xff, amount);
+  const green = mixChannel((a >> 8) & 0xff, (b >> 8) & 0xff, amount);
+  const blue = mixChannel(a & 0xff, b & 0xff, amount);
+  return (red << 16) | (green << 8) | blue;
+  ```
+
+  ```js
+  // no: five pages spread among the children, four hidden by hand; it works only
+  // because a hidden child is not laid out
+  const page = new VBox({ children: [header, ...contents, tabBar] });
+  for (let i = 1; i < contents.length; i++) {
+      contents[i].hidden = true;
+  }
+
+  // yes: a component that says what it does (one page shown at a time)
+  const tabs = new Tabs({ tabs: [{ title: "Temp.", content: () => temperaturePage() }, ...] });
+  ```
+
+- **No trick without a comment.** When a trick cannot be avoided (a bit computation the
+  hardware imposes, an unusual conversion, a behavior that depends on a detail of the
+  library), it is explained on the line above.
+- **No duplication.** A piece of code written twice becomes a function. The same short line
+  written for each of a few named things (red, green, blue) is not duplication: it is the
+  human way of writing it.
 - **No nested ternary operator.** A simple ternary is accepted. As soon as it contains a call
   with side effects, or takes more than one line, write an `if`.
+- **No bit operator for arithmetic (JS, TS; a rule of the user).** `x >> 1` is a half and
+  `x | 0` cuts the fraction, but most developers do not read them so: write `x / 2`,
+  `Math.floor(x)`, `Math.trunc(x)`. Bit operators stay where bits are meant (the channels
+  of a color, the flags of a register, a binary operation of a calculator).
+- **A value whose meaning is a convention says it (a rule of the user).** A bare `true`,
+  `false`, `0` or `-1` that means something by a convention elsewhere (what a callback
+  answers, a code) gets a short comment: `// finger taken` above `return true;`. A
+  comment, not a new constant: no over-engineering.
+- **Global constants and variables are gathered (a rule of the user).** At the top of the
+  file, after the includes or imports: a section of the constants, grouped by subject, then
+  a section of the variables of the module (its state). Not one here and there before the
+  code that uses it. What cannot move (an object built from another one, an instance of a
+  class declared later) stays where it is made.
 
 ## 2. Layout
 
@@ -82,6 +131,40 @@ Contents:
   int size() const {
       return _size;
   }
+  ```
+
+- **Arrow functions too (JS, TS; a rule of the user).** No arrow function has its body on
+  its line, a callback given as an option included: always `=> {`, then the body on its
+  own lines. A local function that has a name becomes a `function` of the module with its
+  `/** */` block; what it used from the function around it is passed as parameters (no
+  local function at all). A `map`, `filter` or `reduce` whose body computes something
+  becomes a loop: it is what a person would write.
+
+  ```js
+  // no
+  onInput: value => lcd.backlight(value / 100),
+  const peek = () => tokens[at];
+  const mean = readings.reduce((sum, reading) => sum + reading, 0) / readings.length;
+
+  // yes
+  onInput: value => {
+      lcd.backlight(value / 100);
+  },
+
+  /**
+   * The next token, left in place; undefined at the end.
+   */
+  function peek() {
+      return tokens[at];
+  }
+
+  let total = 0;
+
+  for (const reading of readings) {
+      total += reading;
+  }
+
+  const mean = total / readings.length;
   ```
 
 - **Every `case` of a `switch` has its block between braces**, with the `break` inside, and
@@ -115,6 +198,25 @@ loop, close… A blank line separates two groups.
 - **A blank line follows a closed block** (`}`), `} while (...);` included, unless what follows
   is `}`, `else` or `catch`.
 - **A blank line precedes a loop** that follows other statements.
+- **A statement written on several lines is a group of its own** (a rule of the user): a
+  declaration whose initializer is an object, an array or a call spread over lines, a call
+  whose arguments are. A blank line before it and after it, and its own comment.
+
+  ```js
+  // -: a degree less
+  const minus = new Button({
+      icon: "minus",
+      onClick: () => {
+          changePeriod(index, -1);
+      },
+  });
+
+  // +: a degree more
+  const plus = new Button({
+      ...
+  });
+  ```
+
 - **Never two blank lines in a row.**
 
 ```c
@@ -226,6 +328,9 @@ does it.
 void Agent::handleHello(int64_t id, const Fields *fields) {
 ```
 
+The block is always on its own lines, even for one short sentence: never
+`/** HELLO: opens the session. */` on one line (a rule of the user).
+
 In a header, add what the caller must know: who owns the returned memory, which thread may
 call the function, what the return value is on error.
 
@@ -275,6 +380,21 @@ void Agent::onMessage(void *opaque, const uint8_t *message, size_t size) {
 - **A comment above every group**, even when it seems obvious: read in sequence, they must
   tell the whole function, with no gap.
 - **A small function without steps** only needs its header block.
+- **Every exit says why (a rule of the user).** A `return` before the end of a function, a
+  `continue` or a `break`, has a comment that says in what case the function stops there
+  and what it gives: the reader must not have to guess why it leaves.
+
+  ```js
+  // every target done: nothing left to draw over the background
+  if (this.#index >= CALIBRATION_TARGETS.length) {
+      return;
+  }
+  ```
+
+- **A comment speaks of the code it is above, not of its callers (a rule of the user).**
+  It says the condition or the case itself ("every target done"), not who sets it or who
+  calls ("#finish() called ui.pop()", "filled by showSchedule()"): such a comment turns
+  false as soon as the other function changes.
 
 ### Members of structs and classes
 
@@ -296,7 +416,8 @@ struct Timer {
 
 To split a long file into parts, use a line of hash signs, more visible than a line of
 dashes. It carries the title of the part, or it stands alone as a plain separator. It is
-filled up to column 80. A `/** */` block is not used: it is reserved for functions.
+filled up to column 80 (in JS, anything from 80 to 85 is accepted: no pass just to
+fix the length). A `/** */` block is not used: it is reserved for functions.
 
 ```c
 // ### Sending ##################################################################
@@ -415,11 +536,11 @@ characters and comments in source order.
 
 | Topic | Rule |
 |---|---|
-| Principle | readability and maintainability first; one idea per line; named steps; no duplication |
+| Principle | readability and maintainability first; human code, never clever; one idea per line; named steps; no duplication; a convention value commented; no bit trick for arithmetic; global constants and variables gathered at the top |
 | Braces | on the line of the signature; always present; never code on one line; every `case` between braces, indented under its `switch` |
-| Blank lines | one group per step; after a closed block; before a loop; never two in a row |
+| Blank lines | one group per step; after a closed block; before a loop; around a statement on several lines; never two in a row |
 | Headers | names of the members and methods aligned in one column |
-| Comments | short `/** */` (the what) on every function; the flow as pseudo-code in the body |
+| Comments | short `/** */` (the what) on every function, on its own lines; the flow as pseudo-code in the body; every early exit says why; never about the callers |
 | Parameters | no references; input by value or `const T *`; output through `T *out` |
 | Casts | `(T)x`; `((T *)p)->m` when a member follows |
 | Naming | private members `_name`; booleans as a question; explicit names |

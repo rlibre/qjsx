@@ -10,7 +10,7 @@
 import * as fs from "sys/fs";
 import path from "stdlib/path";
 import { join, dirname, basename, extname, relative, normalize, isAbsolute, resolve } from "stdlib/path";
-import { sha256 } from "sys/crypto";
+import { sha256, crc32, crc16ccitt } from "sys/crypto";
 import { check, equal, throws, report } from "./assert.js";
 
 // --- process
@@ -84,6 +84,22 @@ equal(hex(sha256("")), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b
 equal(hex(sha256("abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "sha256('abc')");
 const long = "a".repeat(1000);
 equal(hex(sha256(long)), hex(sha256(new TextEncoder().encode(long))), "string and bytes give the same hash");
+
+// --- CRC: check values, a previous result goes on, a string is its UTF-8
+equal(crc32("123456789"), 0xcbf43926, "crc32 check value");
+equal(crc32("6789", crc32("12345")), 0xcbf43926, "crc32 goes on from a previous result");
+equal(crc32(""), 0, "crc32 of nothing");
+equal(crc32("é"), crc32(new Uint8Array([0xc3, 0xa9])), "crc32 of a string: its UTF-8 bytes");
+equal(crc16ccitt("123456789"), 0x29b1, "crc16ccitt check value");
+equal(crc16ccitt("6789", crc16ccitt("12345")), 0x29b1, "crc16ccitt goes on from a previous result");
+equal(crc16ccitt(""), 0xffff, "crc16ccitt of nothing: its initial value");
+let crcError = "";
+try {
+    crc32("x", -1);
+} catch (error) {
+    crcError = error.name;
+}
+equal(crcError, "RangeError", "crc32: a previous value out of range");
 
 // --- timers and promises
 const order = [];

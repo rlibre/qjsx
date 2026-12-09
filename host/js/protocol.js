@@ -19,11 +19,16 @@
 // without being executed twice (lost answer on a serial link).
 import { encode, decode } from "qjsx:cbor";
 
-export const PROTOCOL_VERSION = 1;
+// ### Constants ###############################################################
+
+export const PROTOCOL_VERSION = 1;          // sent in HELLO; the agent refuses another one
 export const DEFAULT_MAX_MESSAGE = 65536;   // a device that does not say (HELLO MAX_MESSAGE)
 export const MIN_MAX_MESSAGE = 4096;        // smallest maximum a device may choose
-export const UPLOAD_CHUNK = 2048;
+export const UPLOAD_CHUNK = 2048;           // bytes of a package or a file sent by one *_CHUNK request
+export const FILE_CHUNK = 2048;             // largest piece of a file read by one FILE_READ (common/agent/protocol.h)
 
+// The kinds of messages: requests (with what they send -> what they answer),
+// answers and events.
 export const KIND = {
     RESPONSE: 1,
     ERROR: 2,
@@ -104,9 +109,7 @@ export const KIND = {
                           //   frame = index in MODULES << 16 | function number (0xFFFF: unknown module)
 };
 
-// Largest piece of a file read by one FILE_READ (common/agent/protocol.h).
-export const FILE_CHUNK = 2048;
-
+// The integer keys of the payloads.
 export const KEY = {
     PROTOCOL: 1,
     TOKEN: 2,
@@ -149,8 +152,8 @@ export const KEY = {
     STEP: 39,
     BYTECODE: 40,       // version of the bytecode of a package (the engine only reads its own)
     UNCAUGHT: 41,       // PAUSED on an exception: true if no handler will catch it (prediction)
-    VERSION: 43,        // HELLO answer: qjsx version of the firmware (older firmware: absent)
     NATIVES: 42,        // HELLO answer: names of the native modules of the firmware (older firmware: absent)
+    VERSION: 43,        // HELLO answer: qjsx version of the firmware (older firmware: absent)
     VOLATILE: 44,       // UPLOAD_BEGIN: the package goes to RAM (lost at restart); INFO answer: the package is in RAM
     PATH: 45,           // FILE_*: a path in the data folder
     ENTRIES: 46,        // FILE_LIST answer
@@ -178,15 +181,13 @@ export const KEY = {
     NEXT: 68,           // their answer: the item to ask from next (absent: all sent)
 };
 
-export const STREAM = { STDOUT: 1, STDERR: 2 };
-
-export const STEP_KIND = { INTO: 1, OVER: 2, OUT: 3 };
-export const STOP_KIND = { BREAKPOINTS: 1, STATEMENTS: 2 };
-export const EXCEPTION_MODE = { NONE: 0, UNCAUGHT: 1, ALL: 2 };
-export const SLOT_KIND = { ARGUMENT: 1, LOCAL: 2, CLOSURE: 3 };
-// Handle groups, like CDP object groups: PAUSE is released on resume.
-export const GROUP = { PAUSE: 1, CONSOLE: 2, PERSISTENT: 3 };
-export const PAUSE_REASON = { BREAKPOINT: 1, STEP: 2, DEBUGGER: 3, EXCEPTION: 4 };
+export const STREAM = { STDOUT: 1, STDERR: 2 };                                // LOG: which output
+export const STEP_KIND = { INTO: 1, OVER: 2, OUT: 3 };                          // STEP
+export const STOP_KIND = { BREAKPOINTS: 1, STATEMENTS: 2 };                     // SET_STOPS
+export const EXCEPTION_MODE = { NONE: 0, UNCAUGHT: 1, ALL: 2 };                 // SET_EXCEPTIONS
+export const SLOT_KIND = { ARGUMENT: 1, LOCAL: 2, CLOSURE: 3 };                 // GET_SLOTS, SET_SLOT
+export const GROUP = { PAUSE: 1, CONSOLE: 2, PERSISTENT: 3 };                   // handle groups, as CDP's: PAUSE released on resume
+export const PAUSE_REASON = { BREAKPOINT: 1, STEP: 2, DEBUGGER: 3, EXCEPTION: 4 };   // PAUSED
 
 // JS values: undefined, null, booleans, numbers and strings are plain CBOR
 // values; the others are arrays starting with a tag:
@@ -215,15 +216,32 @@ export const OBJECT_KIND = {
     DATAVIEW: 14, GENERATOR: 15, ITERATOR: 16, WRAPPER: 17, WEAKREF: 18,
 };
 
+// The flags of a property in a GET_PROPERTIES answer.
 export const PROPERTY = { WRITABLE: 1, ENUMERABLE: 2, CONFIGURABLE: 4, ACCESSOR: 8 };
+
+// #############################################################################
+
+/**
+ * Bytes taken in DATA of SET_STOPS by the stops of one function ({ number,
+ * offsets }): 6 bytes of header, 4 per offset.
+ */
+export function stopsSize(entry) {
+    return 6 + entry.offsets.length * 4;
+}
 
 /**
  * DATA of SET_STOPS: [{ number, offsets: [pc...] }] -> bytes
  * (for each function: u16 number, u32 count, count x u32 offsets, big endian).
  */
 export function encodeStops(functions) {
-    // 6 bytes of header per function, 4 per offset
-    const size = functions.reduce((total, entry) => total + 6 + entry.offsets.length * 4, 0);
+    // the size of every entry
+    let size = 0;
+
+    for (const entry of functions) {
+        size += stopsSize(entry);
+    }
+
+    // each entry, one after the other
     const bytes = new Uint8Array(size);
     const view = new DataView(bytes.buffer);
     let position = 0;
@@ -252,16 +270,16 @@ export function encodeStops(functions) {
  * when a function alone does not fit.
  */
 export function splitStops(functions, maxBytes) {
+    // the groups made, and the one being filled
     const groups = [];
     let group = [];
     let size = 0;
 
     for (const entry of functions) {
         // a function too large for one message cannot be sent at all
-        const entrySize = 6 + entry.offsets.length * 4;
+        const entrySize = stopsSize(entry);
         if (entrySize > maxBytes) {
-            throw new Error(`function ${entry.number} has ${entry.offsets.length} stops: `
-                + `more than one message of the device holds (${maxBytes} bytes)`);
+            throw new Error(`function ${entry.number} has ${entry.offsets.length} stops: more than one message of the device holds (${maxBytes} bytes)`);
         }
 
         // the current group is full: start another one
@@ -276,6 +294,7 @@ export function splitStops(functions, maxBytes) {
         size += entrySize;
     }
 
+    // the last group, empty when 'functions' is
     groups.push(group);
     return groups;
 }
@@ -298,13 +317,30 @@ export function decodeMessage(bytes) {
         throw new Error("protocol: a message must be [kind, id, payload]");
     }
 
+    // its three values, named
     const [kind, id, payload] = message;
     return { kind, id, payload };
+}
+
+/**
+ * The name under which 'table' (KIND, PAUSE_REASON, OBJECT_KIND...) holds
+ * 'value'; undefined when none does.
+ */
+export function nameOf(table, value) {
+    for (const name of Object.keys(table)) {
+        // found
+        if (table[name] === value) {
+            return name;
+        }
+    }
+
+    // no name holds that value
+    return undefined;
 }
 
 /**
  * Name of a KIND value, for messages ("kind <number>" when unknown).
  */
 export function kindName(kind) {
-    return Object.keys(KIND).find(name => KIND[name] === kind) ?? `kind ${kind}`;
+    return nameOf(KIND, kind) ?? `kind ${kind}`;
 }

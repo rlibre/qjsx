@@ -668,7 +668,7 @@ The board implements `agent::Storage` (`common/agent/agent.h`) and the pair
 
 | Method | What it must do |
 |---|---|
-| `bool beginUpload(size_t size)` | Prepare room for a package of `size` bytes. Must not touch the installed package. Return false if it cannot hold it. An unfinished previous upload has been dropped with `abortUpload()` first |
+| `UploadStart beginUpload(size_t size)` | Prepare room for a package of `size` bytes. Must not touch the installed package. Return `Ready`, or why it cannot: `DoesNotFit` (larger than its room), `InUse` (the room is still used by the running program), `Failed` (no storage, an erase failed); the agent turns each into its own message. An unfinished previous upload has been dropped with `abortUpload()` first |
 | `bool writeUpload(size_t offset, const uint8_t *data, size_t size)` | Write a chunk. Chunks come in order, without gaps (the agent checks). The tool sends 2048 bytes at a time (`UPLOAD_CHUNK`, `host/js/protocol.js`). After an error the upload stays open and the host may send the chunk again, in a new request: a request repeated with the same id gets the same error answer back, without being run again |
 | `bool finishUpload(const char *buildId)` | Make the uploaded package the installed one, with its build id. Called only when every byte has arrived and the SHA-256 matches (the agent checks both). Ends the upload, whether it succeeds or not |
 | `void abortUpload()` | Drop the upload. The installed package stays |
@@ -696,9 +696,10 @@ any flash:
 3. The **installed** package is the slot with a valid header and the highest sequence. A
    header is valid when its magic is right, its size is not zero and fits the slot, and its
    build id is terminated.
-4. `beginUpload()` takes the slot that is not installed. It refuses if the package does not
-   fit (`size > slot size - 4096`) or if that slot is the one the running program is mapped
-   from. It then erases the header sector and the room of the package, rounded up to a sector.
+4. `beginUpload()` takes the slot that is not installed. It refuses with `DoesNotFit` if the
+   package does not fit (`size > slot size - 4096`), with `InUse` if that slot is the one the
+   running program is mapped from (a package installed while the program ran), with `Failed`
+   if the storage is not there or an erase fails. It then erases the header sector and the room of the package, rounded up to a sector.
 5. `writeUpload()` writes each chunk after the header.
 6. `finishUpload()` writes the **header last**, with a sequence one above the installed one.
    Until then the slot has no valid header.
@@ -867,7 +868,8 @@ Symptoms met so far:
 | `task_wdt ... IDLE1` every 5 s while a program computes | `platform::yieldIfDue()` does not pause the JS task, or native code spins |
 | The tool gets no answer on a serial target | the baud rate is missing from the target (`@921600`) |
 | "the package holds bytecode version N, this device reads version M" | firmware and tool were not built from the same sources: rebuild the package with the matching tool, or flash a matching firmware |
-| "cannot store a package of this size" | the package is larger than a slot minus its header, or the slot it needs is the one the running program is mapped from |
+| "a package of N bytes does not fit in a package slot of this device" | the package is larger than a slot minus its header |
+| "the program still runs from the package slot this upload needs" | a package was installed while the program ran (`deploy --no-run`): stop the program or run the installed package first |
 | A new source file is not compiled, or a removed one is still asked for (ESP-IDF) | ninja kept the old file list: `reconfigure build` |
 
 ## 6. Not done yet on any device

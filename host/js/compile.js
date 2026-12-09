@@ -23,7 +23,16 @@ import { sha256 } from "sys/crypto";
 import { hex, encodeText, placeOf } from "qjsx:util";
 import { importType } from "qjsx:bytes";
 
+// ### Constants ###############################################################
+
 export const SIDECAR_FORMAT = 2;   // 2: with 'functions'
+
+// Version of the bytecode this compiler writes: an engine only reads the
+// bytecode of its own version. Recorded in the manifest of packages and
+// libraries; a device refuses a package that holds another one.
+export const BYTECODE_VERSION = bytecodeVersion;
+
+// #############################################################################
 
 /**
  * Identifies the compiler: bytecode is only valid for the engine that made it.
@@ -31,11 +40,6 @@ export const SIDECAR_FORMAT = 2;   // 2: with 'functions'
 export function compilerId() {
     return `qjsx ${qjsxVersion} / QuickJS ${quickjsVersion}`;
 }
-
-// Version of the bytecode this compiler writes: an engine only reads the
-// bytecode of its own version. Recorded in the manifest of packages and
-// libraries; a device refuses a package that holds another one.
-export const BYTECODE_VERSION = bytecodeVersion;
 
 /**
  * Text of a compile warning ({ kind, line, column } given by the compiler):
@@ -45,6 +49,21 @@ export const BYTECODE_VERSION = bytecodeVersion;
 export function warningText(warning) {
     const construct = warning.kind === "eval" ? "eval()" : "the Function constructor";
     return `${construct} needs the compiler, which a device does not have: it throws there`;
+}
+
+/**
+ * What comes before the last '/' of a module name or folder, "" when there
+ * is none ("a/b/c.js" -> "a/b", "a/b" -> "a"). Not dirname() of stdlib/path:
+ * the engine cuts at the last '/' and nothing else ("" not ".", no root).
+ */
+function parentOf(path) {
+    // no '/': nothing before it
+    const lastSlash = path.lastIndexOf("/");
+    if (lastSlash < 0) {
+        return "";
+    }
+
+    return path.slice(0, lastSlash);
 }
 
 /**
@@ -62,8 +81,7 @@ export function normalizeImport(importer, specifier) {
     }
 
     // a relative specifier: start from the folder of the importer
-    const lastSlash = importer.lastIndexOf("/");
-    let folder = lastSlash < 0 ? "" : importer.slice(0, lastSlash);
+    let folder = parentOf(importer);
     let rest = specifier;
 
     for (;;) {
@@ -74,15 +92,16 @@ export function normalizeImport(importer, specifier) {
         }
 
         // "../" removes the last element of the folder, unless there is none
-        // left or it is itself "." or ".."
+        // left or it is itself "." or ".."; anything else ends the leading
+        // "./" and "../": the rest is a name in the folder
         const lastElement = folder.slice(folder.lastIndexOf("/") + 1);
-        const canGoUp = rest.startsWith("../") && folder !== "" && lastElement !== "." && lastElement !== "..";
-        if (!canGoUp) {
+        const isUp = rest.startsWith("../");
+        const hasElement = folder !== "" && lastElement !== "." && lastElement !== "..";
+        if (!isUp || !hasElement) {
             break;
         }
 
-        const cut = folder.lastIndexOf("/");
-        folder = cut < 0 ? "" : folder.slice(0, cut);
+        folder = parentOf(folder);
         rest = rest.slice(3);
     }
 
@@ -113,9 +132,11 @@ export function compileModule(name, source) {
     const options = { module: true, strip: "all", debug: true, dynamicImport: false, outline: true };
     const { bytecode, debug, imports, warnings, outline } = compile(source, name, options);
 
-    // its identifiers and its sidecar
+    // its identifiers
     const buildId = hex(sha256(bytecode)).slice(0, 32);
     const sourceHash = hex(sha256(source));
+
+    // its sidecar
     const sidecar = {
         format: SIDECAR_FORMAT,
         path: name,
@@ -144,12 +165,14 @@ export function compileModule(name, source) {
  * "bytes" } or { type: "image" }, or when a module is imported two ways.
  */
 function importedModules(name, source, imports, outline) {
+    // the source as bytes: the positions of the outline are byte offsets
     const sourceBytes = encodeText(source);
     const requests = outline?.requests;
     const imported = new Map();
 
-    imports.forEach((specifier, index) => {
+    for (let index = 0; index < imports.length; index++) {
         // where it is written, and whether it asks for a file
+        const specifier = imports[index];
         const request = requests?.[index];
         const place = request !== undefined ? placeOf(name, sourceBytes, request.position) : name;
         const type = request !== undefined ? importType(request.attributes, place) : null;
@@ -159,14 +182,18 @@ function importedModules(name, source, imports, outline) {
         const earlier = imported.get(importedName);
         if (earlier !== undefined) {
             if (earlier.type !== type) {
-                const ways = [earlier.type, type].map(way => way ?? "a module").join(" and as ");
-                throw new Error(`${place}: '${importedName}' is imported both as ${ways}`);
+                const earlierWay = earlier.type ?? "a module";
+                const way = type ?? "a module";
+                throw new Error(`${place}: '${importedName}' is imported both as ${earlierWay} and as ${way}`);
             }
-            return;
+
+            // the same way: once is enough
+            continue;
         }
 
+        // a module not seen yet
         imported.set(importedName, { specifier, name: importedName, bytes: type !== null, type, place });
-    });
+    }
 
-    return [...imported.values()];
+    return Array.from(imported.values());
 }

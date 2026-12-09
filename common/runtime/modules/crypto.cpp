@@ -9,11 +9,14 @@
 //   sha256(data) -> Uint8Array(32)
 //   sha1(data)   -> Uint8Array(20)   (only for what a protocol imposes: SHA-1 is broken)
 //   randomBytes(size) -> Uint8Array(size), random (as Node's, synchronous only)
+//   crc32(data, value?) -> number   (as Node's zlib.crc32: 'value' goes on from a previous result)
+//   crc16ccitt(data, value?) -> number   (CRC-16/CCITT-FALSE, the CRC of the agent's frames)
 // data: a string (hashed as UTF-8) or bytes (Uint8Array, typed array, ArrayBuffer).
 // Base64 is not here: the engine has the standard Uint8Array.prototype.toBase64()
 // and Uint8Array.fromBase64().
 #include <string.h>
 
+#include "crc.h"
 #include "jsbind.h"
 #include "random.h"
 #include "sha1.h"
@@ -95,6 +98,36 @@ js::Buffer sha1(js::Value data) {
 }
 
 /**
+ * crypto.crc32(data, value): the CRC-32 of 'data' (zip, PNG), as Node's
+ * zlib.crc32(): 'value', a previous result, goes on from it.
+ */
+uint32_t crc32(js::Value data, js::Optional<uint32_t> value) {
+    // from 'value' (absent: a new CRC), over the data (the error is pending
+    // if it is neither text nor bytes)
+    crypto::Crc32 crc(value.valueOr(0));
+    if (!hashData(data, &crc, "crc32")) {
+        return 0;
+    }
+
+    return crc.value();
+}
+
+/**
+ * crypto.crc16ccitt(data, value): the CRC-16/CCITT-FALSE of 'data';
+ * 'value', a previous result, goes on from it.
+ */
+uint16_t crc16ccitt(js::Value data, js::Optional<uint16_t> value) {
+    // from 'value' (absent: 0xffff, a new CRC), over the data (the error is
+    // pending if it is neither text nor bytes)
+    crypto::Crc16Ccitt crc(value.valueOr(0xffff));
+    if (!hashData(data, &crc, "crc16ccitt")) {
+        return 0;
+    }
+
+    return crc.value();
+}
+
+/**
  * crypto.randomBytes(size): a new Uint8Array of 'size' random bytes, as
  * Node's (synchronous only: no callback), from the same source as the global
  * crypto.getRandomValues().
@@ -113,10 +146,12 @@ js::Buffer randomBytes(js::Range<int, 0, 2147483647> size) {
 } // namespace
 
 /**
- * The "sys/crypto" module: sha256, sha1, randomBytes.
+ * The "sys/crypto" module: sha256, sha1, randomBytes, crc32, crc16ccitt.
  */
 JS_MODULE(crypto, module) {
     JS_FUNCTION(module, sha256);
     JS_FUNCTION(module, sha1);
     JS_FUNCTION(module, randomBytes);
+    JS_FUNCTION(module, crc32);
+    JS_FUNCTION(module, crc16ccitt);
 }

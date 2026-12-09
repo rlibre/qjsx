@@ -1,4 +1,3 @@
-
 /*          _
  *  __ _   (_)  ___ __ __    qjsx - JavaScript for devices
  * / _` |  | | (_-< \ \ /    Author: Etienne Cochard + Opus 5.5
@@ -17,20 +16,21 @@
 import * as fs from "sys/fs";
 import { join } from "stdlib/path";
 import { KIND, KEY, UPLOAD_CHUNK } from "qjsx:protocol";
+import { concatBytes } from "qjsx:util";
 
 /**
  * Order of two entries by name (code unit order, as the < operator).
  */
 function compareNames(a, b) {
     if (a.name < b.name) {
-        return -1;
+        return -1;   // a first
     }
 
     if (a.name > b.name) {
-        return 1;
+        return 1;    // b first
     }
 
-    return 0;
+    return 0;        // the same name
 }
 
 /**
@@ -38,9 +38,18 @@ function compareNames(a, b) {
  * isDirectory }], sorted by name.
  */
 export async function listFiles(device, path) {
+    // ENTRIES holds one [name, size, isDirectory] per entry: size in bytes (0
+    // for a folder), isDirectory a boolean (FILE_LIST in qjsx:protocol, made
+    // by Agent::handleFileList in common/agent/agent.cpp)
     const answer = await device.request(KIND.FILE_LIST, { [KEY.PATH]: path });
-    const entries = answer.get(KEY.ENTRIES).map(([name, size, isDirectory]) => ({ name, size, isDirectory }));
-    return entries.sort(compareNames);
+    const entries = [];
+
+    for (const [name, size, isDirectory] of answer.get(KEY.ENTRIES)) {
+        entries.push({ name, size, isDirectory });
+    }
+
+    entries.sort(compareNames);
+    return entries;
 }
 
 /**
@@ -58,21 +67,15 @@ export async function readFile(device, path) {
         size = answer.get(KEY.SIZE);
         pieces.push(data);
         offset += data.length;
+
+        // nothing more although the size said so: the file got shorter meanwhile
         if (data.length === 0) {
-            break;   // the file got shorter meanwhile
+            break;
         }
     } while (offset < size);
 
     // in one array
-    const content = new Uint8Array(offset);
-    let position = 0;
-
-    for (const piece of pieces) {
-        content.set(piece, position);
-        position += piece.length;
-    }
-
-    return content;
+    return concatBytes(pieces);
 }
 
 /**
@@ -120,39 +123,43 @@ export async function renameFile(device, from, to) {
  * of files sent.
  */
 export async function sendFolder(device, folder, onFile = () => {}) {
+    return sendLevel(device, folder, "", onFile);
+}
+
+/**
+ * One folder of sendFolder(): the local folder 'local' to the folder 'remote'
+ * of the device ("": the data folder), its subfolders created (they may
+ * exist) and sent, its files written. Returns the number of files sent.
+ */
+async function sendLevel(device, local, remote, onFile) {
     let count = 0;
 
-    /**
-     * One folder: its subfolders created (they may exist), its files written.
-     */
-    async function sendLevel(local, remote) {
-        for (const name of fs.readdirSync(local).sort()) {
-            const localPath = join(local, name);
-            const remotePath = remote === "" ? name : `${remote}/${name}`;
+    for (const name of fs.readdirSync(local).sort()) {
+        const localPath = join(local, name);
+        const remotePath = remote === "" ? name : `${remote}/${name}`;
 
-            // a subfolder: created if missing, then sent whole
-            const isDirectory = fs.statSync(localPath).isDirectory();
-            if (isDirectory) {
-                try {
-                    await makeDirectory(device, remotePath);
-                } catch (error) {
-                    if (error.code !== "EEXIST") {
-                        throw error;
-                    }
+        // a subfolder: created if missing, then sent whole
+        const isDirectory = fs.statSync(localPath).isDirectory();
+        if (isDirectory) {
+            try {
+                await makeDirectory(device, remotePath);
+            } catch (error) {
+                // already there: fine; any other error stops the sending
+                if (error.code !== "EEXIST") {
+                    throw error;
                 }
-
-                await sendLevel(localPath, remotePath);
-                continue;
             }
 
-            // a file: written over the device's one
-            const bytes = fs.readFileSync(localPath);
-            await writeFile(device, remotePath, bytes);
-            onFile(remotePath, bytes.length);
-            count++;
+            count += await sendLevel(device, localPath, remotePath, onFile);
+            continue;
         }
+
+        // a file: written over the device's one
+        const bytes = fs.readFileSync(localPath);
+        await writeFile(device, remotePath, bytes);
+        onFile(remotePath, bytes.length);
+        count++;
     }
 
-    await sendLevel(folder, "");
     return count;
 }

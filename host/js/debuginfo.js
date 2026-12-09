@@ -25,7 +25,9 @@ import * as fs from "sys/fs";
 import { join } from "stdlib/path";
 import { sha256 } from "sys/crypto";
 import { readZip } from "qjsx:zip";
-import { hex } from "qjsx:util";
+import { hex, encodeText } from "qjsx:util";
+
+// ### Constants ###############################################################
 
 // Kinds of the positions of the sidecar (doc/architecture.md 4.4).
 const POSITION_EXPRESSION = 0;
@@ -38,12 +40,23 @@ const SLOT_ARGUMENT = 1;
 const SLOT_LOCAL = 2;
 const SLOT_CLOSURE = 3;
 
-const PACKAGE_EXTENSION = ".qjspkg";
+const PACKAGE_EXTENSION = ".qjspkg";   // the files of the packages
+
 // An IdentifierName of JavaScript, Unicode ("température", "mesuré"), as the
 // source of a regular expression with the 'u' flag; the internal names of the
 // compiler ("<ret>", "new.target") are not
 const NAME = "[\\p{ID_Start}$_][\\p{ID_Continue}$\\u200C\\u200D]*";
 const IDENTIFIER = new RegExp(`^${NAME}$`, "u");
+
+// Patterns of inferFunctionName: a method at the start of a function, a
+// variable or a property before it. Names are Unicode identifiers (NAME).
+const METHOD_START = new RegExp(`^(?:async\\s+)?(?:static\\s+)?(?:get\\s+|set\\s+)?\\*?\\s*(#?${NAME})\\s*\\(`, "u");
+const STORED_BEFORE = new RegExp(`(${NAME})\\s*(?<![=!<>])(?:=|:)\\s*(?:async\\s*)?$`, "u");
+const AROUND = 80;   // bytes looked at on each side of the start
+
+const decoder = new TextDecoder();   // UTF-8 bytes -> text
+
+// #############################################################################
 
 // ### Packages ################################################################
 
@@ -61,10 +74,10 @@ export class PackageIndex {
      * Indexes the packages of 'paths' at once.
      */
     constructor(paths, { sourceRoot } = {}) {
-        this.paths = paths;
-        this.sourceRoot = sourceRoot;
-        this.files = new Map();      // build id -> package file
-        this.opened = new Map();     // build id -> DebugPackage
+        this.paths = paths;              // folders and package files looked at
+        this.sourceRoot = sourceRoot;    // folder of the project; undefined: none
+        this.files = new Map();          // build id -> package file
+        this.opened = new Map();         // build id -> DebugPackage
         this.scan();
     }
 
@@ -73,6 +86,7 @@ export class PackageIndex {
      */
     scan() {
         for (const file of this.packageFiles()) {
+            // a file that is not a readable package is skipped
             const buildId = readManifest(file)?.buildId;
             if (buildId !== undefined) {
                 this.files.set(buildId, file);
@@ -87,6 +101,7 @@ export class PackageIndex {
         const files = [];
 
         for (const path of this.paths) {
+            // a path that does not exist (a project never built): nothing there
             if (!fs.existsSync(path)) {
                 continue;
             }
@@ -99,8 +114,11 @@ export class PackageIndex {
             }
 
             // a folder: its packages
-            const names = fs.readdirSync(path).filter(name => name.endsWith(PACKAGE_EXTENSION));
-            files.push(...names.map(name => join(path, name)));
+            for (const name of fs.readdirSync(path)) {
+                if (name.endsWith(PACKAGE_EXTENSION)) {
+                    files.push(join(path, name));
+                }
+            }
         }
 
         return files;
@@ -142,15 +160,10 @@ function readManifest(file) {
         const entries = readZip(fs.readFileSync(file));
         return decodeJson(entries.get("manifest.json"));
     } catch (error) {
+        // not a zip, no manifest, a manifest that is not JSON: not a package
         return undefined;
     }
 }
-
-// Patterns of inferFunctionName: a method at the start of a function, a
-// variable or a property before it. Names are Unicode identifiers (NAME).
-const METHOD_START = new RegExp(`^(?:async\\s+)?(?:static\\s+)?(?:get\\s+|set\\s+)?\\*?\\s*(#?${NAME})\\s*\\(`, "u");
-const STORED_BEFORE = new RegExp(`(${NAME})\\s*(?<![=!<>])(?:=|:)\\s*(?:async\\s*)?$`, "u");
-const AROUND = 80;   // bytes looked at on each side of the start
 
 /**
  * The name the source gives a function the compiler left without one (it
@@ -163,7 +176,6 @@ const AROUND = 80;   // bytes looked at on each side of the start
  */
 function inferFunctionName(sourceBytes, start) {
     // a method: its name at the start ("function" is a keyword, not a name)
-    const decoder = new TextDecoder();
     const after = decoder.decode(sourceBytes.subarray(start, start + AROUND));
     const method = METHOD_START.exec(after);
     const isMethod = method !== null && method[1] !== "function";
@@ -181,7 +193,7 @@ function inferFunctionName(sourceBytes, start) {
  * UTF-8 JSON bytes -> value.
  */
 function decodeJson(bytes) {
-    return JSON.parse(new TextDecoder().decode(bytes));
+    return JSON.parse(decoder.decode(bytes));
 }
 
 /**
@@ -195,11 +207,11 @@ export class DebugPackage {
         const entries = readZip(fs.readFileSync(file));
         const manifest = decodeJson(entries.get("manifest.json"));
 
-        this.file = file;
-        this.buildId = manifest.buildId;
-        this.main = manifest.main;
-        this.manifest = manifest;
-        this.scriptsByModule = new Map();
+        this.file = file;                     // the package file
+        this.buildId = manifest.buildId;      // its build id
+        this.main = manifest.main;            // the module run at start
+        this.manifest = manifest;             // its whole manifest
+        this.scriptsByModule = new Map();     // module name -> ScriptInfo
 
         for (const record of manifest.scripts) {
             const script = new ScriptInfo(record, entries, sourceRoot);
@@ -218,7 +230,7 @@ export class DebugPackage {
      * Every script of the package.
      */
     scripts() {
-        return [...this.scriptsByModule.values()];
+        return Array.from(this.scriptsByModule.values());
     }
 }
 
@@ -234,12 +246,13 @@ export class ScriptInfo {
      */
     constructor(record, entries, sourceRoot) {
         // the module, its source and its sidecar
-        this.module = record.path;
-        this.library = record.library ?? null;
-        this.record = record;
-        this.source = new TextDecoder().decode(entries.get(record.source));
-        this.sidecar = decodeJson(entries.get(record.debug));
-        this.functions = this.sidecar.functions;
+        this.module = record.path;                                   // module name
+        this.library = record.library ?? null;                       // its library; null: a module of the program
+        this.record = record;                                        // its record of the manifest
+        this.source = decoder.decode(entries.get(record.source));    // its source, from the package
+        this.sidecar = decodeJson(entries.get(record.debug));        // its debug sidecar
+        this.functions = this.sidecar.functions;                     // debug info by function number
+        this.sourceBytes = null;                                     // the source in UTF-8 (positions are byte offsets); made on first need
 
         // the file on the disk, for the program modules only (a library
         // module comes from its .qjslib: its source is the one of the package)
@@ -285,6 +298,7 @@ export class ScriptInfo {
      * "(anonymous)" otherwise.
      */
     functionName(number) {
+        // a number the sidecar does not know
         const info = this.functions[number];
         if (info === undefined) {
             return "(unknown)";
@@ -297,7 +311,10 @@ export class ScriptInfo {
         }
 
         // its own name, else the one the source gives it
-        this.sourceBytes ??= new TextEncoder().encode(this.source);   // positions are byte offsets
+        if (this.sourceBytes === null) {
+            this.sourceBytes = encodeText(this.source);
+        }
+
         return info.name ?? inferFunctionName(this.sourceBytes, info.start) ?? "(anonymous)";
     }
 
@@ -310,6 +327,7 @@ export class ScriptInfo {
      * of that call is wanted.
      */
     offsetAt(number, pc, { exact }) {
+        // a number the sidecar does not know
         const info = this.functions[number];
         if (info === undefined) {
             return undefined;
@@ -322,6 +340,7 @@ export class ScriptInfo {
         let stopOffset = undefined;
 
         for (const position of positionsOf(info)) {
+            // past the target: the positions after it do not count
             if (position.pc > target) {
                 break;
             }
@@ -342,6 +361,7 @@ export class ScriptInfo {
      * function is unknown.
      */
     location(number, pc, { exact = true } = {}) {
+        // a function the sidecar does not know
         const offset = this.offsetAt(number, pc, { exact });
         if (offset === undefined) {
             return undefined;
@@ -366,27 +386,36 @@ export class ScriptInfo {
 
         for (const info of this.functions) {
             for (const position of positionsOf(info)) {
+                // an expression, or before the place asked: not a candidate
                 const isIgnored = position.kind === POSITION_EXPRESSION || position.offset < wanted;
                 if (isIgnored) {
                     continue;
                 }
 
-                const isBetter = best === null || position.offset < best.offset
-                    || (position.offset === best.offset && isInside(info, best.info));
-                if (isBetter) {
+                const isFirst = best === null;
+                const isEarlier = !isFirst && position.offset < best.offset;
+                const isInnerOnTie = !isFirst && position.offset === best.offset && isInside(info, best.info);
+                if (isFirst || isEarlier || isInnerOnTie) {
                     best = { info, offset: position.offset };
                 }
             }
         }
 
+        // no stop position until the end of the source
         if (best === null) {
             return null;
         }
 
         // every stop of that function at that position
-        const pcs = positionsOf(best.info)
-            .filter(position => position.kind !== POSITION_EXPRESSION && position.offset === best.offset)
-            .map(position => position.pc);
+        const pcs = [];
+
+        for (const position of positionsOf(best.info)) {
+            const isStopThere = position.kind !== POSITION_EXPRESSION && position.offset === best.offset;
+            if (isStopThere) {
+                pcs.push(position.pc);
+            }
+        }
+
         const found = this.lines.position(best.offset);
         return { number: best.info.number, pc: pcs[0], pcs, line: found.line, column: found.column };
     }
@@ -416,17 +445,42 @@ export class ScriptInfo {
         }
 
         // in source order, as lines and columns
-        return [...offsets].sort((a, b) => a - b).map(offset => this.lines.position(offset));
+        const sorted = Array.from(offsets);
+
+        // by offset
+        sorted.sort((a, b) => {
+            return a - b;
+        });
+
+        const locations = [];
+
+        for (const offset of sorted) {
+            locations.push(this.lines.position(offset));
+        }
+
+        return locations;
     }
 
     /**
      * Stops of SET_STOPS STATEMENTS: every stop position of every function.
      */
     statementStops() {
-        return this.functions.map(info => ({
-            number: info.number,
-            offsets: positionsOf(info).filter(position => position.kind !== POSITION_EXPRESSION).map(position => position.pc),
-        }));
+        const stops = [];
+
+        for (const info of this.functions) {
+            // the pcs of its statements and returns
+            const offsets = [];
+
+            for (const position of positionsOf(info)) {
+                if (position.kind !== POSITION_EXPRESSION) {
+                    offsets.push(position.pc);
+                }
+            }
+
+            stops.push({ number: info.number, offsets });
+        }
+
+        return stops;
     }
 
     /**
@@ -439,6 +493,7 @@ export class ScriptInfo {
      * are left out (see thisSlot). Empty scopes are left out.
      */
     scopesAt(number, pc, { exact = true } = {}) {
+        // a function the sidecar does not know: nothing visible
         const info = this.functions[number];
         if (info === undefined) {
             return [];
@@ -447,45 +502,91 @@ export class ScriptInfo {
         // the scopes of the function that contain the position, innermost
         // first (a scope contains its children)
         const offset = this.offsetAt(number, pc, { exact });
-        const containing = info.scopes
-            .map((scope, index) => ({ scope, index }))
-            .filter(({ scope }) => scope.start <= offset && offset < scope.end)
-            .sort((a, b) => (b.scope.start - a.scope.start) || (a.scope.end - b.scope.end));
+        const containing = [];
+
+        for (let index = 0; index < info.scopes.length; index++) {
+            const scope = info.scopes[index];
+            if (scope.start <= offset && offset < scope.end) {
+                containing.push({ scope, index });
+            }
+        }
+
+        containing.sort(compareScopes);
 
         // the scope of the body: QuickJS gives the body of a function its own
         // scope, a child of scope 0 ending with the function; its variables
         // are the function's own ("local", as in V8), not a block
-        const bodyScope = info.scopes.findIndex(scope => scope.parent === 0 && scope.end === info.end);
-        const isFunctionScope = index => index === 0 || index === bodyScope;
+        const bodyScope = bodyScopeOf(info);
+        const locals = slotsOf(info.locals, SLOT_LOCAL);
 
-        // a block scope per containing inner scope, then the function scope
-        // with the arguments
+        // a block scope per containing inner scope
         const result = [];
 
         for (const { index } of containing) {
-            if (isFunctionScope(index)) {
+            // the function scope: with the arguments, below
+            if (isFunctionScope(index, bodyScope)) {
                 continue;
             }
 
-            const variables = slotsOf(info.locals, SLOT_LOCAL).filter(variable => variable.scope === index);
+            const variables = [];
+
+            for (const variable of locals) {
+                if (variable.scope === index) {
+                    variables.push(variable);
+                }
+            }
+
             result.push({ kind: "block", variables });
         }
 
-        const functionScope = slotsOf(info.locals, SLOT_LOCAL).filter(variable => isFunctionScope(variable.scope));
-        result.push({ kind: "local", variables: [...slotsOf(info.arguments, SLOT_ARGUMENT), ...functionScope] });
+        // then the function scope: its arguments and its own variables
+        const functionVariables = slotsOf(info.arguments, SLOT_ARGUMENT);
+
+        for (const variable of locals) {
+            if (isFunctionScope(variable.scope, bodyScope)) {
+                functionVariables.push(variable);
+            }
+        }
+
+        result.push({ kind: "local", variables: functionVariables });
 
         // the closure variables, then the constants of the module the
         // compiler replaced by their value (an exported one also has its
         // variable, in the module function: once is enough)
-        const closures = slotsOf(info.closures, SLOT_CLOSURE);
-        const closureNames = new Set(closures.map(variable => variable.name));
-        const constants = this.constants().filter(constant => !closureNames.has(constant.name));
-        result.push({ kind: "closure", variables: [...closures, ...constants] });
+        const closureVariables = slotsOf(info.closures, SLOT_CLOSURE);
+        const closureNames = new Set();
+
+        for (const variable of closureVariables) {
+            closureNames.add(variable.name);
+        }
+
+        for (const constant of this.constants()) {
+            if (!closureNames.has(constant.name)) {
+                closureVariables.push(constant);
+            }
+        }
+
+        result.push({ kind: "closure", variables: closureVariables });
 
         // without the scope numbers, and without empty scopes
-        return result
-            .map(entry => ({ kind: entry.kind, variables: entry.variables.map(withoutScope) }))
-            .filter(entry => entry.variables.length > 0);
+        const scopes = [];
+
+        for (const entry of result) {
+            // an empty scope is not shown
+            if (entry.variables.length === 0) {
+                continue;
+            }
+
+            const variables = [];
+
+            for (const variable of entry.variables) {
+                variables.push(withoutScope(variable));
+            }
+
+            scopes.push({ kind: entry.kind, variables });
+        }
+
+        return scopes;
     }
 
     /**
@@ -495,9 +596,15 @@ export class ScriptInfo {
      */
     constants() {
         const flags = VARIABLE_FLAG.LEXICAL | VARIABLE_FLAG.CONST;
-        return this.functions
-            .flatMap(info => info.constants ?? [])
-            .map(({ name, value }) => ({ name, constant: value, flags }));
+        const constants = [];
+
+        for (const info of this.functions) {
+            for (const constant of info.constants ?? []) {
+                constants.push({ name: constant.name, constant: constant.value, flags });
+            }
+        }
+
+        return constants;
     }
 
     /**
@@ -506,25 +613,81 @@ export class ScriptInfo {
      * closure variable in an arrow function).
      */
     thisSlot(number) {
+        // a function the sidecar does not know
         const info = this.functions[number];
         if (info === undefined) {
             return null;
         }
 
         // a local variable
-        const localIndex = info.locals.findIndex(variable => variable.name === "this");
+        const localIndex = indexOfName(info.locals, "this");
         if (localIndex >= 0) {
             return { slotKind: SLOT_LOCAL, index: localIndex };
         }
 
         // a closure variable (an arrow function)
-        const closureIndex = info.closures.findIndex(variable => variable.name === "this");
+        const closureIndex = indexOfName(info.closures, "this");
         if (closureIndex >= 0) {
             return { slotKind: SLOT_CLOSURE, index: closureIndex };
         }
 
+        // the function does not use 'this'
         return null;
     }
+}
+
+/**
+ * Order of two containing scopes ({ scope, index }): the innermost first, so
+ * the one that starts last, then the one that ends first.
+ */
+function compareScopes(a, b) {
+    // a different start: the later one first
+    if (a.scope.start !== b.scope.start) {
+        return b.scope.start - a.scope.start;
+    }
+
+    // the same start: the one that ends first
+    return a.scope.end - b.scope.end;
+}
+
+/**
+ * The index of the scope of the body of a function: a child of scope 0 that
+ * ends with the function; -1 when it has none.
+ */
+function bodyScopeOf(info) {
+    for (let index = 0; index < info.scopes.length; index++) {
+        // found
+        const scope = info.scopes[index];
+        if (scope.parent === 0 && scope.end === info.end) {
+            return index;
+        }
+    }
+
+    // none
+    return -1;
+}
+
+/**
+ * True if the scope 'index' is the function scope: scope 0, or the scope of
+ * its body ('bodyScope', see bodyScopeOf).
+ */
+function isFunctionScope(index, bodyScope) {
+    return index === 0 || index === bodyScope;
+}
+
+/**
+ * The index of the variable named 'name' among 'variables', -1 if none is.
+ */
+function indexOfName(variables, name) {
+    for (let index = 0; index < variables.length; index++) {
+        // found
+        if (variables[index].name === name) {
+            return index;
+        }
+    }
+
+    // none
+    return -1;
 }
 
 /**
@@ -562,12 +725,14 @@ function isInside(inner, outer) {
 function slotsOf(variables, slotKind) {
     // the index of a variable in 'variables' is its slot
     const visible = [];
-    variables.forEach((variable, index) => {
+
+    for (let index = 0; index < variables.length; index++) {
+        const variable = variables[index];
         const isUserName = typeof variable.name === "string" && IDENTIFIER.test(variable.name) && variable.name !== "this";
         if (isUserName) {
             visible.push({ name: variable.name, slotKind, index, flags: variable.flags, scope: variable.scope });
         }
-    });
+    }
 
     return visible;
 }
@@ -576,6 +741,7 @@ function slotsOf(variables, slotKind) {
  * A variable of slotsOf() or constants() without its scope number.
  */
 function withoutScope({ name, slotKind, index, flags, constant }) {
+    // a constant of the module: no slot
     if (constant !== undefined) {
         return { name, constant, flags };
     }
@@ -614,18 +780,18 @@ function characterAt(text, index) {
 
 /**
  * Line starts of a source, in bytes (UTF-8) and in UTF-16 code units; lines
- * end at '\n'.
+ * end at a line feed.
  */
 export class LineTable {
     /**
      * Walks the text once to find the line starts.
      */
     constructor(text) {
-        this.text = text;
-        this.byteStarts = [0];
-        this.unitStarts = [0];
+        this.text = text;           // the source
+        this.byteStarts = [0];      // start of each line, in bytes
+        this.unitStarts = [0];      // start of each line, in UTF-16 code units
 
-        // a line starts after each '\n'
+        // a line starts after each line feed
         let bytes = 0;
         let unit = 0;
 
@@ -640,7 +806,7 @@ export class LineTable {
             }
         }
 
-        this.byteLength = bytes;
+        this.byteLength = bytes;    // bytes of the whole source
     }
 
     /**
@@ -652,7 +818,7 @@ export class LineTable {
         let high = this.byteStarts.length - 1;
 
         while (low < high) {
-            const middle = (low + high + 1) >> 1;
+            const middle = Math.floor((low + high + 1) / 2);
             if (this.byteStarts[middle] <= offset) {
                 low = middle;
             } else {
@@ -678,6 +844,7 @@ export class LineTable {
      * the nearest end.
      */
     offset(line, column) {
+        // past the last line: the end of the text
         if (line >= this.byteStarts.length) {
             return this.byteLength;
         }

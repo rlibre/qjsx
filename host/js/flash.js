@@ -26,8 +26,11 @@
 //   import { flashFirmware, firmwareFolderOf } from "qjsx:flash";
 //   await flashFirmware({ port: "COM32", folder, baudRate, log });
 import * as fs from "sys/fs";
-import { join, dirname } from "stdlib/path";
+import { join } from "stdlib/path";
 import { Serial } from "device/serial";
+import { executableFolder } from "qjsx:util";
+
+// ### Constants ###############################################################
 
 const FLASHERS_FOLDER = "flashers";        // next to the executable
 const FIRMWARE_FOLDER = "firmware";        // next to the executable, a folder per board
@@ -40,12 +43,7 @@ const CLOSE_TIMEOUT = 1000;                // ms: the port is closed within abou
 // The size of a flash as written ("16MB", "512KB") -> bytes.
 const SIZE_UNITS = { KB: 1024, MB: 1024 * 1024 };
 
-/**
- * The folder of the executable (process.argv[0] is its full path).
- */
-function executableFolder() {
-    return dirname(process.argv[0]);
-}
+// #############################################################################
 
 /**
  * The firmware folder of a board delivered with the tool.
@@ -58,10 +56,12 @@ export function firmwareFolderOf(board) {
  * "16MB" -> bytes; undefined when absent. Throws for another text.
  */
 function flashSizeOf(text, where) {
+    // not given: the flasher reads it from the chip
     if (text === undefined) {
         return undefined;
     }
 
+    // a number and its unit
     const match = /^(\d+)(KB|MB)$/.exec(text);
     if (match === null) {
         throw new Error(`${where}: flash size '${text}' is not a size such as "16MB"`);
@@ -75,6 +75,7 @@ function flashSizeOf(text, where) {
  * another text.
  */
 function addressOf(text, where) {
+    // a text that reads as a whole number, decimal or "0x..."
     const address = Number(text);
     const valid = typeof text === "string" && Number.isInteger(address) && address >= 0;
     if (!valid) {
@@ -85,25 +86,50 @@ function addressOf(text, where) {
 }
 
 /**
+ * The JSON file 'path', parsed; a syntax error names the file.
+ */
+function readJson(path) {
+    try {
+        return JSON.parse(fs.readFileSync(path, "utf8"));
+    } catch (error) {
+        throw new Error(`${path}: ${error.message}`);
+    }
+}
+
+/**
  * The description of the firmware of 'folder', whichever file gives it:
- * { flasher, chip, flashSize: text | undefined, files: [{ address: text,
- * file }] }. Throws when the folder has neither file.
+ * { where, flasher, chip, flashSize: text | undefined, files: [{ address:
+ * text, file }] }, 'where' the file read. Throws when the folder has neither
+ * file.
  */
 function readDescription(folder) {
     // as delivered with the tool
     const ours = join(folder, FIRMWARE_FILE);
     if (fs.existsSync(ours)) {
-        return { where: ours, ...JSON.parse(fs.readFileSync(ours, "utf8")) };
+        return { where: ours, ...readJson(ours) };
     }
 
-    // as an ESP-IDF build writes it
+    // as an ESP-IDF build writes it: its files by address
     const idf = join(folder, IDF_FILE);
     if (fs.existsSync(idf)) {
-        const args = JSON.parse(fs.readFileSync(idf, "utf8"));
-        const files = Object.entries(args.flash_files ?? {}).map(([address, file]) => ({ address, file }));
-        return { where: idf, flasher: IDF_FLASHER, chip: args.extra_esptool_args?.chip, flashSize: args.flash_settings?.flash_size, files };
+        const args = readJson(idf);
+        const files = [];
+
+        for (const [address, file] of Object.entries(args.flash_files ?? {})) {
+            files.push({ address, file });
+        }
+
+        // the same facts as a firmware.json
+        return {
+            where: idf,
+            flasher: IDF_FLASHER,
+            chip: args.extra_esptool_args?.chip,
+            flashSize: args.flash_settings?.flash_size,
+            files,
+        };
     }
 
+    // neither file: not a firmware folder
     throw new Error(`${folder}: no firmware there (neither ${FIRMWARE_FILE} nor ${IDF_FILE})`);
 }
 
@@ -116,24 +142,33 @@ export function readFirmware(folder) {
     // its description
     const description = readDescription(folder);
     const where = description.where;
-    const usable = typeof description.flasher === "string" && /^[a-z0-9_-]+$/.test(description.flasher)
-        && Array.isArray(description.files) && description.files.length > 0;
-    if (!usable) {
+    const hasFlasher = typeof description.flasher === "string" && /^[a-z0-9_-]+$/.test(description.flasher);
+    const hasFiles = Array.isArray(description.files) && description.files.length > 0;
+    if (!hasFlasher || !hasFiles) {
         throw new Error(`${where}: a firmware needs a "flasher" (a name) and "files"`);
     }
 
     // its files, read
-    const files = description.files.map(entry => {
-        const path = join(folder, String(entry.file));
+    const files = [];
+
+    for (const entry of description.files) {
+        // a file named but not there: the firmware is incomplete
+        const name = String(entry.file);
+        const path = join(folder, name);
         if (!fs.existsSync(path)) {
             throw new Error(`${where}: the file ${entry.file} is missing`);
         }
 
-        return { name: String(entry.file), address: addressOf(entry.address, where), bytes: fs.readFileSync(path) };
-    });
-    files.sort((a, b) => a.address - b.address);
+        files.push({ name, address: addressOf(entry.address, where), bytes: fs.readFileSync(path) });
+    }
 
-    return { flasher: description.flasher, chip: description.chip, flashSize: flashSizeOf(description.flashSize, where), files };
+    // in the order of their addresses
+    files.sort((a, b) => {
+        return a.address - b.address;
+    });
+
+    const flashSize = flashSizeOf(description.flashSize, where);
+    return { flasher: description.flasher, chip: description.chip, flashSize, files };
 }
 
 /**
@@ -141,11 +176,13 @@ export function readFirmware(folder) {
  * Throws when it is missing or exports no flash().
  */
 async function loadFlasher(name) {
+    // its file, next to the executable
     const path = join(executableFolder(), FLASHERS_FOLDER, `${name}.js`);
     if (!fs.existsSync(path)) {
         throw new Error(`no flasher '${name}' (${path} is missing)`);
     }
 
+    // the module, which must export flash()
     const flasher = await import(path);
     if (typeof flasher.flash !== "function") {
         throw new Error(`${path}: a flasher exports a function flash()`);
@@ -158,10 +195,12 @@ async function loadFlasher(name) {
  * Closes a serial port and waits until it is (the next command may open it).
  */
 async function closePort(port) {
+    // closed already: nothing to wait for
     if (!port.isOpen()) {
         return;
     }
 
+    // closed, or CLOSE_TIMEOUT at most
     await new Promise(resolve => {
         port.onClose(resolve);
         port.close();
@@ -179,7 +218,12 @@ export async function flashFirmware({ port, folder, baudRate, log }) {
     // the firmware and its flasher
     const firmware = readFirmware(folder);
     const flasher = await loadFlasher(firmware.flasher);
-    const total = firmware.files.reduce((sum, file) => sum + file.bytes.length, 0);
+    let total = 0;
+
+    for (const file of firmware.files) {
+        total += file.bytes.length;
+    }
+
     log(`firmware: ${firmware.chip ?? "chip not named"}, ${firmware.files.length} files, ${total} bytes (${folder})`);
 
     // the port, given to the flasher; closed whatever happens

@@ -1,11 +1,18 @@
 # TODO
 
-Ce qui est fait est décrit dans CLAUDE.md (« Decisions taken »), `doc/architecture.md`,
+Ce qui est fait est décrit dans `doc/decisions.md` (indexé dans CLAUDE.md), `doc/architecture.md`,
 `doc/engine-changes.md` et `doc/history.md` ; les défauts ouverts dans `doc/known-bugs.md`.
 Ici : seulement ce qui reste à faire, à essayer ou à décider.
 
 ## Où on en est
 
+- (09/12) : **passe de style de tout `host/js`** (règles du 09/12 de
+  `doc/coding-rules.md`) ; nouveaux modules `qjsx:packages` et `qjsx:inflate` ; CRC en C
+  dans `sys/crypto` (`crc32`, `crc16ccitt`) ; `qjsx.json` en JSONC ; une fonction trop
+  longue pour un SET_STOPS n'empêche plus de déboguer son module ; `CLAUDE.md` réduit
+  (`doc/decisions.md`, `doc/boards.md`). Suite Debug 143/143. **À faire** : passe de style
+  de `lib/stdlib` et du jumeau ; `working_on.md` 29 à 42 ; reflasher les cartes (CRC, 25,
+  27). Détail : `doc/prompt-reprise.md`.
 - (08/12) : **revue du débogueur et de l'agent** (`working_on.md`) : points 1 à 24 et 28
   corrigés, chacun avec son test écrit d'abord (`doc/history.md` 08/12) ; changements
   moteur AC (constantes booléennes, code mort), AD (pause sur exception à la bonne
@@ -182,6 +189,21 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
 
 ## Mémoire
 
+- [ ] **Coût d'un module en RAM** (utilisateur, 09/12 : « c'est les boules pour sans
+      PSRAM ») : `stdlib/ui` découpé en 7 parties coûte +8,3 Ko de tas JS sur l'Open
+      Nextion (≈ 1,2 Ko par module, paquet +18 Ko ; `temp/onx35/uibench`). Chercher
+      d'où vient ce coût (enregistrement du module, tables d'imports / exports, liaisons,
+      fonction du module) et le réduire. Piste de l'utilisateur : « simuler un seul gros
+      source » (fusionner au build des modules en un seul). À discuter.
+      MESURÉ le 09/12 sur l'Open Nextion (`temp/onx35/modbench`, 100 petites fonctions,
+      tas par paliers de ~4 Ko d'où N = 100) : dans main.js 169 408 o, dans 1 module
+      173 960 o, dans 100 modules 225 672 o : **≈ 520 o par module** et **≈ 40 o par
+      nom importé**. Lu dans le moteur (estimation) : JSModuleDef ≈ 200 o (dont ≈ 90 o
+      qui ne servent qu'au chargement : dfs, async, promise, cycle_root, eval_exception,
+      meta), l'objet fonction du module et son JSFunctionBytecode, l'atome du nom, ses
+      tableaux (entrées d'import, d'export, de modules requis), chaque petit bloc avec
+      son en-tête d'allocation ; par nom importé : une entrée d'import, une d'export,
+      une variable de fermeture.
 - [ ] **Paquet exécuté en place, marche 3** : tables de variables (`vardefs`,
       `closure_var`) lues en place (≈ 12 Ko sur l'application cliente) ; aussi l'empreinte
       des noms vérifiée dès l'upload (aujourd'hui au lancement seulement), la RP2350.
@@ -619,6 +641,10 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
 
 ## Jumeau numérique
 
+- [ ] **Déclencher une panne de device depuis le jumeau** (utilisateur, 09/12) : pour voir
+      comment le programme réagit. À préciser (quelles pannes : composant qui ne répond
+      plus, erreur de bus I2C / SPI, capteur à une valeur folle, redémarrage, mémoire
+      pleine... ; depuis la page ou par commande).
 - [ ] D'autres pièces : écran SSD1306 (`PixelDisplay`), composant « flash » (utilisateur :
       quel composant, quel bus, à préciser) ; SPI et UART joués par des modèles ;
       `pin.pwm` pour les modèles.

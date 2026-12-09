@@ -11,6 +11,10 @@ or a firmware to be flashed again; `Z` for fixes only.
 
 ### Added
 
+- `sys/crypto`: `crc32(data, value?)`, the CRC-32 of zip and PNG (as Node's
+  `zlib.crc32()`), and `crc16ccitt(data, value?)`, the CRC-16/CCITT-FALSE; `value`, a
+  previous result, goes on over more bytes. Computed in C, on every board.
+
 - A firmware for the ITEAD Open Nextion 3.5" (ONX3248G035: ESP32-S3, 16 MB of flash,
   8 MB of PSRAM): `stdlib/display` drives its ST7796 (`type: "st7796"`, SCLK 5, MOSI 1,
   CS 2, DC 3, backlight 6) and `stdlib/touch` reads its CST826 as an FT6336
@@ -60,13 +64,36 @@ or a firmware to be flashed again; `Z` for fixes only.
   `stdlib/touch` now imports `device/board`.
 - `stdlib/ui`: `Component.invalidate(area)` draws again only a part of a component;
   `defaultTheme({ icons })` gives larger icons for a dense screen.
+- `stdlib/ui`, for components of a program's own: `Component.measureContent(width,
+  height, style)` is public (override it to give the size of what the component draws),
+  and `Component.contentBox` is the box without padding and border, where it draws. The
+  options of each component have a named type (`LabelOptions`, `ButtonOptions`,
+  `ImageOptions`, `CanvasOptions`, `TabsOptions`, `AppBarOptions`...), and `text` /
+  `title` are typed `string`.
 
 ### Changed
 
+- `qjsx.json` may hold comments (`//`, `/* */`) and trailing commas (JSONC, as
+  `jsconfig.json`). In VS Code, `"files.associations": { "qjsx.json": "jsonc" }` in
+  `.vscode/settings.json` keeps the editor from underlining them.
 - `stdlib/ui`: each component is cut to its own box (a text too long for it no longer
   leaves pieces on its neighbors), and a text or an icon that changes without changing
   size no longer lays the page out again (an image of a demo on the Open Nextion: 173 ->
   83 ms).
+- `stdlib/ui` finds the resolved style of a component without making a string each
+  time: on the Open Nextion, with a page of 77 components, an image that lays the page
+  out takes 254 ms instead of 350, an image of a scrolling container 101 ms instead of
+  125.
+- `stdlib/ui` lays out again only the part of the page a change moves (a text, a child
+  added or hidden, a state, a style), no longer the whole page: from the changed
+  component up to the first parent whose layout does not change. On the Open Nextion,
+  with a page of 77 components, an image after a new text of another width takes 32 ms
+  instead of 180-260, after a pressed button 32 ms instead of 254. `_contentChanged()`
+  is now the same as `_changed()`.
+- `stdlib/ui` is made of parts, modules of the standard library of their own
+  (`stdlib/ui/component`, `stdlib/ui/controls`...); a program still imports
+  `stdlib/ui`, with the same names. A program that uses it takes about 8 KB more of
+  JS heap on a board (7 modules more), and its package about 18 KB more.
 - `stdlib/touch` without an interrupt pin reads the controller 10 times a second while
   nobody touches (was `rate`, 33 by default), then `rate` times a second while a finger
   is on the screen: about 3 % of the program's thread at rest on an ESP32-S3 instead of
@@ -79,6 +106,21 @@ or a firmware to be flashed again; `Z` for fixes only.
 
 ### Fixed
 
+- A board, the desktop agent and the twin refuse a package announced larger than 32 MB.
+  Before, a size above 4 GB lost its high bits on a 32-bit board, and the desktop agent
+  tried to reserve it. The firmwares must be flashed again for it.
+- `qjsx deploy` to a board whose program still runs from the slot the upload needs (after
+  a `deploy --no-run`) now says so and how to get out of it, instead of "cannot store a
+  package of this size". The firmwares must be flashed again for it.
+- Debugging: a function with more statements than one message of the board holds (about
+  2000 on a board without PSRAM) no longer makes its whole module impossible to debug:
+  that function alone gets no pause nor step, and `qjsx debug` says so.
+- Debugging: the last output of a program without a line end (`process.stdout.write`)
+  now reaches the debug console of VS Code when the program ends.
+- A truncated package or library (`.qjspkg`, `.qjslib`) is refused with "the archive is
+  truncated"; before, an entry cut by the end of the file was read shorter, without error.
+- `qjsx build` reads the `jsconfig.json` / `tsconfig.json` of a project right when one of
+  its strings holds `,]` or `,}` (the comma was taken for a trailing one and removed).
 - Debugging: when VS Code disconnected at the moment the program ended, the next run of
   the program could wait for ever for the debugger that had left. The firmwares must be
   flashed again for it.

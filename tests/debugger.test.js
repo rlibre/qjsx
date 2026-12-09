@@ -317,7 +317,7 @@ await expectEvent(KIND.RESUMED, "resumed after the async steps");
 
 const exited = await expectEvent(KIND.EXITED, "program ended");
 equal(exited.get(KEY.CODE), 0, "exit code");
-equal(output.join(""), "area 20\nspun true\nexpected failure\nsum 3\nticks 1\ndone\n", "program output");
+equal(output.join(""), "area 20\nspun true\nexpected failure\nsum 3\nticks 1\ndone", "program output");
 
 // --- a new host on the same link. A serial board sees no disconnection: a
 // new host shows itself only by its HELLO, which must end the debug session

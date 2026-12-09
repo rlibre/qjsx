@@ -5,15 +5,18 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-// Tests of the JS modules of the tool: zip, glob, project.
+// Tests of the JS modules of the tool: zip, glob, project, the JSONC reader
+// (qjsx.json, jsconfig.json).
 // Run with: bin/Release/qjsx run tests/tools.test.js
 import * as fs from "sys/fs";
 import { join } from "stdlib/path";
-import { writeZip, readZip, crc32 } from "qjsx:zip";
+import { writeZip, readZip } from "qjsx:zip";
+import { crc32 } from "sys/crypto";
 import { globToRegExp, matchFiles } from "qjsx:glob";
 import { loadProject } from "qjsx:project";
 import { compileModule, normalizeImport, warningText, BYTECODE_VERSION } from "qjsx:compile";
 import { libraryOf } from "qjsx:library";
+import { parseJsonc } from "qjsx:util";
 import { check, equal, throws, report } from "./assert.js";
 
 const encode = text => new TextEncoder().encode(text);
@@ -34,6 +37,31 @@ equal(entries.get("empty").length, 0, "empty entry");
 equal(writeZip([{ name: "x", data: encode("y") }]).join(","), writeZip([{ name: "x", data: encode("y") }]).join(","),
       "same content gives the same archive");
 throws(() => readZip(encode("not a zip at all, definitely not")), /not a zip archive/, "bad archive");
+
+// --- a truncated or damaged archive of one entry: an error, never a shorter
+// entry. Offsets of the end record (22 bytes, last) and of the central
+// record (right before it, 46 bytes + the name "a.txt")
+const single = writeZip([{ name: "a.txt", data: encode("alpha") }]);
+const endRecord = single.subarray(single.length - 22);
+const centralStart = single.length - 22 - 46 - 5;
+
+// the central directory cut: the end record still points to it
+const cutDirectory = new Uint8Array(centralStart + 10 + 22);
+cutDirectory.set(single.subarray(0, centralStart + 10));
+cutDirectory.set(endRecord, centralStart + 10);
+throws(() => readZip(cutDirectory), /the archive is truncated/, "zip: central directory cut");
+
+// a local header beyond the end of the file
+const farHeader = single.slice();
+new DataView(farHeader.buffer).setUint32(centralStart + 42, farHeader.length - 10, true);
+throws(() => readZip(farHeader), /the archive is truncated/, "zip: local header cut");
+
+// data longer than what is left of the file
+const longData = single.slice();
+const longView = new DataView(longData.buffer);
+longView.setUint32(centralStart + 20, 1000, true);
+longView.setUint32(centralStart + 24, 1000, true);
+throws(() => readZip(longData), /a\.txt: the archive is truncated/, "zip: data cut");
 
 // --- glob
 check(globToRegExp("src/**/*.js").test("src/main.js"), "** matches no directory");
@@ -80,6 +108,12 @@ fs.writeFileSync(join(directory, "qjsx.json"), '{ "modules": { "x": 3 } }');
 throws(() => loadProject(directory), /'modules\.x' must be the path/, "module without a source file");
 fs.writeFileSync(join(directory, "qjsx.json"), '{ "version": "1.0.0", "modules": { "drivers/x": "src/x.js" } }');
 equal(loadProject(directory).modules["drivers/x"], "src/x.js", "modules of a library project");
+fs.writeFileSync(join(directory, "qjsx.json"), `{
+    // a comment, then a trailing comma
+    "keep": 4, /* a block comment */
+    "sources": ["src/**/*.js",],
+}`);
+equal(`${loadProject(directory).keep},${loadProject(directory).sources.join("|")}`, "4,src/**/*.js", "qjsx.json is JSONC");
 fs.rmSync(directory, { recursive: true });
 
 // --- imports of a compiled module
@@ -119,5 +153,19 @@ equal(found[0].column, 15, "column of the warning: the call of eval");
 check(warningText(found[0]).startsWith("eval() needs the compiler"), "text of the eval warning");
 check(warningText(found[1]).startsWith("the Function constructor needs the compiler"), "text of the Function warning");
 equal(compileModule("src/main.js", "export const x = 1;\n").warnings.length, 0, "no warning for an ordinary module");
+
+// --- JSONC (jsconfig.json, tsconfig.json): comments and trailing commas
+// dropped, never inside a string
+const trailing = parseJsonc(`{ "types": ["a", "b",], "options": { "x": 1, }, }`);
+equal(JSON.stringify(trailing), `{"types":["a","b"],"options":{"x":1}}`, "JSONC: trailing commas");
+const commented = parseJsonc(`{
+    "a": 1, // a comma before a comment
+    /* , */ "b": 2, /* then a block comment */
+}`);
+equal(JSON.stringify(commented), `{"a":1,"b":2}`, "JSONC: comments, a trailing comma before them");
+const strings = parseJsonc(`{ "path": "src/a,]", "other": "x, }", "url": "http://host/*x*/" }`);
+equal(strings.path, "src/a,]", "JSONC: ',]' inside a string kept");
+equal(strings.other, "x, }", "JSONC: ', }' inside a string kept");
+equal(strings.url, "http://host/*x*/", "JSONC: '//' and '/*' inside a string kept");
 
 report("tools");

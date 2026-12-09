@@ -64,12 +64,12 @@ RamStorage::~RamStorage() {
  * Allocates the coming package; a previous upload left unfinished is
  * dropped.
  */
-bool RamStorage::beginUpload(size_t size) {
+UploadStart RamStorage::beginUpload(size_t size) {
     // the room, exactly the size of the package
     RamPackage *package = newPackage(size);
     if (package == nullptr) {
         fprintf(stderr, "qjsx agent: not enough RAM for a package of %u bytes\n", (unsigned)size);
-        return false;
+        return UploadStart::DoesNotFit;
     }
 
     // it replaces an upload left unfinished
@@ -83,7 +83,7 @@ bool RamStorage::beginUpload(size_t size) {
         freePackage(previous);
     }
 
-    return true;
+    return UploadStart::Ready;
 }
 
 /**

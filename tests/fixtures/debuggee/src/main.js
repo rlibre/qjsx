@@ -72,7 +72,7 @@ async function waitAndCount() {
 
 function showTicks(count) {
     console.log("ticks", count);
-    console.log("done");
+    process.stdout.write("done");   // no line end: the last output must still be shown
 }
 
 // JS code run by instructions other than the call opcodes (a getter, a

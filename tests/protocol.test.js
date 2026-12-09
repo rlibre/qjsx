@@ -8,7 +8,8 @@
 // Tests of the protocol modules: CBOR, COBS, CRC-16, frames, messages.
 // Run with: bin/Release/qjsx run tests/protocol.test.js
 import { encode, decode } from "qjsx:cbor";
-import { crc16, cobsEncode, cobsDecode, encodeFrame, FrameParser } from "qjsx:frames";
+import { crc16ccitt } from "sys/crypto";
+import { cobsEncode, cobsDecode, encodeFrame, FrameParser } from "qjsx:frames";
 import { KIND, KEY, encodeMessage, decodeMessage } from "qjsx:protocol";
 import { hex } from "qjsx:util";
 import { check, equal, throws, report } from "./assert.js";
@@ -38,7 +39,7 @@ throws(() => decode(bytes(0x83, 0x01)), /truncated/, "truncated data");
 throws(() => decode(bytes(0x01, 0x02)), /extra bytes/, "extra bytes");
 
 // --- CRC and COBS
-equal(crc16(text("123456789")), 0x29b1, "CRC-16/CCITT-FALSE check value");
+equal(crc16ccitt(text("123456789")), 0x29b1, "CRC-16/CCITT-FALSE check value");
 const cobsVectors = [
     [[0x00], "0101"], [[0x00, 0x00], "010101"], [[0x11, 0x22, 0x00, 0x33], "03112202 33".replace(" ", "")],
     [[0x11, 0x22, 0x33, 0x44], "0511223344"], [[0x11, 0x00, 0x00, 0x00], "0211010101"],

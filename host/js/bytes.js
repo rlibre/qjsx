@@ -49,11 +49,14 @@ import { sha256 } from "sys/crypto";
 import { hex } from "qjsx:util";
 import { imageFromPng } from "qjsx:image";
 
+// ### Constants ###############################################################
+
 // The values of the attribute 'type' that import a file: as its bytes, or as
 // an image converted for the displays.
 export const BYTES_TYPE = "bytes";
 export const IMAGE_TYPE = "image";
 const IMPORT_TYPES = [BYTES_TYPE, IMAGE_TYPE];
+const KNOWN_TYPES = `"${BYTES_TYPE}" or "${IMAGE_TYPE}"`;   // the known types, for the messages
 
 // Prefix of the entries of the package that hold the files, and their
 // alignment in the archive (a device reads them where the package lies).
@@ -70,6 +73,8 @@ const BYTES_OUTLINE = {
     hasEval: false,
 };
 
+// #############################################################################
+
 /**
  * What the import attributes of an import ask for: null for a module (no
  * 'with' clause: 'attributes' null), BYTES_TYPE or IMAGE_TYPE for a file.
@@ -82,16 +87,15 @@ export function importType(attributes, place) {
     }
 
     // 'type' is the only attribute
-    const known = IMPORT_TYPES.map(type => `"${type}"`).join(" or ");
     for (const key of Object.keys(attributes)) {
         if (key !== "type") {
-            throw new Error(`${place}: unsupported import attribute '${key}' (the only one is type: ${known})`);
+            throw new Error(`${place}: unsupported import attribute '${key}' (the only one is type: ${KNOWN_TYPES})`);
         }
     }
 
     // and one of the known types its value
     if (!IMPORT_TYPES.includes(attributes.type)) {
-        throw new Error(`${place}: unsupported import type '${attributes.type}' (known: ${known})`);
+        throw new Error(`${place}: unsupported import type '${attributes.type}' (known: ${KNOWN_TYPES})`);
     }
 
     return attributes.type;
@@ -130,7 +134,12 @@ export function readBytesFile(directory, path, imported) {
     // its bytes, as they are or converted when an image, and what the
     // manifest says of them
     const data = fs.readFileSync(file);
-    const packaged = imported.type === IMAGE_TYPE ? convertImage(data, path, imported.place) : data;
+    let packaged = data;
+
+    if (imported.type === IMAGE_TYPE) {
+        packaged = convertImage(data, path, imported.place);
+    }
+
     return bytesFile(imported.name, packaged, hex(sha256(packaged)));
 }
 
@@ -147,8 +156,8 @@ function convertImage(data, path, place) {
 }
 
 /**
- * A file imported as bytes, as readBytesFile() gives it: { name, data,
- * record }, from its module name, its bytes and their sha256 in hex.
+ * A file imported as bytes: { name, data, record } (see readBytesFile), from
+ * its module name, its bytes and their sha256 in hex.
  */
 export function bytesFile(name, data, hash) {
     const record = { path: name, size: data.length, hash };
@@ -164,7 +173,8 @@ export function bytesModule(name) {
 }
 
 /**
- * The entry of the package that holds a file read by readBytesFile().
+ * The entry of the package that holds a file imported as bytes ({ name,
+ * data } of bytesFile()).
  */
 export function bytesEntry(bytesFile) {
     return { name: `${BYTES_PREFIX}${bytesFile.name}`, data: bytesFile.data, align: BYTES_ALIGNMENT };

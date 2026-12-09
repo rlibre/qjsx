@@ -224,7 +224,7 @@ await session.resume();
 // --- end of the program
 const code = await exits.next();
 equal(code, 0, "exit code");
-equal(output.join(""), "area 12\nspun true\nexpected failure\nsum 3\nticks 1\ndone\n", "program output");
+equal(output.join(""), "area 12\nspun true\nexpected failure\nsum 3\nticks 1\ndone", "program output");
 
 // --- a client replaced by another (VS Code's Restart): the old session is
 // detached while the new one attaches. The new one must get the events, the

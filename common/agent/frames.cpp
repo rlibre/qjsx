@@ -5,6 +5,7 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
+#include "crc.h"
 #include "frames.h"
 #include "memory.h"
 
@@ -13,27 +14,16 @@
 
 namespace frames {
 
-/**
- * CRC-16/CCITT-FALSE of 'data' (polynomial 0x1021, initial value 0xffff).
- */
-uint16_t crc16(const uint8_t *data, size_t size) {
-    uint16_t crc = 0xffff;
-
-    // bitwise, without table (small code on the ESP): for each byte
-    for (size_t i = 0; i < size; i++) {
-        // xor it into the high byte
-        crc ^= (uint16_t)(data[i] << 8);
-
-        // then 8 shifts, xoring the polynomial when the top bit falls out
-        for (int bit = 0; bit < 8; bit++) {
-            crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
-        }
-    }
-
-    return crc;
-}
-
 namespace {
+
+/**
+ * The CRC of a frame: CRC-16/CCITT-FALSE of 'size' bytes of 'data'.
+ */
+uint16_t frameCrc(const uint8_t *data, size_t size) {
+    crypto::Crc16Ccitt crc;
+    crc.update(data, size);
+    return crc.value();
+}
 
 /**
  * COBS encoding of 'data' into 'output' (size + size / 254 + 1 bytes at most), without
@@ -114,7 +104,7 @@ uint8_t *encode(const uint8_t *message, size_t size, size_t *frameSize) {
     // build the body: magic, version, CRC of the message (big endian), the message
     size_t bodySize = size + 4;
     uint8_t *body = (uint8_t *)memory::allocate(bodySize);
-    uint16_t crc = crc16(message, size);
+    uint16_t crc = frameCrc(message, size);
     body[0] = MAGIC;
     body[1] = VERSION;
     body[2] = (uint8_t)(crc >> 8);
@@ -208,7 +198,7 @@ void Parser::flushSegment() {
     size_t decoded = 0;
     bool hasHeader = cobsDecode(_segment, _length, &decoded) && decoded >= 4;
     bool isOurs = hasHeader && _segment[0] == MAGIC && _segment[1] == VERSION;
-    bool isFrame = isOurs && crc16(_segment + 4, decoded - 4) == ((_segment[2] << 8) | _segment[3]);
+    bool isFrame = isOurs && frameCrc(_segment + 4, decoded - 4) == ((_segment[2] << 8) | _segment[3]);
     if (isFrame) {
         _onMessage(_opaque, _segment + 4, decoded - 4);
     } else if (_onText != nullptr) {

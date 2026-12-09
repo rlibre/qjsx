@@ -67,13 +67,14 @@ public:
 
     /**
      * Allocates the in-memory upload buffer of 'size' bytes (an unfinished
-     * previous upload is dropped). Always true: out of memory is fatal.
+     * previous upload is dropped). Always Ready: out of memory is fatal (the
+     * agent refuses a package larger than MAX_PACKAGE_SIZE before).
      */
-    bool beginUpload(size_t size) override {
+    agent::UploadStart beginUpload(size_t size) override {
         memory::release(_upload);
         _upload = (uint8_t *)memory::allocate(size);
         _uploadSize = size;
-        return true;
+        return agent::UploadStart::Ready;
     }
 
     /**

@@ -7,7 +7,7 @@
 
 /**
  * Hash functions: SHA-256, and SHA-1 for the protocols that impose it; random
- * bytes.
+ * bytes; checksums: CRC-32 and CRC-16/CCITT-FALSE.
  *
  * Not Node's `crypto`: plain functions that return the digest as bytes.
  * Base64 is not here: the engine has the standard
@@ -59,4 +59,31 @@ declare module "sys/crypto" {
      *   the memory throws as any allocation does.
      */
     export function randomBytes(size: number): Uint8Array;
+
+    /**
+     * The CRC-32 of `data`, as zip, PNG and Node's `zlib.crc32()` compute it:
+     * an unsigned 32-bit number. Check value: `crc32("123456789")` is
+     * `0xcbf43926`.
+     *
+     * @param value a previous result, to go on over more bytes:
+     *   `crc32(b, crc32(a))` equals the CRC of `a` followed by `b`. Absent: a
+     *   new CRC.
+     * @throws TypeError if `data` is neither a string nor bytes.
+     * @throws RangeError if `value` is not an integer of 0 to 0xffffffff.
+     */
+    export function crc32(data: HashData, value?: number): number;
+
+    /**
+     * The CRC-16/CCITT-FALSE of `data` (polynomial 0x1021, initial value
+     * 0xffff, not reflected, no final xor), an unsigned 16-bit number. Check
+     * value: `crc16ccitt("123456789")` is `0x29b1`. Other CRC-16 (Modbus,
+     * XMODEM, X.25...) give other values.
+     *
+     * @param value a previous result, to go on over more bytes:
+     *   `crc16ccitt(b, crc16ccitt(a))` equals the CRC of `a` followed by
+     *   `b`. Absent: a new CRC.
+     * @throws TypeError if `data` is neither a string nor bytes.
+     * @throws RangeError if `value` is not an integer of 0 to 0xffff.
+     */
+    export function crc16ccitt(data: HashData, value?: number): number;
 }

@@ -1,4 +1,3 @@
-
 /*          _
  *  __ _   (_)  ___ __ __    qjsx - JavaScript for devices
  * / _` |  | | (_-< \ \ /    Author: Etienne Cochard + Opus 5.5
@@ -19,39 +18,31 @@
 // receiver resynchronizes on the next 0x00 after an error. On a serial link
 // the agent's frames are mixed with console text (boot messages, logs before
 // a session): bytes that do not decode as a valid frame are text.
+import { crc16ccitt } from "sys/crypto";
 
-export const MAGIC = 0xe5;
-export const VERSION = 1;
+// ### Constants ###############################################################
 
-/**
- * CRC-16/CCITT-FALSE: polynomial 0x1021, initial value 0xFFFF.
- * Check value: crc16("123456789") = 0x29B1.
- */
-export function crc16(bytes) {
-    let crc = 0xffff;
+export const MAGIC = 0xe5;   // first byte of a frame's body
+export const VERSION = 1;    // version of the framing
+const HEADER_SIZE = 4;       // MAGIC, VERSION, CRC-16: before the message
 
-    for (const byte of bytes) {
-        // the byte enters the high half, then one shift per bit: when the bit
-        // shifted out is set, the polynomial is subtracted (xor); 16 bits kept
-        crc ^= byte << 8;
+// Console text is given by flushText() only after this long without any byte
+// received (ms): a frame being received gets bytes all the time, a frame
+// arrives in several pieces on a serial link, and its bytes may be 0x0a.
+const TEXT_IDLE_MS = 100;
 
-        for (let bit = 0; bit < 8; bit++) {
-            crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
-        }
-    }
-
-    return crc;
-}
+// #############################################################################
 
 /**
- * Consistent Overhead Byte Stuffing.
+ * 'data' encoded in COBS (Consistent Overhead Byte Stuffing): the same bytes
+ * without any 0x00, the 0x00 delimiters not included.
  */
 export function cobsEncode(data) {
     // worst case: one code byte per 254 data bytes, plus the first one
     const output = new Uint8Array(data.length + Math.ceil(data.length / 254) + 1);
-    let codeIndex = 0;
-    let write = 1;
-    let code = 1;
+    let codeIndex = 0;   // where the code of the current block goes
+    let write = 1;       // where the next byte goes
+    let code = 1;        // 1 + the bytes of the current block so far
 
     for (const byte of data) {
         // a zero ends a block: its code (distance to the zero) goes in the
@@ -81,12 +72,13 @@ export function cobsEncode(data) {
 }
 
 /**
- * Returns null if 'data' is not valid COBS.
+ * The bytes that 'data' (COBS, without the 0x00 delimiters) encodes; null
+ * if it is not valid COBS.
  */
 export function cobsDecode(data) {
     const output = new Uint8Array(data.length);
-    let read = 0;
-    let write = 0;
+    let read = 0;    // the next byte of 'data'
+    let write = 0;   // where the next decoded byte goes
 
     while (read < data.length) {
         // code byte: the block holds code - 1 bytes; 0 or a block past the end is invalid
@@ -116,13 +108,13 @@ export function cobsDecode(data) {
  */
 export function encodeFrame(message) {
     // MAGIC, VERSION, CRC (big endian), then the message
-    const crc = crc16(message);
-    const body = new Uint8Array(4 + message.length);
+    const crc = crc16ccitt(message);
+    const body = new Uint8Array(HEADER_SIZE + message.length);
     body[0] = MAGIC;
     body[1] = VERSION;
     body[2] = crc >> 8;
     body[3] = crc & 0xff;
-    body.set(message, 4);
+    body.set(message, HEADER_SIZE);
 
     // COBS, between two 0x00
     const encoded = cobsEncode(body);
@@ -130,11 +122,6 @@ export function encodeFrame(message) {
     frame.set(encoded, 1);   // frame[0] and the last byte stay 0x00
     return frame;
 }
-
-// Console text is given by flushText() only after this long without any byte
-// received (ms): a frame being received gets bytes all the time, a frame
-// arrives in several pieces on a serial link, and its bytes may be 0x0a.
-const TEXT_IDLE_MS = 100;
 
 /**
  * Splits a byte stream into messages and text. Feed it the received bytes;
@@ -146,27 +133,30 @@ export class FrameParser {
      * onMessage(cborBytes) and onText(bytes) receive what feed() splits.
      */
     constructor(onMessage, onText) {
-        this.onMessage = onMessage;
-        this.onText = onText;
-        this.pending = [];
-        this.lastByteTime = 0;   // Date.now() of the last bytes fed
+        this.onMessage = onMessage;   // gets the CBOR bytes of each valid frame
+        this.onText = onText;         // gets the bytes that are not a frame
+        this.pending = [];            // bytes since the last 0x00
+        this.lastByteTime = 0;        // Date.now() of the last bytes fed
     }
 
     /**
      * Gives received bytes; every 0x00 ends a segment. 'now': the time they
-     * arrived (Date.now(); given by the tests).
+     * arrived (Date.now() by default).
      */
     feed(bytes, now = Date.now()) {
+        // the link is not idle any more
         if (bytes.length > 0) {
             this.lastByteTime = now;
         }
 
         for (const byte of bytes) {
+            // a byte of the segment being received
             if (byte !== 0) {
                 this.pending.push(byte);
                 continue;
             }
 
+            // a 0x00: the segment ends
             this.flushSegment();
         }
     }
@@ -197,10 +187,10 @@ export class FrameParser {
      * Console text has no final 0x00: call this regularly; once the link has
      * been idle for TEXT_IDLE_MS, the pending bytes are given as text if they
      * end a line. Not before: they may be the first piece of a frame whose
-     * last byte so far happens to be 0x0a. 'now': Date.now() (given by the
-     * tests).
+     * last byte so far happens to be 0x0a. 'now': Date.now() by default.
      */
     flushText(now = Date.now()) {
+        // idle long enough, and the pending bytes end a line: they are text
         const isIdle = now - this.lastByteTime >= TEXT_IDLE_MS;
         const endsLine = this.pending.length > 0 && this.pending[this.pending.length - 1] === 0x0a;
         if (isIdle && endsLine) {
@@ -217,14 +207,14 @@ export class FrameParser {
 export function decodeFrameBody(segment) {
     // COBS, then MAGIC and VERSION
     const body = cobsDecode(segment);
-    const isNotFrame = body === null || body.length < 4 || body[0] !== MAGIC || body[1] !== VERSION;
+    const isNotFrame = body === null || body.length < HEADER_SIZE || body[0] !== MAGIC || body[1] !== VERSION;
     if (isNotFrame) {
         return null;
     }
 
     // the CRC must match the message
-    const message = body.subarray(4);
+    const message = body.subarray(HEADER_SIZE);
     const crc = (body[2] << 8) | body[3];
-    const crcMatches = crc16(message) === crc;
+    const crcMatches = crc16ccitt(message) === crc;
     return crcMatches ? message : null;
 }

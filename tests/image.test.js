@@ -17,7 +17,8 @@
 import * as fs from "sys/fs";
 import { join } from "stdlib/path";
 import { sha256 } from "sys/crypto";
-import { decodePng, encodeImage, imageFromPng, inflate } from "qjsx:image";
+import { decodePng, encodeImage, imageFromPng } from "qjsx:image";
+import { inflate } from "qjsx:inflate";
 import { build } from "qjsx:build";
 import { readZip } from "qjsx:zip";
 import { hex } from "qjsx:util";

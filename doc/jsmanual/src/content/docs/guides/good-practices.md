@@ -140,11 +140,7 @@ A load that stays above about 50 % leaves little room for the callbacks: poll le
 or move work out of the loops.
 
 To see which functions take that time, `qjsx profile` samples the JS thread of the device
-for a while (`--duration`, 5 s by default; `--interval` between two samples, 1 ms) and
-prints the functions that take its time, their own and with what they call (`--top`, 20
-by default), named from the debug files of the project's package. The desktop agent and
-the twin have it; the firmware of a board must be built with the `QJSX_PROFILER` option
-(off by default), else the device answers an error.
+and prints the functions that take its time: see [Profiling](../profiling/).
 
 ## Memory
 

@@ -51,9 +51,11 @@ public:
 
     /**
      * Erases the slot that is neither installed nor running, for a package
-     * of 'size' bytes. False if it does not fit, or if both slots are busy.
+     * of 'size' bytes. Says why it cannot: not opened, a package too large
+     * for a slot, or both slots busy (a program still runs from the slot an
+     * upload would need).
      */
-    bool                  beginUpload(size_t size) override;
+    agent::UploadStart    beginUpload(size_t size) override;
 
     /**
      * Writes a chunk after the header of the upload slot; the chunks come in

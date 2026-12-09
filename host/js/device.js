@@ -1,4 +1,3 @@
-
 /*          _
  *  __ _   (_)  ___ __ __    qjsx - JavaScript for devices
  * / _` |  | | (_-< \ \ /    Author: Etienne Cochard + Opus 5.5
@@ -21,8 +20,16 @@ import {
     KIND, KEY, PROTOCOL_VERSION, DEFAULT_MAX_MESSAGE, MIN_MAX_MESSAGE, encodeMessage, decodeMessage, kindName,
 } from "qjsx:protocol";
 
-const DEFAULT_TIMEOUT = 3000;
-const DEFAULT_ATTEMPTS = 3;
+// ### Constants ###############################################################
+
+const DEFAULT_TIMEOUT = 3000;      // ms a request waits for its answer, per attempt
+const DEFAULT_ATTEMPTS = 3;        // times a request is sent before it fails
+const DEFAULT_BAUD_RATE = 115200;  // of a serial target that does not say
+const TEXT_CHECK_MS = 100;         // how often console text is looked for on a serial link
+const REOPEN_DELAY = 300;          // ms between two tries of reopen()
+const REOPEN_TRY_TIMEOUT = 500;    // ms one try of reopen() waits for HELLO
+
+// #############################################################################
 
 /**
  * Target text -> { kind: "tcp", host, port } or { kind: "serial", path, baudRate }.
@@ -37,9 +44,10 @@ export function parseTarget(text) {
     // serial:<port>[@<baud rate>]
     const serial = /^serial:([^@]+)(?:@(\d+))?$/.exec(text);
     if (serial) {
-        return { kind: "serial", path: serial[1], baudRate: Number(serial[2] ?? 115200) };
+        return { kind: "serial", path: serial[1], baudRate: Number(serial[2] ?? DEFAULT_BAUD_RATE) };
     }
 
+    // neither form
     throw new Error(`invalid target '${text}' (expected tcp:<host>:<port> or serial:<port>[@<baud rate>])`);
 }
 
@@ -85,23 +93,40 @@ export class Device {
      * Takes an open link; use Device.open().
      */
     constructor(link, handlers, isSerial) {
-        this.link = link;
-        this.handlers = handlers;
-        this.pending = new Map();   // id -> { resolve, reject, timer, attempts, frame, kind }
-        this.nextId = 1;
-        this.closed = false;
+        this.link = link;              // TCP connection or serial port
+        this.handlers = handlers;      // onLog, onEvent, onText, onClose (see open())
+        this.pending = new Map();      // id -> { resolve, reject, timer, attempts, frame, kind, timeout }
+        this.nextId = 1;               // id of the next request
+        this.closed = false;           // true once the link closed
         this.maxMessage = undefined;   // largest message of the device (HELLO); undefined before HELLO
+        this.natives = undefined;      // native modules of the firmware (HELLO); undefined: not said
+        this.version = undefined;      // qjsx version of the firmware (HELLO); undefined: not said
 
         // received bytes -> frames (messages) and console text
-        this.parser = new FrameParser(message => this.onMessage(message), bytes => this.handlers.onText?.(bytes));
-        link.onData(bytes => this.parser.feed(bytes));
-        link.onClose(() => this.onLinkClosed());
+        this.parser = new FrameParser(
+            message => {
+                this.onMessage(message);
+            },
+            bytes => {
+                this.handlers.onText?.(bytes);
+            },
+        );
 
-        // Console text on a serial link has no frame delimiter: the parser
-        // gives it once the link has been idle (checked every 100 ms).
+        link.onData(bytes => {
+            this.parser.feed(bytes);
+        });
+
+        link.onClose(() => {
+            this.onLinkClosed();
+        });
+
+        // console text on a serial link has no frame delimiter: the parser
+        // gives it once the link has been idle, looked for regularly
         this.textTimer = undefined;
         if (isSerial) {
-            this.textTimer = setInterval(() => this.parser.flushText(), 100);
+            this.textTimer = setInterval(() => {
+                this.parser.flushText();
+            }, TEXT_CHECK_MS);
         }
     }
 
@@ -115,7 +140,6 @@ export class Device {
      * connection to them).
      */
     static async reopen(targetText, handlers = {}, token = undefined, { timeout = 20000 } = {}) {
-        const RETRY_DELAY = 300;   // ms between two tries
         const deadline = Date.now() + timeout;
 
         for (;;) {
@@ -123,7 +147,7 @@ export class Device {
             let device;
             try {
                 device = await Device.open(targetText, {});
-                await device.hello(token, { timeout: 500, attempts: 1 });
+                await device.hello(token, { timeout: REOPEN_TRY_TIMEOUT, attempts: 1 });
                 device.handlers = handlers;
                 return device;
             } catch (error) {
@@ -135,7 +159,9 @@ export class Device {
             }
 
             // wait a little before the next try
-            await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
+            await new Promise(resolve => {
+                setTimeout(resolve, REOPEN_DELAY);
+            });
         }
     }
 
@@ -174,6 +200,7 @@ export class Device {
      * without a word): code "EMSGSIZE".
      */
     request(kind, payload = {}, { timeout = DEFAULT_TIMEOUT, attempts = DEFAULT_ATTEMPTS } = {}) {
+        // the link is gone: nothing can be sent
         if (this.closed) {
             return Promise.reject(new Error("device: connection closed"));
         }
@@ -183,8 +210,8 @@ export class Device {
         const message = encodeMessage(kind, id, payload);
         const isTooLarge = this.maxMessage !== undefined && message.length > this.maxMessage;
         if (isTooLarge) {
-            return Promise.reject(new DeviceError(
-                `${kindName(kind)}: ${message.length} bytes, more than the device takes (${this.maxMessage})`, "EMSGSIZE"));
+            const text = `${kindName(kind)}: ${message.length} bytes, more than the device takes (${this.maxMessage})`;
+            return Promise.reject(new DeviceError(text, "EMSGSIZE"));
         }
 
         // send it; its answer settles the promise (onMessage)
@@ -201,14 +228,18 @@ export class Device {
      * timeout while attempts are left; the last timeout rejects it.
      */
     send(id, entry) {
-        // one attempt more, with its timer
+        // one attempt more
         entry.attempts--;
+
+        // its timer: sent again, or failed, when no answer came in time
         entry.timer = setTimeout(() => {
+            // no answer in time: sent again while attempts are left
             if (entry.attempts > 0) {
                 this.send(id, entry);
                 return;
             }
 
+            // the last one: the request fails
             this.pending.delete(id);
             entry.reject(new Error(`device: no answer to ${kindName(entry.kind)}`));
         }, entry.timeout);
@@ -225,18 +256,21 @@ export class Device {
         try {
             message = decodeMessage(bytes);
         } catch (error) {
-            return;   // not a message of this protocol
+            // not a message of this protocol
+            return;
         }
 
         // an answer settles its request
         const { kind, id, payload } = message;
         const isAnswer = kind === KIND.RESPONSE || kind === KIND.ERROR;
         if (isAnswer) {
+            // an answer to a request already answered (sent again): ignored
             const entry = this.pending.get(id);
             if (entry === undefined) {
-                return;   // answer to a request already answered (repeated)
+                return;
             }
 
+            // its request, settled by the answer or the error
             this.pending.delete(id);
             clearTimeout(entry.timer);
             if (kind === KIND.RESPONSE) {
@@ -247,6 +281,7 @@ export class Device {
                 entry.reject(new DeviceError(text, code));
             }
 
+            // an answer is nothing else
             return;
         }
 
@@ -267,7 +302,7 @@ export class Device {
         this.closed = true;
         clearInterval(this.textTimer);
 
-        for (const [, entry] of this.pending) {
+        for (const entry of this.pending.values()) {
             clearTimeout(entry.timer);
             entry.reject(new Error("device: connection closed"));
         }

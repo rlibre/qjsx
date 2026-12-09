@@ -48,7 +48,7 @@ bool SlotStorage::open(const Flash *flash, uintptr_t firmwareEnd) {
  * 2. its header and the room of the package erased, sector by sector;
  * 3. the upload remembered.
  */
-bool SlotStorage::beginUpload(size_t size) {
+agent::UploadStart SlotStorage::beginUpload(size_t size) {
     _mutex.lock();
 
     // the target
@@ -56,11 +56,19 @@ bool SlotStorage::beginUpload(size_t size) {
     int installedSlot = findInstalled(&installedHeader);
     int target = installedSlot == 0 ? 1 : 0;
 
-    bool fits = _opened && size > 0 && size <= _slotSize - headerSize();
-    bool free = target != _mappedSlot;
-    if (!fits || !free) {
+    // it must exist, hold the package and not be the one the program runs from
+    agent::UploadStart refusal = agent::UploadStart::Ready;
+    if (!_opened) {
+        refusal = agent::UploadStart::Failed;
+    } else if (size == 0 || size > _slotSize - headerSize()) {
+        refusal = agent::UploadStart::DoesNotFit;
+    } else if (target == _mappedSlot) {
+        refusal = agent::UploadStart::InUse;
+    }
+
+    if (refusal != agent::UploadStart::Ready) {
         _mutex.unlock();
-        return false;
+        return refusal;
     }
 
     // erase: the slot is now empty
@@ -79,7 +87,7 @@ bool SlotStorage::beginUpload(size_t size) {
     _pageFill = 0;
     _uploadSequence = installedSlot == NO_SLOT ? 1 : installedHeader.sequence + 1;
     _mutex.unlock();
-    return ok;
+    return ok ? agent::UploadStart::Ready : agent::UploadStart::Failed;
 }
 
 /**

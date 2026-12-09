@@ -111,16 +111,15 @@ WebSocket) were left out of this list.
 
 ## Minor
 
-- Found while fixing point 2: the agent keeps only the LAST answer of the debugger. A
-  request whose answer was lost and that is resent after another debugger request was
-  answered runs a second time. E.g. a DEBUG_DETACH of a leaving VS Code client, resent
-  after the new client's DEBUG_ATTACH, turns debugging off again. Needs a lost frame.
+- NOTED in `doc/known-bugs.md` 2026-12-09, not fixed (user: rare, debugging only). Found
+  while fixing point 2: a request whose answer was lost runs a second time when resent
+  after another debugger request was answered.
 
-25. UPLOAD_BEGIN's size truncated to `size_t` on 32-bit boards (`agent.cpp:625`, only
+25. DONE 2026-12-09 (`doc/history.md`: a bound of 32 MB, user). UPLOAD_BEGIN's size truncated to `size_t` on 32-bit boards (`agent.cpp:625`, only
     `size > 0` checked): a buggy host can install an empty package.
-26. STARTED can name the wrong build id, in a very narrow window
+26. NOTED in `doc/known-bugs.md` 2026-12-09, not fixed (user). STARTED can name the wrong build id, in a very narrow window
     (`common/agent/runner.cpp:229`).
-27. "cannot store a package of this size" (`agent.cpp:675`) when the real cause is the
+27. DONE 2026-12-09 (`doc/history.md`). "cannot store a package of this size" (`agent.cpp:675`) when the real cause is the
     slot still being used by the program.
 28. DONE 2026-12-08 with point 18 (`doc/history.md`). Names ending in `.qjsx-part` collide with the agent's temporary files
     (`data_files.cpp:20`).
@@ -142,3 +141,95 @@ WebSocket) were left out of this list.
 34. **The pause-on-exceptions mode outlives its debug session on the device**: a session
     attached after another one that asked for "all" pauses on every exception until it
     sets a mode itself (js-debug always does; `DebugSession` users may not).
+
+## Found by the style pass of host/js (2026-12-09)
+
+Reported by the agents that restyled these files (none of them checked yet: read the
+code first). They change nothing of the style pass, which kept the behaviour as it was.
+
+35. **`cdp.js` `scopeVariables()` uses a pause that may be gone**: after `await
+    this.session.scopes(level)` it writes into `this.pause.scopes` without checking
+    that the pause is still the same. A resume during the request: a TypeError on
+    `null`; a new pause during it: the old pause's variables cached for the new one
+    (VS Code shows wrong variables).
+36. **`cdp.js` `addBreakpoint()` keeps a breakpoint whose `urlRegex` is invalid**:
+    `matchesUrl()` throws in `bindBreakpoint()` after the breakpoint is kept; the
+    command fails, the breakpoint stays and fails again (a `breakpoint:` status) at
+    every run start.
+37. **`debugsession.js` `queueEvent()`**: an asynchronous `onError` that rejects
+    leaves `this.events` rejected: every later event skips `handleEvent()` and goes
+    to `onError`.
+38. **Names inherited from `Object.prototype` taken as table entries**: `cdp.js`
+    `handle()` calls `COMMANDS["constructor"]` / `"toString"` instead of answering
+    "not found"; `debugsession.js` `setPauseOnExceptions("toString")` sends a
+    function as MODE.
+39. **`debugsession.js` imports `SLOT_KIND` without using it.**
+40. **`inflate.js` `HuffmanCode` does not refuse over-subscribed or incomplete code
+    lengths**: a damaged stream decodes garbage (or reads an undefined symbol)
+    until the Adler-32 check at the end, instead of a clear error at once.
+41. **`image.js` `encodeImage()` (exported, also used by tests/clip.test.js) does not
+    check that width and height fit 16 bits**: `setUint16` cuts a larger size
+    silently (`decodePng` limits a PNG to 4096, direct callers are exposed).
+42. **`image.js` `to8Bits()`**: truncates 16-bit samples (high byte) but rounds the
+    samples of 1 to 4 bits; an inconsistency, not a crash.
+
+## Found by the review of lib/stdlib (2026-12-09)
+
+Checked in the code (detail and the style findings: `temp/review-stdlib.md`).
+
+43. **`ui/theme.js` `Theme._prepare()` returns before setting `scale`** when the styles are
+    not a function (`new Theme({ styles: {...} })`, or a default theme reused by a
+    second Ui): `scale` stays 1, `ppi` is ignored, the drag threshold and the scroll
+    bars stay raw pixels (on the Tab5, 8 px is under 1 mm: a tap becomes a scroll).
+44. **`ui/component.js` `add(child, index)` of a child already there** removes it before
+    inserting: the indexes shift (`[a, b, c]`, `add(a, 2)` gives `[b, c, a]`, not
+    `[b, a, c]`).
+45. **`ui/list.js` `List` default rows: `style.gap || 8`**: a gap of 0 cannot be chosen, 8 is
+    not scaled (the default theme gives `List::item` no gap). Same family: raw pixel
+    fallbacks `?? 3`, `?? 1`, `?? 44`.
+46. **`path.js` `basename("README", "")` gives `""`** (`endsWith("")` is true, then
+    `slice(0, -0)`); Node gives `"README"`. Common: `basename(name, extname(name))`.
+47. **`path.js` `extname("..")` gives `"."`**; Node gives `""`.
+48. **`path.js` `dirname("a//b")` gives `"a"`**, Node `"a/"` (Node keeps repeated
+    slashes); align with Node or write the difference in `path.d.ts`.
+49. **Names inherited from `Object.prototype` accepted as types**: `rgbled.js` 93,
+    `display.js` 213, `touch.js` 223-224 (`"toString"`, `"constructor"`): an error far
+    from its cause instead of the RangeError (same family as 38).
+50. **`display.js` `type: "builtin"`**: when `new Pwm(backlight)` throws, the `Screen`
+    opened just before is not closed (the SPI path closes everything).
+51. **`touch.js` `bus: null`**: `#ownsBus` is false (`=== undefined`) but `??` opens an
+    I2c that `close()` never closes.
+52. **`scroll.js` `paint()` without try / finally**: when the program's `draw` throws,
+    the origin and the clip stay set (the next drawing is moved and cut until the next
+    show / clear).
+53. **`scroll.js` `handleTouch()`**: a finger put down outside the view and moved into
+    it is taken as put down where it entered: the program loses its finger, and a
+    phantom `tap` when lifted within 8 px.
+54. Latent: `scroll.js` `Momentum.start()` does not stop a momentum going on (the old
+    interval is never cleared, then a TypeError every 16 ms); not reached today (callers
+    stop it first).
+
+## Found by the style pass of lib/stdlib (2026-12-09)
+
+Reported by the agents that restyled these files; 58 and 60 checked in the code, the
+others to check first.
+
+55. **`ui/controls.js` `Slider.#fit`**: the value may end on `max` off a step (min 0,
+    max 10, step 4, value 10: `round(2.5) * 4 = 12`, clamped to 10; the web gives 8).
+56. **`ui/controls.js` `Slider.value = NaN`**: no error, the value stays NaN, and each
+    assignment draws again (`NaN !== NaN`).
+57. **`stdlib/ui` without a `width` / `height` for the parts `track`, `thumb`, `box`** in
+    the theme: positions become NaN without a message (`Switch.draw`, `Checkbox.draw`).
+58. **`ui/base.js` `parseRule`: `STATE_BITS[name]` finds the names inherited from
+    `Object.prototype`**: `"Button:constructor"` is accepted (a function `|` gives 0,
+    `stateCount` 1): a rule that always applies instead of the TypeError (family of 38,
+    49).
+59. **`ui/list.js` `set items` does not reset the pressed row**: the list replaced while
+    a finger is down, `onClick` at the lift gets the item of the new list at that index.
+60. **`ui/component.js` `#resolve`: `colors[name]` finds the names inherited from
+    `Object.prototype`** (`theme.colors` is a plain object): `backgroundColor:
+    "constructor"` becomes the function `Object` instead of null; the error shows far
+    away, when drawing (family of 49).
+61. **`display.js` `setClip()` without arguments, or with `x` undefined instead of
+    null**, does not remove the clip: `Math.max(0, undefined)` is NaN, written 0 in the
+    Int16Array: a 0x0 clip that cuts everything drawn after it.

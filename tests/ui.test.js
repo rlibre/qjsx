@@ -144,6 +144,17 @@ function boxOf(component) {
     return `${x},${y} ${width}x${height}`;
 }
 
+// The boxes of a component and of all its descendants, as text.
+function allBoxes(component) {
+    const boxes = [boxOf(component)];
+
+    for (const child of component.children) {
+        boxes.push(allBoxes(child));
+    }
+
+    return boxes.join(" | ");
+}
+
 // A tap: down, then up at the same place.
 async function tap(touch, x, y) {
     touch.down(x, y);
@@ -248,14 +259,15 @@ await settle();
 equal(JSON.stringify(display.shows), "[[[10,58,460,20]]]", "a label changed: only its box shown");
 
 {
-    // the same width: drawn again, no layout; another width: a layout
+    // the same width, or another one in a stretched label: never a layout
+    // of the whole page (laid out from the label only)
     const passBefore = ui._pass;
     label.text = "hgfedcba";
     await settle();
     equal(ui._pass, passBefore, "a text of the same size: no layout of the page");
     label.text = "abcdefghij";
     await settle();
-    equal(ui._pass, passBefore + 1, "a text of another size: a layout of the page");
+    equal(ui._pass, passBefore, "a text of another size: no layout of the whole page either");
     label.text = "abcdefgh";
     await settle();
 }
@@ -293,6 +305,81 @@ check(display.calls.some(call => call[0] === "text" && call[3] === "abcdefgh"), 
     equal(JSON.stringify(clipBefore), JSON.stringify(["clip", 10, 58, 460, 20]), "a component is cut to its own box (a text too long never draws on a neighbor)");
 }
 check(display.calls.some(call => call[0] === "fillRoundRect" && call[1] === 10 && call[2] === 83), "the button's rounded background is drawn in its box");
+
+// ### 4b. laid out from a change ##############################################
+
+// After each change, the page is laid out only from the changed component
+// (no new pass); its boxes must then be those a layout of the whole page
+// gives.
+{
+    const { ui: changeUi } = makeUi();
+    const name = new Label({ text: "Room" });
+    const value = new Label({ text: "21" });
+    const shared = new Button({ text: "Go", style: { flex: 1 } });
+    const other = new Button({ text: "Stop", style: { flex: 1 } });
+    const line = new HBox({ style: { gap: 8 }, children: [name, value, shared, other] });
+    const caption = new Label({ text: "caption" });
+    const narrow = new VBox({ style: { width: 60 }, children: [new Label({ text: "n" })] });
+    const halfBox = new VBox({ style: { width: "50%" }, children: [new Label({ text: "h" })] });
+    const halfLine = new HBox({ children: [halfBox, new Label({ text: "after" })] });
+    const toggle = new Checkbox({ text: "Away" });
+    toggle.addStyle({ padding: 6 }, ":checked");
+    const column = new VBox({ style: { padding: 4, gap: 4 }, children: [line, caption, narrow, halfLine, toggle] });
+    changeUi.show(column);
+    await settle();
+
+    // the pass of the last layout of the whole page
+    let lastPass = changeUi._pass;
+
+    // after a change: no new pass, then the boxes compared with a layout of
+    // the whole page
+    async function checkAsFullLayout(message) {
+        equal(changeUi._pass, lastPass, `${message}: no layout of the whole page`);
+        const partial = allBoxes(column);
+
+        changeUi._requestLayout();
+        await settle();
+        equal(allBoxes(column), partial, `${message}: the boxes of a layout of the whole page`);
+        lastPass = changeUi._pass;
+    }
+
+    value.text = "21.5 degrees";
+    await settle();
+    await checkAsFullLayout("a wider text in a line (its neighbors move)");
+
+    shared.text = "Go further";
+    await settle();
+    await checkAsFullLayout("a longer text in a flex child");
+
+    caption.className = "title";
+    await settle();
+    await checkAsFullLayout("a taller text (title font) in a column");
+
+    narrow.children[0].text = "far too wide for its column";
+    await settle();
+    await checkAsFullLayout("a text wider than its stretched line");
+
+    halfBox.children[0].text = "half and more";
+    await settle();
+    await checkAsFullLayout("a text in a box 50% wide");
+
+    other.hidden = true;
+    await settle();
+    await checkAsFullLayout("a flex child hidden (the shares change)");
+    other.hidden = false;
+    await settle();
+    await checkAsFullLayout("... and shown again");
+
+    toggle.checked = true;
+    await settle();
+    await checkAsFullLayout("a state that changes a padding");
+
+    column.add(new Label({ text: "added" }), 1);
+    await settle();
+    await checkAsFullLayout("a child added");
+
+    changeUi.close();
+}
 
 // ### 5. the finger ###########################################################
 

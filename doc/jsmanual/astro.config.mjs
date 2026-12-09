@@ -82,6 +82,7 @@ export default defineConfig({
 						{ label: 'User interfaces', slug: 'guides/ui' },
 						{ label: 'Small tasks', slug: 'guides/tasks' },
 						{ label: 'Good practices', slug: 'guides/good-practices' },
+						{ label: 'Profiling', slug: 'guides/profiling' },
 						{ label: 'The digital twin', slug: 'guides/twin' },
 						{ label: 'Debugging in VS Code', slug: 'guides/debugging' },
 						{ label: 'Libraries', slug: 'guides/libraries' },

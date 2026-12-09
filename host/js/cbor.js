@@ -10,9 +10,41 @@
 //   byte strings (Uint8Array), text strings, arrays, maps (keys: integers or
 //   strings, decoded into Map), false, true, null, undefined.
 // No tags, no indefinite lengths.
+//
+// Every item starts with a head: its major type in the 3 high bits, an
+// additional information in the 5 others (a small value, or how many bytes
+// of argument follow).
 
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+// ### Constants ###############################################################
+
+const encoder = new TextEncoder();   // text -> UTF-8 bytes
+const decoder = new TextDecoder();   // UTF-8 bytes -> text
+
+// The major types (RFC 8949 3.1).
+const MAJOR_UNSIGNED = 0;   // an integer >= 0
+const MAJOR_NEGATIVE = 1;   // an integer < 0, stored as -1 - value
+const MAJOR_BYTES = 2;      // a byte string
+const MAJOR_TEXT = 3;       // a UTF-8 text string
+const MAJOR_ARRAY = 4;      // an array: its items follow
+const MAJOR_MAP = 5;        // a map: its keys and values follow
+const MAJOR_SIMPLE = 7;     // false, true, null, undefined, floats
+
+// The additional information that says how many bytes of argument follow.
+const ARGUMENT_1_BYTE = 24;
+const ARGUMENT_2_BYTES = 25;
+const ARGUMENT_4_BYTES = 26;
+const ARGUMENT_8_BYTES = 27;
+
+// The additional information of the values of major type 7 (RFC 8949 3.3).
+const SIMPLE_FALSE = 20;
+const SIMPLE_TRUE = 21;
+const SIMPLE_NULL = 22;
+const SIMPLE_UNDEFINED = 23;
+const FLOAT_16 = 25;
+const FLOAT_32 = 26;
+const FLOAT_64 = 27;
+
+// #############################################################################
 
 // ### Encoding ################################################################
 
@@ -24,8 +56,8 @@ class Writer {
      * Starts with a small buffer, grown on demand.
      */
     constructor() {
-        this.bytes = new Uint8Array(64);
-        this.length = 0;
+        this.bytes = new Uint8Array(64);   // the buffer; its first 'length' bytes are written
+        this.length = 0;                   // bytes written
     }
 
     /**
@@ -74,21 +106,21 @@ class Writer {
         const type = major << 5;
 
         // the argument fits in the initial byte, or follows it on 1, 2, 4 or 8 bytes
-        if (value < 24) {
+        if (value < ARGUMENT_1_BYTE) {
             this.byte(type | value);
         } else if (value < 0x100) {
-            this.byte(type | 24);
+            this.byte(type | ARGUMENT_1_BYTE);
             this.byte(value);
         } else if (value < 0x10000) {
-            this.byte(type | 25);
+            this.byte(type | ARGUMENT_2_BYTES);
             this.byte(value >> 8);
             this.byte(value & 0xff);
         } else if (value < 0x100000000) {
-            this.byte(type | 26);
+            this.byte(type | ARGUMENT_4_BYTES);
             this.append([value >>> 24, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff]);
         } else {
             // 64 bits: bit operators work on 32 bits, so split into two halves
-            this.byte(type | 27);
+            this.byte(type | ARGUMENT_8_BYTES);
             const high = Math.floor(value / 0x100000000);
             const low = value >>> 0;
             this.append([high >>> 24, (high >>> 16) & 0xff, (high >>> 8) & 0xff, high & 0xff,
@@ -102,35 +134,39 @@ class Writer {
     value(value) {
         // simple values, numbers, strings, bytes, arrays, maps, then plain objects
         if (value === false) {
-            this.byte(0xf4);
+            this.head(MAJOR_SIMPLE, SIMPLE_FALSE);
         } else if (value === true) {
-            this.byte(0xf5);
+            this.head(MAJOR_SIMPLE, SIMPLE_TRUE);
         } else if (value === null) {
-            this.byte(0xf6);
+            this.head(MAJOR_SIMPLE, SIMPLE_NULL);
         } else if (value === undefined) {
-            this.byte(0xf7);
+            this.head(MAJOR_SIMPLE, SIMPLE_UNDEFINED);
         } else if (typeof value === "number") {
             this.number(value);
         } else if (typeof value === "string") {
             const bytes = encoder.encode(value);
-            this.head(3, bytes.length);
+            this.head(MAJOR_TEXT, bytes.length);
             this.append(bytes);
         } else if (value instanceof Uint8Array) {
-            this.head(2, value.length);
+            this.head(MAJOR_BYTES, value.length);
             this.append(value);
         } else if (Array.isArray(value)) {
-            this.head(4, value.length);
-            value.forEach(item => this.value(item));
+            this.head(MAJOR_ARRAY, value.length);
+
+            for (const item of value) {
+                this.value(item);
+            }
         } else if (value instanceof Map) {
-            this.head(5, value.size);
-            value.forEach((item, key) => {
+            this.head(MAJOR_MAP, value.size);
+
+            for (const [key, item] of value) {
                 this.value(key);
                 this.value(item);
-            });
+            }
         } else if (typeof value === "object") {
-            // Plain object: keys that look like integers become integers.
+            // a plain object: keys that look like integers become integers
             const entries = Object.entries(value);
-            this.head(5, entries.length);
+            this.head(MAJOR_MAP, entries.length);
 
             for (const [key, item] of entries) {
                 const isIntegerKey = /^(0|[1-9][0-9]*)$/.test(key);
@@ -147,20 +183,20 @@ class Writer {
      * (-0 too: an integer has no sign of zero).
      */
     number(value) {
-        // integers: major type 0 (positive) or 1 (negative, stored as -1 - value)
+        // integers: positive, or negative stored as -1 - value
         const isInteger = Number.isSafeInteger(value) && !Object.is(value, -0);
         if (isInteger) {
             if (value >= 0) {
-                this.head(0, value);
+                this.head(MAJOR_UNSIGNED, value);
             } else {
-                this.head(1, -1 - value);
+                this.head(MAJOR_NEGATIVE, -1 - value);
             }
 
             return;
         }
 
         // anything else: a float on 64 bits, big endian
-        this.byte(0xfb);
+        this.byte((MAJOR_SIMPLE << 5) | FLOAT_64);
         const bytes = new Uint8Array(8);
         new DataView(bytes.buffer).setFloat64(0, value);
         this.append(bytes);
@@ -186,17 +222,42 @@ class Reader {
      * Reads 'bytes' (a Uint8Array) from its first byte.
      */
     constructor(bytes) {
-        this.bytes = bytes;
-        this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-        this.position = 0;
+        this.bytes = bytes;   // what is read
+        this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);   // for the floats
+        this.position = 0;    // the next byte to read
     }
 
     /**
      * Throws when fewer than 'count' bytes are left.
      */
     need(count) {
+        // the value goes past the end of the bytes
         if (this.position + count > this.bytes.length) {
             throw new Error("cbor: truncated data");
+        }
+    }
+
+    /**
+     * The number of bytes of argument that the additional information 'info'
+     * announces; undefined for one this subset does not read.
+     */
+    argumentSize(info) {
+        switch (info) {
+            case ARGUMENT_1_BYTE: {
+                return 1;
+            }
+            case ARGUMENT_2_BYTES: {
+                return 2;
+            }
+            case ARGUMENT_4_BYTES: {
+                return 4;
+            }
+            case ARGUMENT_8_BYTES: {
+                return 8;
+            }
+            default: {
+                return undefined;
+            }
         }
     }
 
@@ -205,13 +266,12 @@ class Reader {
      */
     argument(info) {
         // small values are the additional information itself
-        if (info < 24) {
+        if (info < ARGUMENT_1_BYTE) {
             return info;
         }
 
-        // else 24..27 say how many bytes follow
-        const sizes = { 24: 1, 25: 2, 26: 4, 27: 8 };
-        const size = sizes[info];
+        // else it says how many bytes follow
+        const size = this.argumentSize(info);
         if (size === undefined) {
             throw new Error(`cbor: unsupported additional information ${info}`);
         }
@@ -240,27 +300,27 @@ class Reader {
 
         // one case per major type
         switch (major) {
-            case 0: {
+            case MAJOR_UNSIGNED: {
                 return this.argument(info);
             }
-            case 1: {
+            case MAJOR_NEGATIVE: {
                 return -1 - this.argument(info);
             }
-            case 2: {
+            case MAJOR_BYTES: {
                 const length = this.argument(info);
                 this.need(length);
                 const bytes = this.bytes.slice(this.position, this.position + length);
                 this.position += length;
                 return bytes;
             }
-            case 3: {
+            case MAJOR_TEXT: {
                 const length = this.argument(info);
                 this.need(length);
                 const text = decoder.decode(this.bytes.subarray(this.position, this.position + length));
                 this.position += length;
                 return text;
             }
-            case 4: {
+            case MAJOR_ARRAY: {
                 const length = this.argument(info);
                 const items = [];
 
@@ -270,7 +330,7 @@ class Reader {
 
                 return items;
             }
-            case 5: {
+            case MAJOR_MAP: {
                 const length = this.argument(info);
                 const map = new Map();
 
@@ -281,7 +341,7 @@ class Reader {
 
                 return map;
             }
-            case 7: {
+            case MAJOR_SIMPLE: {
                 return this.simple(info);
             }
             default: {
@@ -295,31 +355,31 @@ class Reader {
      */
     simple(info) {
         switch (info) {
-            case 20: {
+            case SIMPLE_FALSE: {
                 return false;
             }
-            case 21: {
+            case SIMPLE_TRUE: {
                 return true;
             }
-            case 22: {
+            case SIMPLE_NULL: {
                 return null;
             }
-            case 23: {
+            case SIMPLE_UNDEFINED: {
                 return undefined;
             }
-            case 25: {
+            case FLOAT_16: {
                 this.need(2);
                 const half = this.view.getUint16(this.position);
                 this.position += 2;
                 return halfToNumber(half);
             }
-            case 26: {
+            case FLOAT_32: {
                 this.need(4);
                 const value = this.view.getFloat32(this.position);
                 this.position += 4;
                 return value;
             }
-            case 27: {
+            case FLOAT_64: {
                 this.need(8);
                 const value = this.view.getFloat64(this.position);
                 this.position += 8;
@@ -359,6 +419,7 @@ function halfToNumber(half) {
  * CBOR bytes -> JS value; throws when the bytes hold more than one value.
  */
 export function decode(bytes) {
+    // one value, and nothing after it
     const reader = new Reader(bytes);
     const value = reader.value();
     if (reader.position !== bytes.length) {

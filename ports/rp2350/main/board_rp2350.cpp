@@ -192,10 +192,11 @@ public:
 
     /**
      * Erases the slot that is neither installed nor running, for a package
-     * of 'size' bytes. False if it does not fit, or if both slots are busy
-     * (a program still runs from the slot an upload would need).
+     * of 'size' bytes. Says why it cannot: not opened, a package too large
+     * for a slot, or both slots busy (a program still runs from the slot an
+     * upload would need).
      */
-    bool beginUpload(size_t size) override {
+    agent::UploadStart beginUpload(size_t size) override {
         _mutex.lock();
 
         // the target: the slot that is not installed
@@ -203,12 +204,19 @@ public:
         int installedSlot = findInstalled(&installedHeader);
         int target = installedSlot == 0 ? 1 : 0;
 
-        // it must hold the package and not be the one the program runs from
-        bool fits = _opened && size > 0 && size <= _slotSize - HEADER_SIZE;
-        bool free = target != _mappedSlot;
-        if (!fits || !free) {
+        // it must exist, hold the package and not be the one the program runs from
+        agent::UploadStart refusal = agent::UploadStart::Ready;
+        if (!_opened) {
+            refusal = agent::UploadStart::Failed;
+        } else if (size == 0 || size > _slotSize - HEADER_SIZE) {
+            refusal = agent::UploadStart::DoesNotFit;
+        } else if (target == _mappedSlot) {
+            refusal = agent::UploadStart::InUse;
+        }
+
+        if (refusal != agent::UploadStart::Ready) {
             _mutex.unlock();
-            return false;
+            return refusal;
         }
 
         // erase the header and the room of the package, one sector at a time:
@@ -227,7 +235,7 @@ public:
         _pageFill = 0;
         _uploadSequence = installedSlot == NO_SLOT ? 1 : installedHeader.sequence + 1;
         _mutex.unlock();
-        return ok;
+        return ok ? agent::UploadStart::Ready : agent::UploadStart::Failed;
     }
 
     /**

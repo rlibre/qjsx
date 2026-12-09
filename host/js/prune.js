@@ -38,23 +38,28 @@
 // clause nothing imports, of a name of an import clause the module does not
 // use: with the comma after it, so the clause stays valid, 'import {} from'
 // at worst, which still runs the module) is replaced by spaces, line ends
-// kept, and the
-// module is compiled again: the positions of everything else are unchanged,
-// the debugger reads the original source.
+// kept, and the module is compiled again: the positions of everything else
+// are unchanged, the debugger reads the original source.
 import { normalizeImport } from "qjsx:compile";
 import { isNativeModule } from "qjsx:library";
-import { placeOf } from "qjsx:util";
+import { placeOf, encodeText } from "qjsx:util";
 
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+// ### Constants ###############################################################
 
-// ### Exports ##################################################################
+const decoder = new TextDecoder();   // UTF-8 bytes -> text
+
+// The bytes blankRanges() writes and keeps.
+const SPACE = 0x20;
+const LINE_FEED = 0x0a;
+const CARRIAGE_RETURN = 0x0d;
+
+// ### Exports #################################################################
 
 /**
- * True if the import entry 'entry' of an outline is a name of an import
- * clause with its range, which can be left out.
+ * True if the import or export entry 'entry' of an outline is a name of an
+ * import or export clause with its range, which can be left out.
  */
-function isClauseImport(entry) {
+function isClauseEntry(entry) {
     return entry.end > entry.start;
 }
 
@@ -63,6 +68,7 @@ function isClauseImport(entry) {
  * modules (normalized names).
  */
 function exportTable(name, outline) {
+    // its exports by name, and its 'export * from' modules
     const byName = new Map();
     const starModules = [];
 
@@ -89,6 +95,7 @@ function exportsName(modules, name, exported, seen = new Set()) {
         return false;
     }
 
+    // seen now: a cycle of 'export * from' stops here
     seen.add(name);
 
     // its own exports
@@ -103,10 +110,18 @@ function exportsName(modules, name, exported, seen = new Set()) {
     }
 
     // else the modules it re-exports
-    return table.starModules.some(star => exportsName(modules, star, exported, seen));
+    for (const star of table.starModules) {
+        // found through one of them
+        if (exportsName(modules, star, exported, seen)) {
+            return true;
+        }
+    }
+
+    // nowhere
+    return false;
 }
 
-// ### Import check #############################################################
+// ### Import check ############################################################
 
 /**
  * Checks that every name imported by a module of 'modules' (Map(name ->
@@ -123,17 +138,28 @@ export function checkImports(modules) {
             continue;
         }
 
-        const sourceBytes = encoder.encode(module.source);
+        // the positions of the outline are byte offsets
+        const sourceBytes = encodeText(module.source);
 
-        // the imports, then the re-exports of single names
-        const imported = module.outline.imports
-            .filter(entry => entry.imported !== "*")
-            .map(entry => ({ module: entry.module, name: entry.imported, position: entry.position }));
-        const reexported = module.outline.exports
-            .filter(entry => entry.exported !== null && entry.module !== null && entry.local !== "*")
-            .map(entry => ({ module: entry.module, name: entry.local, position: entry.start }));
+        // the names it wants from other modules: those it imports (not
+        // 'import * as', which needs no name)
+        const wantedNames = [];
 
-        for (const wanted of [...imported, ...reexported]) {
+        for (const entry of module.outline.imports) {
+            if (entry.imported !== "*") {
+                wantedNames.push({ module: entry.module, name: entry.imported, position: entry.position });
+            }
+        }
+
+        // and those it re-exports one by one ('export { a } from')
+        for (const entry of module.outline.exports) {
+            const isSingleReexport = entry.exported !== null && entry.module !== null && entry.local !== "*";
+            if (isSingleReexport) {
+                wantedNames.push({ module: entry.module, name: entry.local, position: entry.start });
+            }
+        }
+
+        for (const wanted of wantedNames) {
             // only the modules of the package
             const target = normalizeImport(name, wanted.module);
             const isOutside = isNativeModule(target) || !modules.has(target);
@@ -150,7 +176,7 @@ export function checkImports(modules) {
     }
 }
 
-// ### Use of the names #########################################################
+// ### Use of the names ########################################################
 
 /**
  * The state of one module during the walk.
@@ -160,24 +186,26 @@ class ModuleUse {
      * The use of the module 'name' ({ imports, outline }): nothing used yet.
      */
     constructor(name, module) {
-        this.name = name;
-        this.imports = module.imports;   // [{ specifier, name }]
-        this.outline = module.outline ?? null;
+        this.name = name;                                  // module name
+        this.imports = module.imports;                     // [{ specifier, name }]
+        this.outline = module.outline ?? null;             // null: a library made before the outlines
         this.hasOutline = this.outline !== null;
-        this.keepsAll = !this.hasOutline || this.outline.hasEval;
-        this.table = this.hasOutline ? exportTable(name, this.outline) : null;
+        this.keepsAll = !this.hasOutline || this.outline.hasEval;   // nothing of it is left out
+        this.table = this.hasOutline ? exportTable(name, this.outline) : null;   // its exports (exportTable)
 
         // which statement declares each top-level name, which import each
         // local name comes from
-        this.declaredBy = new Map();
-        this.importOf = new Map();
+        this.declaredBy = new Map();   // top-level name -> index of its statement
+        this.importOf = new Map();     // local name -> import entry of the outline
 
         if (this.hasOutline) {
-            this.outline.statements.forEach((statement, index) => {
-                for (const declared of statement.declared) {
+            const statements = this.outline.statements;
+
+            for (let index = 0; index < statements.length; index++) {
+                for (const declared of statements[index].declared) {
                     this.declaredBy.set(declared, index);
                 }
-            });
+            }
 
             for (const entry of this.outline.imports) {
                 this.importOf.set(entry.local, entry);
@@ -185,10 +213,10 @@ class ModuleUse {
         }
 
         // what the walk found used
-        this.keptStatements = new Set();   // indexes
-        this.usedNames = new Set();
-        this.usedExports = new Set();
-        this.allExportsUsed = false;
+        this.keptStatements = new Set();   // indexes of the statements kept
+        this.usedNames = new Set();        // its local names used
+        this.usedExports = new Set();      // its exported names used by other modules
+        this.allExportsUsed = false;       // true: every export is used ('import * as')
     }
 }
 
@@ -200,7 +228,7 @@ class UseWalk {
      * One ModuleUse per module of 'modules' (Map(name -> module)).
      */
     constructor(modules) {
-        this.uses = new Map();
+        this.uses = new Map();   // module name -> ModuleUse
 
         for (const [name, module] of modules) {
             this.uses.set(name, new ModuleUse(name, module));
@@ -214,34 +242,41 @@ class UseWalk {
      */
     start() {
         for (const use of this.uses.values()) {
-            // no outline: every export of what it imports is used
+            // no outline: every export of what it imports is used, and
+            // nothing else is known of it
             if (!use.hasOutline) {
                 for (const imported of use.imports) {
                     this.useAllExports(imported.name);
                 }
+
                 continue;
             }
 
             // the statements that do something, all of them when it keeps all
-            use.outline.statements.forEach((statement, index) => {
-                if (!statement.removable || use.keepsAll) {
+            const statements = use.outline.statements;
+
+            for (let index = 0; index < statements.length; index++) {
+                if (!statements[index].removable || use.keepsAll) {
                     this.keepStatement(use, index);
                 }
-            });
+            }
 
-            // keeping all: every export and every import used
+            // keeping all: every export and every import used, nothing more
+            // to look at
             if (use.keepsAll) {
                 this.useAllExports(use.name);
+
                 for (const imported of use.outline.imports) {
                     this.useName(use, imported.local);
                 }
+
                 continue;
             }
 
             // an import that stays even unused: its export must stay too
             // ('import * as' needs none)
             for (const imported of use.outline.imports) {
-                const staysUnused = !isClauseImport(imported) && imported.imported !== "*";
+                const staysUnused = !isClauseEntry(imported) && imported.imported !== "*";
                 if (staysUnused) {
                     this.useImport(use, imported);
                 }
@@ -253,11 +288,14 @@ class UseWalk {
      * A statement is kept: the names it uses are used.
      */
     keepStatement(use, index) {
+        // kept already: its names are used already
         if (use.keptStatements.has(index)) {
             return;
         }
 
         use.keptStatements.add(index);
+
+        // the names it uses
 
         for (const name of use.outline.statements[index].references) {
             this.useName(use, name);
@@ -269,6 +307,7 @@ class UseWalk {
      * imports.
      */
     useName(use, name) {
+        // used already: followed already
         if (use.usedNames.has(name)) {
             return;
         }
@@ -293,6 +332,7 @@ class UseWalk {
      * (all of them for 'import * as').
      */
     useImport(use, imported) {
+        // the module it comes from: all its exports, or one
         const target = normalizeImport(use.name, imported.module);
         if (imported.imported === "*") {
             this.useAllExports(target);
@@ -306,9 +346,11 @@ class UseWalk {
      * export it re-exports.
      */
     useExport(name, exported) {
+        // a native module, one without outline (it keeps all), or done already
         const use = this.uses.get(name);
-        if (use === undefined || !use.hasOutline || use.usedExports.has(exported)) {
-            return;   // a native module, one without outline (keeps all), or done
+        const nothingToDo = use === undefined || !use.hasOutline || use.usedExports.has(exported);
+        if (nothingToDo) {
+            return;
         }
 
         use.usedExports.add(exported);
@@ -320,9 +362,11 @@ class UseWalk {
             for (const star of use.table.starModules) {
                 this.useExport(star, exported);
             }
+
             return;
         }
 
+        // its own: the entry is used
         this.useEntry(use, entry);
     }
 
@@ -349,8 +393,10 @@ class UseWalk {
      * Every export of the module 'name' is used ('import * as').
      */
     useAllExports(name) {
+        // a native module, one without outline (it keeps all), or done already
         const use = this.uses.get(name);
-        if (use === undefined || !use.hasOutline || use.allExportsUsed) {
+        const nothingToDo = use === undefined || !use.hasOutline || use.allExportsUsed;
+        if (nothingToDo) {
             return;
         }
 
@@ -369,7 +415,7 @@ class UseWalk {
     }
 }
 
-// ### Leaving out ##############################################################
+// ### Leaving out #############################################################
 
 /**
  * The ranges [start, end) of a module to replace by spaces: its removable
@@ -381,17 +427,19 @@ function unusedRanges(use) {
     const ranges = [];
 
     // the removable statements not kept
-    use.outline.statements.forEach((statement, index) => {
+    const statements = use.outline.statements;
+
+    for (let index = 0; index < statements.length; index++) {
+        const statement = statements[index];
         const isUnused = statement.removable && !use.keptStatements.has(index);
         if (isUnused) {
             ranges.push({ start: statement.start, end: statement.end, names: statement.declared });
         }
-    });
+    }
 
     // the names of export clauses nothing imports
     for (const entry of use.outline.exports) {
-        const isClauseName = entry.end > entry.start;
-        if (isClauseName && !use.usedExports.has(entry.exported)) {
+        if (isClauseEntry(entry) && !use.usedExports.has(entry.exported)) {
             ranges.push({ start: entry.start, end: entry.end, names: [] });
         }
     }
@@ -399,7 +447,7 @@ function unusedRanges(use) {
     // the names of import clauses the module does not use: else it would
     // still ask the other module for an export that may be left out
     for (const entry of use.outline.imports) {
-        if (isClauseImport(entry) && !use.usedNames.has(entry.local)) {
+        if (isClauseEntry(entry) && !use.usedNames.has(entry.local)) {
             ranges.push({ start: entry.start, end: entry.end, names: [] });
         }
     }
@@ -412,10 +460,8 @@ function unusedRanges(use) {
  * lines, and the byte offsets, of everything else are unchanged.
  */
 function blankRanges(source, ranges) {
-    const bytes = encoder.encode(source);
-    const SPACE = 0x20;
-    const LINE_FEED = 0x0a;
-    const CARRIAGE_RETURN = 0x0d;
+    // the ranges are byte offsets
+    const bytes = encodeText(source);
 
     // spaces over the bytes of each range, but its line ends
     for (const range of ranges) {
@@ -442,6 +488,7 @@ export function pruneModules(modules) {
     const walk = new UseWalk(modules);
     walk.start();
 
+    // then each module that has something unused
     const changes = [];
 
     for (const [name, module] of modules) {
@@ -458,8 +505,18 @@ export function pruneModules(modules) {
         }
 
         // the names left out ("*default*" is the local name of 'export default')
-        const removed = ranges.flatMap(range => range.names)
-            .map(removedName => removedName === "*default*" ? "default" : removedName);
+        const removed = [];
+
+        for (const range of ranges) {
+            for (const removedName of range.names) {
+                if (removedName === "*default*") {
+                    removed.push("default");
+                } else {
+                    removed.push(removedName);
+                }
+            }
+        }
+
         changes.push({ name, source: blankRanges(module.source, ranges), removed });
     }
 

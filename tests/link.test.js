@@ -11,7 +11,8 @@
 // Run with: bin/Debug/qjsx run -A tests/link.test.js
 import * as fs from "sys/fs";
 import { compile, link, bytecodeVersion, engineNames } from "sys/compiler";
-import { build, NAMES_ENTRY } from "qjsx:build";
+import { build } from "qjsx:build";
+import { NAMES_ENTRY } from "qjsx:packages";
 import { readZip } from "qjsx:zip";
 import { reducePackage } from "qjsx:deploy";
 import { check, equal, report } from "./assert.js";

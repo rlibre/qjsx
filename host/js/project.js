@@ -5,7 +5,10 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-// The project file qjsx.json, at the root of a project:
+// The project file qjsx.json, at the root of a project; JSONC: comments and
+// trailing commas are allowed (in VS Code, "files.associations": {
+// "qjsx.json": "jsonc" } of .vscode/settings.json keeps it from underlining
+// them):
 //   {
 //     "name": "demo",                 package name (default: the directory name)
 //     "main": "src/main.js",          module run at start
@@ -47,9 +50,13 @@
 //   }
 import * as fs from "sys/fs";
 import { join, basename, resolve } from "stdlib/path";
+import { parseJsonc } from "qjsx:util";
 
-export const PROJECT_FILE = "qjsx.json";
+// ### Constants ###############################################################
 
+export const PROJECT_FILE = "qjsx.json";   // the project file, at the root of a project
+
+// The settings of a project that leaves them out.
 const DEFAULTS = {
     main: "src/main.js",
     sources: ["src/**/*.js"],
@@ -66,6 +73,8 @@ const DEFAULTS = {
     modules: undefined,
 };
 
+// The JSON type of each setting (as typeOf() names them); any other setting
+// is refused.
 const TYPES = {
     name: "string",
     main: "string",
@@ -88,19 +97,65 @@ const TYPES = {
 // names, and each element of a module name ("drivers/bme280").
 const NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
 
-/**
- * True when 'name' is a valid module name: elements separated by '/', each
- * one a NAME_PATTERN other than "." and "..".
- */
-function isModuleName(name) {
-    return name.split("/").every(element => NAME_PATTERN.test(element) && element !== "." && element !== "..");
-}
-
 // The variables a path of "desktop" may start with.
 const DESKTOP_VARIABLES = ["executableFolder", "userAppDataFolder", "currentFolder", "rootFolder"];
 
 // The kinds of "desktop.permissions"; read and write hold paths.
 const PERMISSION_KINDS = ["read", "write", "net", "env", "serial"];
+
+// The ports of the twin that "twin.ports" may set.
+const TWIN_PORTS = ["agent", "ui", "usb", "uart"];
+
+// #############################################################################
+
+/**
+ * True when 'name' is a valid module name: elements separated by '/', each
+ * one a NAME_PATTERN other than "." and "..".
+ */
+function isModuleName(name) {
+    for (const element of name.split("/")) {
+        // one element that is not a plain name: not a module name
+        const isPlain = NAME_PATTERN.test(element) && element !== "." && element !== "..";
+        if (!isPlain) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
+ * True when 'value' is an array of strings.
+ */
+function isStringList(value) {
+    // not an array at all
+    if (!Array.isArray(value)) {
+        return false;
+    }
+
+    for (const item of value) {
+        // one item that is not a string
+        if (typeof item !== "string") {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
+ * The variables of "desktop" as written in a path, for the messages:
+ * "${executableFolder}, ${userAppDataFolder}, ...".
+ */
+function variablesText() {
+    const written = [];
+
+    for (const name of DESKTOP_VARIABLES) {
+        written.push("${" + name + "}");
+    }
+
+    return written.join(", ");
+}
 
 /**
  * Checks a path of "desktop": it starts with a known variable (followed by
@@ -112,16 +167,18 @@ function checkDesktopPath(file, where, path, allowRoot) {
     if (variable === null) {
         const absolute = path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
         if (!absolute) {
-            throw new Error(`${file}: '${where}': "${path}" must start with \${${DESKTOP_VARIABLES.join("}, \${")}} or be absolute`);
+            throw new Error(`${file}: '${where}': "${path}" must start with ${variablesText()} or be absolute`);
         }
 
+        // an absolute path: nothing more to check
         return;
     }
 
     // a known variable
-    const [, name, rest] = variable;
+    const name = variable[1];
+    const rest = variable[2];
     if (!DESKTOP_VARIABLES.includes(name)) {
-        throw new Error(`${file}: '${where}': unknown variable \${${name}} (known: \${${DESKTOP_VARIABLES.join("}, \${")}})`);
+        throw new Error(`${file}: '${where}': unknown variable \${${name}} (known: ${variablesText()})`);
     }
 
     // followed by '/' or nothing
@@ -153,7 +210,7 @@ function checkTwin(file, twin) {
 
     // ports: known names, valid TCP ports
     for (const [name, port] of Object.entries(twin.ports ?? {})) {
-        const known = ["agent", "ui", "usb", "uart"].includes(name);
+        const known = TWIN_PORTS.includes(name);
         const isBadPort = !Number.isInteger(port) || port < 1 || port > 65535;
         if (!known || isBadPort) {
             throw new Error(`${file}: 'twin.ports' holds agent, ui, usb, uart: ports from 1 to 65535`);
@@ -205,13 +262,13 @@ function checkDesktop(file, desktop) {
             throw new Error(`${file}: unknown permission '${where}' (known: ${PERMISSION_KINDS.join(", ")})`);
         }
 
-        // true / false, or a list of strings
+        // true / false: nothing more to check
         if (typeof value === "boolean") {
             continue;
         }
 
-        const isBadList = !Array.isArray(value) || value.some(item => typeof item !== "string");
-        if (isBadList) {
+        // else a list of strings
+        if (!isStringList(value)) {
             throw new Error(`${file}: '${where}' must be true, false or a list of strings`);
         }
 
@@ -229,6 +286,7 @@ function checkDesktop(file, desktop) {
  * apart.
  */
 function typeOf(value) {
+    // typeof says "object" for null
     if (value === null) {
         return "null";
     }
@@ -250,7 +308,7 @@ export function loadProject(directory) {
 
     let settings;
     try {
-        settings = JSON.parse(fs.readFileSync(file, "utf8"));
+        settings = parseJsonc(fs.readFileSync(file, "utf8"));
     } catch (error) {
         throw new Error(`${file}: ${error.message}`);
     }

@@ -47,23 +47,40 @@
 // Objects stay on the device: their handles live in the "pause" group
 // (released when the program resumes), or in the "console" group when the
 // program is not paused.
+
 import { compile } from "sys/compiler";
 import {
     KIND, KEY, VALUE, OBJECT_KIND, STEP_KIND, STOP_KIND, EXCEPTION_MODE, SLOT_KIND, GROUP, PAUSE_REASON,
-    PROPERTY, DEFAULT_MAX_MESSAGE, encodeStops, splitStops,
+    PROPERTY, DEFAULT_MAX_MESSAGE, encodeStops, splitStops, stopsSize, nameOf,
 } from "qjsx:protocol";
 import { VARIABLE_FLAG } from "qjsx:debuginfo";
 import { DeviceError } from "qjsx:device";
 
-// Name of the function made by evaluate(), as the compiler records it.
+// ### Constants ###############################################################
+
+// Name of the function compiled for an evaluation or a call, as the compiler
+// records it.
 const EVALUATION_NAME = "<debugger>";
-// callFunction(): the second attempt loads the function again when the device
-// no longer knows its handle (the device's answer to such a CALL)
+
+// Attempts of a call of a function given by its source: the second one loads
+// the function again when the device no longer knows its handle.
 const CALL_ATTEMPTS = 2;
+
+// The error the device answers to a CALL of a handle it does not know (its
+// text in common/agent/debugger.cpp: "CALL: invalid FUNCTION").
 const UNKNOWN_FUNCTION = /invalid FUNCTION/;
 
 // Bytes of a SET_STOPS message besides its module name and its DATA.
 const SET_STOPS_OVERHEAD = 32;
+
+// Protocol value of each mode of pause on exceptions, by its name.
+const EXCEPTION_MODES = {
+    none: EXCEPTION_MODE.NONE,
+    uncaught: EXCEPTION_MODE.UNCAUGHT,
+    all: EXCEPTION_MODE.ALL,
+};
+
+// #############################################################################
 
 /**
  * A debugging session with a device (see the top of the file).
@@ -73,28 +90,39 @@ export class DebugSession {
      * device: an opened qjsx:device Device, with a session (hello) done;
      * index: a qjsx:debuginfo PackageIndex;
      * handlers: onPaused(pause), onResumed(), onScriptLoaded(module, script),
-     * onStarted(pkg, buildId), onExited(code), onError(error)
+     * onStarted(pkg, buildId), onExited(code), onError(error),
+     * onWarning(text): something the user should know, the session goes on
      */
     constructor(device, index, handlers = {}) {
-        this.device = device;
-        this.index = index;
-        this.handlers = handlers;
+        // the device, the packages and the handlers of the user
+        this.device = device;                     // the opened Device (qjsx:device)
+        this.index = index;                       // the PackageIndex (qjsx:debuginfo)
+        this.handlers = handlers;                 // the handlers of the user (see above)
 
-        this.buildId = undefined;          // build id of the package of the device
-        this.package = undefined;          // its DebugPackage; undefined if not found
-        this.loadedModules = new Set();    // modules the running program has loaded
-        this.breakpoints = new Map();      // id -> { id, module, line, column, location, number, pcs }
-        this.nextBreakpointId = 1;
-        this.appliedStops = new Map();     // module -> Set of the function numbers with breakpoints on the device
-        this.paused = null;                // { reason, frames } while the program is paused
-        this.loadedFunctions = new Map();  // callFunction(): source -> handle of the loaded function (this run)
+        // the program of the device: its package, its modules, its breakpoints
+        this.buildId = undefined;                 // build id of the package of the device
+        this.package = undefined;                 // its DebugPackage; undefined if not found
+        this.loadedModules = new Set();           // modules the running program has loaded
+        this.breakpoints = new Map();             // id -> { id, module, line, column, location, number, pcs }
+        this.nextBreakpointId = 1;                // id of the next breakpoint made
+        this.appliedStops = new Map();            // module -> Set of the function numbers with breakpoints on the device
+        this.paused = null;                       // { reason, frames } while the program is paused
+        this.loadedFunctions = new Map();         // "json:" or "value:" + source -> handle of a function loaded in this run
+
+        // the handlers of this session: those of the device, onEvent apart
+        const ownHandlers = Object.assign({}, device.handlers);
+
+        // its onEvent: every device event queued here
+        ownHandlers.onEvent = (kind, payload) => {
+            this.queueEvent(kind, payload);
+        };
 
         // device events: passed on to the previous handler, then handled in
         // order, until detach()
-        this.detached = false;
-        this.events = Promise.resolve();
-        this.previousHandlers = device.handlers;
-        this.ownHandlers = { ...device.handlers, onEvent: (kind, payload) => this.queueEvent(kind, payload) };
+        this.detached = false;                    // true once detach() began: no event handled any more
+        this.events = Promise.resolve();          // the last event queued, settled once handled
+        this.previousHandlers = device.handlers;  // handlers of the device before this session
+        this.ownHandlers = ownHandlers;           // handlers of this session, set on the device
         device.handlers = this.ownHandlers;
     }
 
@@ -125,6 +153,7 @@ export class DebugSession {
             scripts = await this.listScripts();
         }
 
+        // each one: its stops set now
         for (const module of scripts) {
             this.loadedModules.add(module);
             await this.setModuleStops(module);
@@ -138,13 +167,16 @@ export class DebugSession {
      */
     async listScripts() {
         try {
-            return (await this.device.request(KIND.LIST_SCRIPTS)).get(KEY.SCRIPTS);
+            // the modules, as the device lists them
+            const answer = await this.device.request(KIND.LIST_SCRIPTS);
+            return answer.get(KEY.SCRIPTS);
         } catch (error) {
-            // the device refuses when no program runs
+            // the device refuses when no program runs: no module
             if (error instanceof DeviceError) {
                 return [];
             }
 
+            // any other error: thrown on
             throw error;
         }
     }
@@ -175,9 +207,11 @@ export class DebugSession {
      * Takes the package of 'buildId' and resolves the breakpoints again in it.
      */
     usePackage(buildId) {
+        // the package of that build, if the index has it
         this.buildId = buildId;
         this.package = this.index.find(buildId);
 
+        // every kept breakpoint, placed again in it
         for (const breakpoint of this.breakpoints.values()) {
             this.resolveBreakpoint(breakpoint);
         }
@@ -193,8 +227,23 @@ export class DebugSession {
      * module has no statement from there on.
      */
     async setBreakpoint(module, line, column = 0) {
-        // where it goes; a known module without statement from there: none
-        const breakpoint = { id: this.nextBreakpointId++, module, line, column, location: null, number: 0, pcs: [] };
+        // a new id
+        const id = this.nextBreakpointId;
+        this.nextBreakpointId++;
+
+        // the breakpoint, not placed yet
+        const breakpoint = {
+            id,
+            module,
+            line,
+            column,
+            location: null,
+            number: 0,
+            pcs: [],
+        };
+
+        // where it goes; a known module without statement from there: no
+        // breakpoint
         const isResolved = this.resolveBreakpoint(breakpoint);
         const scriptKnown = this.package?.script(module) !== undefined;
         if (scriptKnown && !isResolved) {
@@ -211,11 +260,13 @@ export class DebugSession {
      * Removes a breakpoint (no-op for an unknown id).
      */
     async removeBreakpoint(id) {
+        // an unknown id: nothing to remove
         const breakpoint = this.breakpoints.get(id);
         if (breakpoint === undefined) {
             return;
         }
 
+        // forgotten, and the breakpoints of its module sent again
         this.breakpoints.delete(id);
         await this.applyBreakpoints(breakpoint.module);
     }
@@ -226,12 +277,19 @@ export class DebugSession {
      * its offsets in it), or undefined for an unknown id.
      */
     breakpointLocation(id) {
+        // an unknown id: no location
         const breakpoint = this.breakpoints.get(id);
         if (breakpoint === undefined) {
             return undefined;
         }
 
-        return { module: breakpoint.module, location: breakpoint.location, number: breakpoint.number, pcs: breakpoint.pcs };
+        // where it is
+        return {
+            module: breakpoint.module,
+            location: breakpoint.location,
+            number: breakpoint.number,
+            pcs: breakpoint.pcs,
+        };
     }
 
     /**
@@ -239,20 +297,21 @@ export class DebugSession {
      * module is unknown or has no statement from its line on.
      */
     resolveBreakpoint(breakpoint) {
-        // no package, no such module, or no statement from there
-        const found = this.package?.script(breakpoint.module)?.breakpointAt(breakpoint.line, breakpoint.column);
+        // no package, no such module, or no statement from there: not placed
+        const script = this.package?.script(breakpoint.module);
+        const found = script?.breakpointAt(breakpoint.line, breakpoint.column);
         const isNotFound = found === undefined || found === null;
         if (isNotFound) {
             breakpoint.location = null;
             breakpoint.pcs = [];
-            return false;
+            return false;   // not resolved
         }
 
         // found: its position and its offsets
         breakpoint.location = { line: found.line, column: found.column };
         breakpoint.number = found.number;
         breakpoint.pcs = found.pcs;
-        return true;
+        return true;        // resolved
     }
 
     /**
@@ -261,6 +320,7 @@ export class DebugSession {
      * had some and have none now are listed too, with no offset.
      */
     async applyBreakpoints(module) {
+        // a module not loaded: its breakpoints are sent when it loads
         if (!this.loadedModules.has(module)) {
             return;
         }
@@ -269,25 +329,49 @@ export class DebugSession {
         const offsetsByFunction = new Map();
 
         for (const breakpoint of this.breakpoints.values()) {
+            // another module, or not resolved: nothing to send for it
             const isElsewhere = breakpoint.module !== module || breakpoint.location === null;
             if (isElsewhere) {
                 continue;
             }
 
-            const offsets = offsetsByFunction.get(breakpoint.number) ?? new Set();
-            breakpoint.pcs.forEach(pc => offsets.add(pc));
-            offsetsByFunction.set(breakpoint.number, offsets);
+            // the offsets of its function, made at its first breakpoint
+            let offsets = offsetsByFunction.get(breakpoint.number);
+            if (offsets === undefined) {
+                offsets = new Set();
+                offsetsByFunction.set(breakpoint.number, offsets);
+            }
+
+            // its own offsets added
+            for (const pc of breakpoint.pcs) {
+                offsets.add(pc);
+            }
         }
 
         // these functions, and those that had breakpoints before
         const previous = this.appliedStops.get(module) ?? new Set();
-        const numbers = new Set([...previous, ...offsetsByFunction.keys()]);
+        const numbers = new Set(previous);
+
+        for (const number of offsetsByFunction.keys()) {
+            numbers.add(number);
+        }
+
+        // no function has or had breakpoints: nothing to send
         if (numbers.size === 0) {
             return;
         }
 
+        // one entry per function: its offsets, none for a function that has
+        // no breakpoint any more
+        const functions = [];
+
+        for (const number of numbers) {
+            const hasOffsets = offsetsByFunction.has(number);
+            const offsets = hasOffsets ? Array.from(offsetsByFunction.get(number)) : [];
+            functions.push({ number, offsets });
+        }
+
         // sent, then remembered
-        const functions = [...numbers].map(number => ({ number, offsets: [...(offsetsByFunction.get(number) ?? [])] }));
         await this.sendStops(module, STOP_KIND.BREAKPOINTS, functions);
         this.appliedStops.set(module, new Set(offsetsByFunction.keys()));
     }
@@ -299,13 +383,52 @@ export class DebugSession {
     async sendStops(module, kind, functions) {
         // room left for DATA in one message
         const moduleBytes = new TextEncoder().encode(module).length;
-        const maxData = (this.device.maxMessage ?? DEFAULT_MAX_MESSAGE) - SET_STOPS_OVERHEAD - moduleBytes;
+        const maxMessage = this.device.maxMessage ?? DEFAULT_MAX_MESSAGE;
+        const maxData = maxMessage - SET_STOPS_OVERHEAD - moduleBytes;
 
-        for (const group of splitStops(functions, maxData)) {
+        // statement stops: a function whose stops do not fit in one message
+        // is left without them (about 2000 statements with the 8 KB messages
+        // of a board without PSRAM)
+        let sent = functions;
+        if (kind === STOP_KIND.STATEMENTS) {
+            sent = this.withoutTooLong(module, functions, maxData);
+        }
+
+        // the functions in groups that fit in a message
+        for (const group of splitStops(sent, maxData)) {
+            // one message: the stops of the functions of the group
             await this.device.request(KIND.SET_STOPS, {
-                [KEY.MODULE]: module, [KEY.STOP_KIND]: kind, [KEY.DATA]: encodeStops(group),
+                [KEY.MODULE]: module,
+                [KEY.STOP_KIND]: kind,
+                [KEY.DATA]: encodeStops(group),
             });
         }
+    }
+
+    /**
+     * The functions of 'module' whose stops fit in 'maxBytes'; each one left
+     * out is told by onWarning: pauses and steps do not stop in it.
+     */
+    withoutTooLong(module, functions, maxBytes) {
+        // the functions kept, in their order
+        const kept = [];
+
+        for (const entry of functions) {
+            // fits in one message: kept, nothing to tell
+            const fits = stopsSize(entry) <= maxBytes;
+            if (fits) {
+                kept.push(entry);
+                continue;
+            }
+
+            // too long: left out, and told
+            const script = this.package?.script(module);
+            const name = script?.functionName(entry.number) ?? `function ${entry.number}`;
+            const stops = entry.offsets.length;
+            this.handlers.onWarning?.(`${module}: ${name}() has too many statements (${stops} stops) for one message of the device: pauses and steps will not stop in it`);
+        }
+
+        return kept;
     }
 
     /**
@@ -313,11 +436,13 @@ export class DebugSession {
      * Nothing for a module the package does not know.
      */
     async setModuleStops(module) {
+        // a module the package does not know: no stop
         const script = this.package?.script(module);
         if (script === undefined) {
             return;
         }
 
+        // its statements, then its breakpoints
         await this.sendStops(module, STOP_KIND.STATEMENTS, script.statementStops());
         await this.applyBreakpoints(module);
     }
@@ -328,12 +453,14 @@ export class DebugSession {
      * When to pause on a thrown value: "none", "uncaught" or "all".
      */
     async setPauseOnExceptions(mode) {
-        const modes = { none: EXCEPTION_MODE.NONE, uncaught: EXCEPTION_MODE.UNCAUGHT, all: EXCEPTION_MODE.ALL };
-        if (modes[mode] === undefined) {
+        // the protocol value of the mode; an unknown mode is an error
+        const value = EXCEPTION_MODES[mode];
+        if (value === undefined) {
             throw new Error(`pause on exceptions: unknown mode '${mode}'`);
         }
 
-        await this.device.request(KIND.SET_EXCEPTIONS, { [KEY.MODE]: modes[mode] });
+        // sent to the device
+        await this.device.request(KIND.SET_EXCEPTIONS, { [KEY.MODE]: value });
     }
 
     /**
@@ -378,27 +505,45 @@ export class DebugSession {
      * after detach()).
      */
     queueEvent(kind, payload) {
+        // the previous handler first, whatever this session does
         this.previousHandlers.onEvent?.(kind, payload);
+
+        // after detach(): passed on only, not handled here
         if (this.detached) {
             return;
         }
 
-        this.events = this.events
-            .then(() => this.handleEvent(kind, payload))
-            .catch(error => this.handlers.onError?.(error));
+        // handled after the events queued before it; a failure goes to onError
+        this.events = this.events.then(() => {
+            return this.handleEvent(kind, payload);
+        }).catch(error => {
+            return this.reportError(error);
+        });
+    }
+
+    /**
+     * Gives an error to the onError handler of the user, if any; returns
+     * what that handler returns.
+     */
+    reportError(error) {
+        return this.handlers.onError?.(error);
     }
 
     /**
      * Calls the handler 'name' of the user, if any, without awaiting it (it
      * may step or resume, which brings the next events). A promise it returns
      * that rejects goes to onError: an event handler that fails must not end
-     * the program that uses the session (qjsx debug stops on an unhandled
-     * rejection).
+     * the program that uses the session (an unhandled rejection would).
      */
     callHandler(name, ...args) {
+        // the handler, if the user gave one
         const result = this.handlers[name]?.(...args);
+
+        // a promise: its rejection goes to onError
         if (result instanceof Promise) {
-            result.catch(error => this.handlers.onError?.(error));
+            result.catch(error => {
+                return this.reportError(error);
+            });
         }
     }
 
@@ -408,48 +553,47 @@ export class DebugSession {
      * handled.
      */
     async handleEvent(kind, payload) {
+        // queued before detach(): no longer for this session
         if (this.detached) {
             return;
         }
 
         switch (kind) {
             case KIND.SCRIPT_LOADED: {
-                // the module waits for RESUME: set its stops first (RESUME even
-                // if that fails, else the program would wait for ever)
+                // the module is loaded
                 const module = payload.get(KEY.MODULE);
                 this.loadedModules.add(module);
+
+                // it waits for RESUME: set its stops first (RESUME even if
+                // that fails, else the program would wait for ever)
                 try {
                     await this.setModuleStops(module);
                 } finally {
                     await this.device.request(KIND.RESUME);
                 }
 
+                // then the user
                 this.callHandler("onScriptLoaded", module, this.package?.script(module));
                 break;
             }
             case KIND.STARTED: {
                 // a new run: nothing loaded yet, maybe another package
-                this.loadedModules.clear();
-                this.appliedStops.clear();
-                this.loadedFunctions.clear();
+                this.forgetRun();
                 this.usePackage(payload.get(KEY.BUILD_ID));
                 this.callHandler("onStarted", this.package, this.buildId);
                 break;
             }
             case KIND.EXITED: {
                 // the run ended: nothing loaded, not paused any more
-                this.loadedModules.clear();
-                this.appliedStops.clear();
-                this.loadedFunctions.clear();
+                this.forgetRun();
                 this.paused = null;
                 this.callHandler("onExited", payload.get(KEY.CODE));
                 break;
             }
             case KIND.PAUSED: {
-                // the stack, resolved, then the user
+                // the stack, resolved, and why the program paused
                 const frames = await this.readStack();
-                const reasonName = Object.keys(PAUSE_REASON).find(name => PAUSE_REASON[name] === payload.get(KEY.REASON));
-                const reason = reasonName?.toLowerCase() ?? "unknown";
+                const reason = lowerName(PAUSE_REASON, payload.get(KEY.REASON));
                 this.paused = { reason, frames };
 
                 // the exception or the return value, when the pause has one
@@ -463,18 +607,31 @@ export class DebugSession {
                     pause.returnValue = decodeValue(payload.get(KEY.RETURN_VALUE));
                 }
 
+                // then the user
                 this.callHandler("onPaused", pause);
                 break;
             }
             case KIND.RESUMED: {
+                // the program runs again: no pause any more, then the user
                 this.paused = null;
                 this.callHandler("onResumed");
                 break;
             }
             default: {
+                // any other event: not for the session
                 break;
             }
         }
+    }
+
+    /**
+     * Forgets what belongs to the run of the program: its loaded modules,
+     * the breakpoints set in them, its loaded functions.
+     */
+    forgetRun() {
+        this.loadedModules.clear();
+        this.appliedStops.clear();
+        this.loadedFunctions.clear();
     }
 
     /**
@@ -484,25 +641,51 @@ export class DebugSession {
      * the package does not know has no line.
      */
     async readStack() {
-        // the frames of the device (in several answers for a deep stack), then
-        // each one resolved
-        const frames = (await this.requestPages(KIND.GET_STACK, {}, [KEY.FRAMES])).get(KEY.FRAMES);
-        return frames.map(([id, module, number, pc], level) => {
-            if (module === null) {
-                return { level, id, native: true, module: null, functionName: "(native)" };
-            }
+        // the frames of the device (in several answers for a deep stack)
+        const answer = await this.requestPages(KIND.GET_STACK, {}, [KEY.FRAMES]);
+        const frames = answer.get(KEY.FRAMES);
+        const resolved = [];
 
-            // the level 0 stops at its instruction; the others are after a call
-            const script = this.package?.script(module);
-            const location = script?.location(number, pc, { exact: level === 0 });
-            return {
-                level, id, native: false, module, number, pc,
-                functionName: script?.functionName(number) ?? `(function ${number})`,
-                line: location?.line,
-                column: location?.column,
-                script,
-            };
-        });
+        // each one resolved, level 0 first
+        for (let level = 0; level < frames.length; level++) {
+            resolved.push(this.resolveFrame(frames[level], level));
+        }
+
+        return resolved;
+    }
+
+    /**
+     * A frame of the device ([id, module, number, pc]) at 'level' of the
+     * stack, resolved with the debug info (see readStack()).
+     */
+    resolveFrame(raw, level) {
+        // what the device sends of the frame
+        const [id, module, number, pc] = raw;
+
+        // a native frame: no module, no position
+        if (module === null) {
+            return { level, id, native: true, module: null, functionName: "(native)" };
+        }
+
+        // the level 0 stops at its instruction; the others are after a call
+        const script = this.package?.script(module);
+        const isTop = level === 0;
+        const location = script?.location(number, pc, { exact: isTop });
+        const functionName = script?.functionName(number) ?? `(function ${number})`;
+
+        // the frame, with its function and its position
+        return {
+            level,
+            id,
+            native: false,
+            module,
+            number,
+            pc,
+            functionName,
+            line: location?.line,
+            column: location?.column,
+            script,
+        };
     }
 
     // ### Variables ###########################################################
@@ -512,15 +695,18 @@ export class DebugSession {
      * or the frame has no debug info.
      */
     pausedFrame(level) {
+        // not paused: no frame
         if (this.paused === null) {
             throw new Error("the program is not paused");
         }
 
+        // no frame at that level
         const frame = this.paused.frames[level];
         if (frame === undefined) {
             throw new Error(`no frame at level ${level}`);
         }
 
+        // a native frame, or one of a module the package does not know
         const hasNoDebugInfo = frame.native || frame.script === undefined;
         if (hasNoDebugInfo) {
             throw new Error(`no debug info for the frame at level ${level}`);
@@ -542,11 +728,14 @@ export class DebugSession {
      * decoded): { [slotKind]: [value] } for the kinds asked.
      */
     async readSlots(level, slotKinds) {
+        // the values by kind of slot
         const values = {};
 
+        // one request (in pages) per kind
         for (const slotKind of slotKinds) {
             const fields = { [KEY.LEVEL]: level, [KEY.SLOT_KIND]: slotKind, [KEY.GROUP]: GROUP.PAUSE };
-            values[slotKind] = (await this.requestPages(KIND.GET_SLOTS, fields, [KEY.VALUES])).get(KEY.VALUES);
+            const answer = await this.requestPages(KIND.GET_SLOTS, fields, [KEY.VALUES]);
+            values[slotKind] = answer.get(KEY.VALUES);
         }
 
         return values;
@@ -558,18 +747,36 @@ export class DebugSession {
      * fit in a message, and NEXT, the item to ask from, while some are left).
      */
     async requestPages(kind, fields, itemKeys) {
-        const items = new Map(itemKeys.map(key => [key, []]));
+        // an empty array per key
+        const items = new Map();
+
+        for (const key of itemKeys) {
+            items.set(key, []);
+        }
+
+        // the pages, from the first item, while the device has more
         let start = 0;
 
         while (start !== undefined) {
-            const answer = await this.device.request(kind, { ...fields, [KEY.START]: start });
+            // this page: the fields, from 'start'
+            const pageFields = Object.assign({}, fields);
+            pageFields[KEY.START] = start;
+            const answer = await this.device.request(kind, pageFields);
+
+            // its items added to the arrays
             for (const key of itemKeys) {
-                items.get(key).push(...(answer.get(key) ?? []));
+                const received = answer.get(key) ?? [];
+                const list = items.get(key);
+
+                for (const item of received) {
+                    list.push(item);
+                }
             }
 
             // the next page must start further on: never the same page again
             const next = answer.get(KEY.NEXT);
-            if (next !== undefined && next <= start) {
+            const movesBack = next !== undefined && next <= start;
+            if (movesBack) {
                 throw new Error(`the device answered a page that does not move on (${next} after ${start})`);
             }
 
@@ -584,31 +791,37 @@ export class DebugSession {
      *   [{ kind: "block" | "local" | "closure", variables: [{ name, value }] }]
      */
     async scopes(level) {
+        // the frame and its scopes
         const frame = this.pausedFrame(level);
         const scopes = this.scopesOf(frame);
 
+        // every variable, all scopes together
+        const all = [];
+
+        for (const scope of scopes) {
+            for (const variable of scope.variables) {
+                all.push(variable);
+            }
+        }
+
         // read the slots of the kinds these variables use (a constant of
         // the module has no slot: its value comes from the debug info)
-        const inSlots = scopes.flatMap(scope => scope.variables).filter(variable => !isConstant(variable));
-        const slotKinds = new Set(inSlots.map(variable => variable.slotKind));
-        const values = await this.readSlots(level, slotKinds);
-
-        /**
-         * The value of a variable: its slot, or the debug info for a constant.
-         */
-        const valueOf = variable => {
-            if (isConstant(variable)) {
-                return { type: typeof variable.constant, value: variable.constant };
-            }
-
-            return decodeValue(values[variable.slotKind][variable.index]);
-        };
+        const values = await this.readSlots(level, slotKindsOf(all));
 
         // the scopes with the values of their variables
-        return scopes.map(scope => ({
-            kind: scope.kind,
-            variables: scope.variables.map(variable => ({ name: variable.name, value: valueOf(variable) })),
-        }));
+        const result = [];
+
+        for (const scope of scopes) {
+            const variables = [];
+
+            for (const variable of scope.variables) {
+                variables.push({ name: variable.name, value: variableValue(variable, values) });
+            }
+
+            result.push({ kind: scope.kind, variables });
+        }
+
+        return result;
     }
 
     /**
@@ -617,14 +830,16 @@ export class DebugSession {
      * uses 'this').
      */
     async thisOf(level) {
+        // no 'this' slot: undefined
         const frame = this.pausedFrame(level);
         const slot = frame.script.thisSlot(frame.number);
         if (slot === null) {
             return undefined;
         }
 
+        // its value, read on the device
         const values = await this.readSlots(level, [slot.slotKind]);
-        return decodeValue(values[slot.slotKind][slot.index]);
+        return decodeValue(slotValue(values, slot));
     }
 
     /**
@@ -632,12 +847,15 @@ export class DebugSession {
      */
     findVariable(frame, name) {
         for (const scope of this.scopesOf(frame)) {
-            const variable = scope.variables.find(candidate => candidate.name === name);
-            if (variable !== undefined) {
-                return variable;
+            for (const variable of scope.variables) {
+                // the first one of that name, innermost scope first: found
+                if (variable.name === name) {
+                    return variable;
+                }
             }
         }
 
+        // no visible variable of that name
         return undefined;
     }
 
@@ -646,13 +864,14 @@ export class DebugSession {
      * value given by the session (an object by its handle).
      */
     async setVariable(level, name, value) {
-        // a visible variable that is not a constant
+        // a visible variable
         const frame = this.pausedFrame(level);
         const variable = this.findVariable(frame, name);
         if (variable === undefined) {
             throw new Error(`no variable '${name}' here`);
         }
 
+        // that is not a constant
         const isConst = variable.flags & VARIABLE_FLAG.CONST;
         if (isConst) {
             throw new Error(`'${name}' is a constant`);
@@ -660,7 +879,10 @@ export class DebugSession {
 
         // its slot on the device
         await this.device.request(KIND.SET_SLOT, {
-            [KEY.LEVEL]: level, [KEY.SLOT_KIND]: variable.slotKind, [KEY.INDEX]: variable.index, [KEY.VALUE]: encodeValue(value),
+            [KEY.LEVEL]: level,
+            [KEY.SLOT_KIND]: variable.slotKind,
+            [KEY.INDEX]: variable.index,
+            [KEY.VALUE]: encodeValue(value),
         });
     }
 
@@ -672,26 +894,23 @@ export class DebugSession {
      */
     async properties(handle) {
         // the handles of the values go to the group of the pause, or of the console
-        const group = this.paused !== null ? GROUP.PAUSE : GROUP.CONSOLE;
-        const fields = { [KEY.HANDLE]: handle, [KEY.GROUP]: group };
+        const fields = { [KEY.HANDLE]: handle, [KEY.GROUP]: this.currentGroup() };
         const answer = await this.requestPages(KIND.GET_PROPERTIES, fields, [KEY.PROPERTIES, KEY.INTERNALS]);
 
-        // the properties, their flags decoded; the internals ([[PrototypeOf]]...)
-        const properties = answer.get(KEY.PROPERTIES).map(([name, flags, value, getter, setter]) => {
-            const isAccessor = (flags & PROPERTY.ACCESSOR) !== 0;
-            return {
-                name: propertyName(name),
-                writable: (flags & PROPERTY.WRITABLE) !== 0,
-                enumerable: (flags & PROPERTY.ENUMERABLE) !== 0,
-                configurable: (flags & PROPERTY.CONFIGURABLE) !== 0,
-                accessor: isAccessor,
-                value: isAccessor ? undefined : decodeValue(value),
-                getter: isAccessor ? decodeValue(getter) : undefined,
-                setter: isAccessor ? decodeValue(setter) : undefined,
-            };
-        });
+        // the properties, their flags decoded
+        const properties = [];
 
-        const internals = answer.get(KEY.INTERNALS).map(([name, value]) => ({ name, value: decodeValue(value) }));
+        for (const entry of answer.get(KEY.PROPERTIES)) {
+            properties.push(decodeProperty(entry));
+        }
+
+        // the internals ([[PrototypeOf]]...)
+        const internals = [];
+
+        for (const [name, value] of answer.get(KEY.INTERNALS)) {
+            internals.push({ name, value: decodeValue(value) });
+        }
+
         return { properties, internals };
     }
 
@@ -711,6 +930,15 @@ export class DebugSession {
         await this.device.request(KIND.RELEASE, { [KEY.GROUP]: GROUP.CONSOLE });
     }
 
+    /**
+     * The group of the handles made now: the pause's while the program is
+     * paused (released when it resumes), else the console's.
+     */
+    currentGroup() {
+        const isPaused = this.paused !== null;
+        return isPaused ? GROUP.PAUSE : GROUP.CONSOLE;
+    }
+
     // ### Evaluation ##########################################################
 
     /**
@@ -725,62 +953,97 @@ export class DebugSession {
      * JSON on the device: { type, value }), not as a handle.
      */
     async evaluate(expression, { level = 0, returnByValue = false } = {}) {
+        // paused: in a frame; else in the global scope
         const isPaused = this.paused !== null;
-        const group = isPaused ? GROUP.PAUSE : GROUP.CONSOLE;
+        const group = this.currentGroup();
 
-        // the variables of the frame and 'this', with their values
-        let names = [];
-        let argumentValues = [];
-        let thisValue = undefined;
+        // the variables of the frame and 'this', with their values; none in
+        // the global scope
+        let parameters = { names: [], argumentValues: [], thisValue: undefined };
         if (isPaused) {
-            const frame = this.pausedFrame(level);
-            const parameters = this.parametersOf(frame);
-            const thisSlot = frame.script.thisSlot(frame.number);
-
-            // read the slots of the variables, and of 'this' if the function has one
-            const inSlots = parameters.filter(variable => !isConstant(variable));
-            const slotKinds = new Set(inSlots.map(variable => variable.slotKind));
-            if (thisSlot !== null) {
-                slotKinds.add(thisSlot.slotKind);
-            }
-
-            const values = await this.readSlots(level, slotKinds);
-
-            // a variable in its temporal dead zone cannot be passed
-            const usable = inSlots.filter(variable => !isUninitialized(values[variable.slotKind][variable.index]));
-            names = usable.map(variable => variable.name);
-            argumentValues = usable.map(variable => toDevice(values[variable.slotKind][variable.index]));
-
-            // the constants of the module, with their values from the debug info
-            const constants = parameters.filter(isConstant);
-            names.push(...constants.map(variable => variable.name));
-            argumentValues.push(...constants.map(variable => encodeValue(variable.constant)));
-
-            // 'this'
-            if (thisSlot !== null) {
-                thisValue = toDevice(values[thisSlot.slotKind][thisSlot.index]);
-            }
+            parameters = await this.frameArguments(level);
         }
 
-        // compile the wrapper here: a syntax error never reaches the device
-        // (the line breaks keep a trailing '//' comment out of the code)
+        // the wrapper's result: the expression (the line break keeps a
+        // trailing '//' comment out of the code)
         const result = returnByValue ? `JSON.stringify((${expression}\n))` : `(${expression}\n)`;
-        const source = `(function (${names.join(", ")}) {\nreturn ${result};\n})`;
-        let bytecode;
-        try {
-            bytecode = compile(source, EVALUATION_NAME, { module: false, strip: "all" }).bytecode;
-        } catch (error) {
-            return { exception: localError(error) };
+
+        // compiled here: a syntax error never reaches the device, it is the
+        // exception
+        const compiled = compileWrapper(parameters.names, result);
+        if (compiled.exception !== undefined) {
+            return compiled;
         }
 
-        // load it (the device may refuse: its error), then call it with the values
-        const loaded = await this.loadFunction(bytecode, group);
+        // loaded on the device; refused: its error
+        const loaded = await this.loadFunction(compiled.bytecode, group);
         if (loaded.exception !== undefined) {
             return loaded;
         }
 
-        const answer = await this.callLoaded(loaded.handle, thisValue, argumentValues, group);
-        return returnByValue ? byValue(answer) : answer;
+        // called with the values
+        const answer = await this.callLoaded(loaded.handle, parameters.thisValue, parameters.argumentValues, group);
+        return callResult(answer, returnByValue);
+    }
+
+    /**
+     * The parameters of an evaluation in the frame at 'level' of the pause:
+     * { names, argumentValues, thisValue }, the values in the protocol
+     * encoding (objects by their handles).
+     */
+    async frameArguments(level) {
+        // the visible variables of the frame, and its 'this' slot
+        const frame = this.pausedFrame(level);
+        const parameters = this.parametersOf(frame);
+        const thisSlot = frame.script.thisSlot(frame.number);
+
+        // read the slots of the variables, and of 'this' if the function has one
+        const slotKinds = slotKindsOf(parameters);
+        if (thisSlot !== null) {
+            slotKinds.add(thisSlot.slotKind);
+        }
+
+        // their values, read on the device
+        const values = await this.readSlots(level, slotKinds);
+
+        // the variables in slots, with their values
+        const names = [];
+        const argumentValues = [];
+
+        for (const variable of parameters) {
+            // a constant of the module: added after them
+            if (isConstant(variable)) {
+                continue;
+            }
+
+            // a variable in its temporal dead zone cannot be passed
+            const raw = slotValue(values, variable);
+            if (isUninitialized(raw)) {
+                continue;
+            }
+
+            names.push(variable.name);
+            argumentValues.push(toDevice(raw));
+        }
+
+        // the constants of the module, with their values from the debug info
+        for (const variable of parameters) {
+            // a variable in a slot: added above
+            if (!isConstant(variable)) {
+                continue;
+            }
+
+            names.push(variable.name);
+            argumentValues.push(encodeValue(variable.constant));
+        }
+
+        // 'this', if the function has one
+        let thisValue = undefined;
+        if (thisSlot !== null) {
+            thisValue = toDevice(slotValue(values, thisSlot));
+        }
+
+        return { names, argumentValues, thisValue };
     }
 
     /**
@@ -794,57 +1057,72 @@ export class DebugSession {
      * used again) makes the function load again, once.
      */
     async callFunction(declaration, { thisValue, args = [], returnByValue = false } = {}) {
-        const cacheKey = `${returnByValue ? "json" : "value"}:${declaration}`;
-        const group = this.paused !== null ? GROUP.PAUSE : GROUP.CONSOLE;
+        // one function per source text and way of giving its result; the
+        // handles of the call in the group of the pause, or of the console
+        const mode = returnByValue ? "json" : "value";
+        const cacheKey = `${mode}:${declaration}`;
+        const group = this.currentGroup();
 
         for (let attempt = 1; attempt <= CALL_ATTEMPTS; attempt++) {
-            // the function on the device (or why it cannot be)
+            // the function on the device; it cannot be: why
             const loaded = await this.loadedFunction(cacheKey, declaration, returnByValue);
             if (loaded.exception !== undefined) {
                 return loaded;
             }
 
-            // call it; its handle unknown to the device: forgotten, and the
-            // next attempt loads it again
+            // called: what it gave is the answer; a failure may be a handle
+            // the device no longer knows
             try {
                 const answer = await this.callLoaded(loaded.handle, encodeValue(thisValue), args.map(encodeValue), group);
-                return returnByValue ? byValue(answer) : answer;
+                return callResult(answer, returnByValue);
             } catch (error) {
+                // no attempt left: thrown on
                 const isLastAttempt = attempt === CALL_ATTEMPTS;
-                if (isLastAttempt || !UNKNOWN_FUNCTION.test(error.message)) {
+                if (isLastAttempt) {
                     throw error;
                 }
 
+                // any error but a handle unknown to the device: thrown on
+                const isUnknownFunction = UNKNOWN_FUNCTION.test(error.message);
+                if (!isUnknownFunction) {
+                    throw error;
+                }
+
+                // its handle unknown to the device: forgotten, and the next
+                // attempt loads it again
                 this.loadedFunctions.delete(cacheKey);
             }
         }
     }
 
     /**
-     * The function of callFunction() on the device: { handle } loaded before,
-     * or compiled and loaded now (then remembered for the rest of the run),
-     * or { exception } when it cannot be compiled or the device refused it.
+     * A function given by its source text, on the device: { handle } loaded
+     * before in this run, or compiled and loaded now (then remembered for the
+     * rest of the run), or { exception } when it cannot be compiled or the
+     * device refused it.
      */
     async loadedFunction(cacheKey, declaration, returnByValue) {
-        // loaded before
+        // loaded before in this run: its handle
         const known = this.loadedFunctions.get(cacheKey);
         if (known !== undefined) {
             return { handle: known };
         }
 
-        // compiled here: a syntax error never reaches the device
+        // the wrapper's result: the function applied to the 'this' and the
+        // arguments of the wrapper
         const called = `(${declaration}\n).apply(this, arguments)`;
         const result = returnByValue ? `JSON.stringify(${called})` : called;
-        let bytecode;
-        try {
-            bytecode = compile(`(function () {\nreturn ${result};\n})`, EVALUATION_NAME, { module: false, strip: "all" }).bytecode;
-        } catch (error) {
-            return { exception: localError(error) };
+
+        // compiled here: a syntax error never reaches the device, it is the
+        // exception
+        const compiled = compileWrapper([], result);
+        if (compiled.exception !== undefined) {
+            return compiled;
         }
 
         // loaded for the rest of the run, and remembered (not when the device
         // refused it: its error)
-        const loaded = await this.loadFunction(bytecode, GROUP.PERSISTENT);
+        const loaded = await this.loadFunction(compiled.bytecode, GROUP.PERSISTENT);
         if (loaded.exception === undefined) {
             this.loadedFunctions.set(cacheKey, loaded.handle);
         }
@@ -859,12 +1137,17 @@ export class DebugSession {
      * version, no memory left).
      */
     async loadFunction(bytecode, group) {
+        // the bytecode, run on the device
         const answer = await this.device.request(KIND.LOAD_FUNCTION, { [KEY.DATA]: bytecode, [KEY.GROUP]: group });
+
+        // refused by the device: its error
         if (answer.has(KEY.EXCEPTION)) {
             return { exception: decodeValue(answer.get(KEY.EXCEPTION)) };
         }
 
-        return { handle: answer.get(KEY.VALUE)[1] };
+        // the function, as [VALUE.HANDLE, handle]
+        const value = answer.get(KEY.VALUE);
+        return { handle: value[1] };
     }
 
     /**
@@ -880,11 +1163,12 @@ export class DebugSession {
             [KEY.GROUP]: group,
         });
 
-        // what it threw, or what it returned
+        // it threw: what it threw
         if (answer.has(KEY.EXCEPTION)) {
             return { exception: decodeValue(answer.get(KEY.EXCEPTION)) };
         }
 
+        // what it returned
         return { value: decodeValue(answer.get(KEY.VALUE)) };
     }
 
@@ -893,6 +1177,8 @@ export class DebugSession {
      * wins), as parameters of an evaluation.
      */
     parametersOf(frame) {
+        // the variables by name; the scopes from the innermost, so the first
+        // variable of a name wins
         const byName = new Map();
 
         for (const scope of this.scopesOf(frame)) {
@@ -903,9 +1189,11 @@ export class DebugSession {
             }
         }
 
-        return [...byName.values()];
+        return Array.from(byName.values());
     }
 }
+
+// ### Variables ###############################################################
 
 /**
  * True for a constant of the module that has no slot on the device (the
@@ -915,6 +1203,70 @@ function isConstant(variable) {
     return variable.constant !== undefined;
 }
 
+/**
+ * The kinds of the slots that hold 'variables', in their order (a constant
+ * of the module has no slot).
+ */
+function slotKindsOf(variables) {
+    const kinds = new Set();
+
+    for (const variable of variables) {
+        // a constant of the module: no slot
+        if (isConstant(variable)) {
+            continue;
+        }
+
+        kinds.add(variable.slotKind);
+    }
+
+    return kinds;
+}
+
+/**
+ * The raw value of a slot ({ slotKind, index }: a variable or a 'this'
+ * slot) in values read on the device ({ [slotKind]: [value] }).
+ */
+function slotValue(values, slot) {
+    return values[slot.slotKind][slot.index];
+}
+
+/**
+ * The value of a variable, decoded: its slot in 'values', or the debug info
+ * for a constant of the module.
+ */
+function variableValue(variable, values) {
+    // a constant of the module: its value from the debug info
+    if (isConstant(variable)) {
+        return { type: typeof variable.constant, value: variable.constant };
+    }
+
+    // the others: their slot
+    return decodeValue(slotValue(values, variable));
+}
+
+/**
+ * A property as sent by the device ([name, flags, value, getter, setter]),
+ * its flags decoded: { name, writable, enumerable, configurable, accessor,
+ * value, getter, setter }.
+ */
+function decodeProperty(entry) {
+    // its parts; the ACCESSOR flag tells a getter / setter pair
+    const [name, flags, value, getter, setter] = entry;
+    const isAccessor = (flags & PROPERTY.ACCESSOR) !== 0;
+
+    // an accessor has a getter and a setter, a data property a value
+    return {
+        name: propertyName(name),
+        writable: (flags & PROPERTY.WRITABLE) !== 0,
+        enumerable: (flags & PROPERTY.ENUMERABLE) !== 0,
+        configurable: (flags & PROPERTY.CONFIGURABLE) !== 0,
+        accessor: isAccessor,
+        value: isAccessor ? undefined : decodeValue(value),
+        getter: isAccessor ? decodeValue(getter) : undefined,
+        setter: isAccessor ? decodeValue(setter) : undefined,
+    };
+}
+
 // ### Values ##################################################################
 
 /**
@@ -922,11 +1274,12 @@ function isConstant(variable) {
  * record (see the top of this file).
  */
 export function decodeValue(raw) {
-    // null, then the other primitives: plain CBOR values
+    // null: a plain CBOR value
     if (raw === null) {
         return { type: "null", value: null };
     }
 
+    // the other primitives: plain CBOR values
     if (!Array.isArray(raw)) {
         return { type: typeof raw, value: raw };
     }
@@ -935,37 +1288,47 @@ export function decodeValue(raw) {
     const tag = raw[0];
     switch (tag) {
         case VALUE.OBJECT: {
+            // [OBJECT, handle, kind, className, description, size, location]
             const [, handle, kind, className, description, size, location] = raw;
+            const hasSize = size >= 0;
+            const hasLocation = Array.isArray(location);
+
+            // the object by its handle, with what describes it
             return {
                 type: "object",
                 handle,
-                kind: objectKindName(kind),
+                kind: lowerName(OBJECT_KIND, kind),
                 className,
                 description,
-                size: size >= 0 ? size : undefined,
-                location: Array.isArray(location) ? { module: location[0], number: location[1] } : null,
+                size: hasSize ? size : undefined,
+                location: hasLocation ? { module: location[0], number: location[1] } : null,
             };
         }
         case VALUE.SYMBOL: {
+            // [SYMBOL, handle, description]
             return { type: "symbol", handle: raw[1], description: raw[2] };
         }
         case VALUE.BIGINT: {
             // a long one: its first characters, its handle and its length
-            if (raw.length === 4) {
+            if (isLongBigInt(raw)) {
                 const [, start, handle, length] = raw;
                 return { type: "bigint", value: start, truncated: true, length, handle };
             }
 
+            // a short one: its decimal text
             return { type: "bigint", value: raw[1] };
         }
         case VALUE.LONG_STRING: {
+            // [LONG_STRING, handle, start, length]
             const [, handle, start, length] = raw;
             return { type: "string", value: start, truncated: true, length, handle };
         }
         case VALUE.UNINITIALIZED: {
+            // a variable in its temporal dead zone
             return { type: "uninitialized" };
         }
         default: {
+            // a tag this session does not know: the raw value
             return { type: "unknown", value: raw };
         }
     }
@@ -976,41 +1339,30 @@ export function decodeValue(raw) {
  * a name longer than a value carries as its start and an ellipsis.
  */
 function propertyName(name) {
+    // a text: as it is
     if (typeof name === "string") {
         return name;
     }
 
+    // a long name: its start and an ellipsis; a symbol: decoded
     const decoded = decodeValue(name);
-    return decoded.type === "string" ? `${decoded.value}…` : decoded;
+    const isLongName = decoded.type === "string";
+    return isLongName ? `${decoded.value}…` : decoded;
 }
 
 /**
- * Name of an OBJECT_KIND number: "plain", "function", "array"...
+ * The name of 'value' in a table of qjsx:protocol (PAUSE_REASON,
+ * OBJECT_KIND...), in lower case: "plain", "function", "array"...;
+ * "unknown" when no name holds it.
  */
-function objectKindName(kind) {
-    const name = Object.keys(OBJECT_KIND).find(key => OBJECT_KIND[key] === kind);
-    return name?.toLowerCase() ?? "unknown";
-}
-
-/**
- * The answer of a call made with JSON.stringify around the result, back to
- * a plain value: { value: { type, value } }. An exception stays as it is.
- */
-function byValue(answer) {
-    if (answer.exception !== undefined) {
-        return answer;
+function lowerName(table, value) {
+    // no name holds that value
+    const name = nameOf(table, value);
+    if (name === undefined || name === null) {
+        return "unknown";
     }
 
-    // JSON.stringify gives undefined for undefined and functions
-    const text = answer.value.value;
-    if (answer.value.type !== "string") {
-        return { value: { type: "undefined", value: undefined } };
-    }
-
-    // the JSON text, back to a value
-    const parsed = JSON.parse(text);
-    const type = parsed === null ? "null" : typeof parsed;
-    return { value: { type, value: parsed } };
+    return name.toLowerCase();
 }
 
 /**
@@ -1021,18 +1373,32 @@ function isUninitialized(raw) {
 }
 
 /**
+ * True for a raw BigInt too long for a value:
+ * [BIGINT, first characters, handle, length] (a short one is [BIGINT, text]).
+ */
+function isLongBigInt(raw) {
+    return Array.isArray(raw) && raw[0] === VALUE.BIGINT && raw.length === 4;
+}
+
+/**
  * A value sent by the device, ready to be sent back: an object, a symbol, a
  * long string or a long BigInt by its handle, the rest as it came.
  */
 function toDevice(raw) {
-    const isKept = Array.isArray(raw) && (raw[0] === VALUE.OBJECT || raw[0] === VALUE.SYMBOL || raw[0] === VALUE.LONG_STRING);
+    // an object, a symbol or a long string: by its handle
+    const isTagged = Array.isArray(raw);
+    const isKept = isTagged && (raw[0] === VALUE.OBJECT || raw[0] === VALUE.SYMBOL || raw[0] === VALUE.LONG_STRING);
     if (isKept) {
         return [VALUE.HANDLE, raw[1]];
     }
 
-    // a long BigInt: [BIGINT, first characters, handle, length]
-    const isLongBigInt = Array.isArray(raw) && raw[0] === VALUE.BIGINT && raw.length === 4;
-    return isLongBigInt ? [VALUE.HANDLE, raw[2]] : raw;
+    // a long BigInt: by its handle
+    if (isLongBigInt(raw)) {
+        return [VALUE.HANDLE, raw[2]];
+    }
+
+    // the rest: as it came
+    return raw;
 }
 
 /**
@@ -1051,10 +1417,11 @@ function encodeValue(value) {
         return value;
     }
 
-    // a decoded value: an object or a symbol by its handle
+    // a decoded value: by its handle when the device keeps it
     switch (value.type) {
         case "object":
         case "symbol": {
+            // an object or a symbol by its handle
             return [VALUE.HANDLE, value.handle];
         }
         case "bigint": {
@@ -1066,12 +1433,64 @@ function encodeValue(value) {
             return value.truncated ? [VALUE.HANDLE, value.handle] : value.value;
         }
         case "uninitialized": {
+            // a variable in its temporal dead zone has no value to send
             throw new Error("an uninitialized value cannot be sent");
         }
         default: {
+            // the other primitives: their value
             return value.value;
         }
     }
+}
+
+// ### Evaluation ##############################################################
+
+/**
+ * Compiles here a function whose parameters are 'names' and which returns
+ * 'result' (an expression): { bytecode }, or { exception } shaped like an
+ * error of the device when it cannot be compiled (a syntax error).
+ */
+function compileWrapper(names, result) {
+    // the line breaks keep a trailing '//' comment of 'result' out of the code
+    const source = `(function (${names.join(", ")}) {\nreturn ${result};\n})`;
+
+    try {
+        const compiled = compile(source, EVALUATION_NAME, { module: false, strip: "all" });
+        return { bytecode: compiled.bytecode };
+    } catch (error) {
+        // not compiled: the error, as an exception of the device
+        return { exception: localError(error) };
+    }
+}
+
+/**
+ * The answer of a call: back to a plain value when its result was made with
+ * JSON.stringify ('returnByValue'), else as it is.
+ */
+function callResult(answer, returnByValue) {
+    return returnByValue ? byValue(answer) : answer;
+}
+
+/**
+ * The answer of a call made with JSON.stringify around the result, back to
+ * a plain value: { value: { type, value } }. An exception stays as it is.
+ */
+function byValue(answer) {
+    // an exception: as it is
+    if (answer.exception !== undefined) {
+        return answer;
+    }
+
+    // not a text: JSON.stringify gave undefined (for undefined and functions)
+    if (answer.value.type !== "string") {
+        return { value: { type: "undefined", value: undefined } };
+    }
+
+    // the JSON text, back to a value
+    const text = answer.value.value;
+    const parsed = JSON.parse(text);
+    const type = parsed === null ? "null" : typeof parsed;
+    return { value: { type, value: parsed } };
 }
 
 /**
@@ -1079,7 +1498,10 @@ function encodeValue(value) {
  * an error object of the device, without handle.
  */
 function localError(error) {
+    // its class, "Error" when it has no name
     const className = error.name ?? "Error";
+
+    // a decoded object of kind "error", with no handle
     return {
         type: "object",
         handle: undefined,

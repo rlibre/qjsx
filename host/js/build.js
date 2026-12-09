@@ -57,17 +57,17 @@ import { compileModule, compilerId, BYTECODE_VERSION } from "qjsx:compile";
 import { link, engineNames } from "sys/compiler";
 import { checkImports, pruneModules } from "qjsx:prune";
 import { readBytesFile, bytesModule, bytesEntry } from "qjsx:bytes";
+import { NAMES_ENTRY, NAMES_ALIGNMENT, shortBuildId, projectPackages } from "qjsx:packages";
 import {
     readLibrary, libraryModule, libraryBytesFile, libraryOf, isNativeModule, bareNameError, madeByThisCompiler,
     standardLibraryFile, STANDARD_LIBRARY, NATIVE_PREFIXES,
 } from "qjsx:library";
 
-export const PACKAGE_FORMAT = 1;
+// ### Constants ###############################################################
 
-// Entry of the names of the package (see linkModules), and its alignment in
-// the archive: the engine uses it where the package lies.
-export const NAMES_ENTRY = "names.bin";
-const NAMES_ALIGNMENT = 8;
+export const PACKAGE_FORMAT = 1;   // format of the manifest of a package
+
+// #############################################################################
 
 /**
  * Links the modules of the package (sys/compiler link()): every name they
@@ -78,14 +78,37 @@ const NAMES_ALIGNMENT = 8;
  */
 function linkModules(modules) {
     // one numbering of the names for all the modules
-    const linked = link(modules.map(module => module.bytecode));
+    const bytecodes = [];
+
+    for (const module of modules) {
+        bytecodes.push(module.bytecode);
+    }
+
+    const linked = link(bytecodes);
 
     // each module gets its bytecode written with these numbers
-    modules.forEach((module, index) => {
-        module.bytecode = linked.modules[index];
-    });
+    for (let index = 0; index < modules.length; index++) {
+        modules[index].bytecode = linked.modules[index];
+    }
 
     return { name: NAMES_ENTRY, data: linked.names, align: NAMES_ALIGNMENT };
+}
+
+/**
+ * A module as it goes into the package, from its record of the manifest, its
+ * source text and what compiling it gave (compileModule(), or a library's
+ * libraryModule(): the same fields).
+ */
+function packageModule(script, source, compiled) {
+    return {
+        script,
+        source,
+        bytecode: compiled.bytecode,
+        sidecar: compiled.sidecar,
+        imports: compiled.imports,
+        warnings: compiled.warnings,
+        outline: compiled.outline,
+    };
 }
 
 /**
@@ -108,15 +131,7 @@ function programModule(directory, path) {
         source: `src/${path}`,
     };
 
-    return {
-        script,
-        source,
-        bytecode: compiled.bytecode,
-        sidecar: compiled.sidecar,
-        imports: compiled.imports,
-        warnings: compiled.warnings,
-        outline: compiled.outline,
-    };
+    return packageModule(script, source, compiled);
 }
 
 /**
@@ -139,15 +154,7 @@ function packagedLibraryModule(library, name) {
         source: `src/${name}.js`,
     };
 
-    return {
-        script,
-        source: module.source,
-        bytecode: module.bytecode,
-        sidecar: module.sidecar,
-        imports: module.imports,
-        warnings: module.warnings,
-        outline: module.outline,
-    };
+    return packageModule(script, module.source, module);
 }
 
 /**
@@ -155,6 +162,7 @@ function packagedLibraryModule(library, name) {
  * then the files imported as bytes, modules that export 'default' only.
  */
 function modulesWithBytes(packaged, bytesFiles) {
+    // a copy: the files of bytes are not modules of the package
     const modules = new Map(packaged);
 
     for (const name of bytesFiles.keys()) {
@@ -172,6 +180,7 @@ function modulesWithBytes(packaged, bytesFiles) {
  * notes that say what was left out. A module of bytes never changes.
  */
 function leaveOutUnused(packaged, bytesFiles) {
+    // one note per module that changes
     const notes = [];
 
     for (const change of pruneModules(modulesWithBytes(packaged, bytesFiles))) {
@@ -180,6 +189,9 @@ function leaveOutUnused(packaged, bytesFiles) {
         const compiled = compileModule(change.name, change.source);
         module.bytecode = compiled.bytecode;
         module.script.buildId = compiled.buildId;
+
+        // its sidecar keeps the hash of the original source, which the
+        // package holds and the debugger shows
         module.sidecar = { ...compiled.sidecar, sourceHash: module.script.sourceHash };
 
         // say what was left out
@@ -197,12 +209,18 @@ function leaveOutUnused(packaged, bytesFiles) {
  */
 function loadLibraries(project) {
     // the files: the standard library first, when there
-    const files = project.libraries.map(path => resolve(project.directory, path));
+    const files = [];
     const standard = standardLibraryFile();
     if (fs.existsSync(standard)) {
-        files.unshift(standard);
+        files.push(standard);
     }
 
+    // then those of the project, from its folder
+    for (const path of project.libraries) {
+        files.push(resolve(project.directory, path));
+    }
+
+    // each one by its name
     const libraries = new Map();
 
     for (const file of files) {
@@ -230,10 +248,11 @@ function loadLibraries(project) {
  * module of a library, returned to be added. Anything else is an error.
  */
 function importedModule(importer, imported, libraries, natives) {
+    // the start of every message
     const where = `${importer.script.path} imports '${imported.specifier}'`;
 
     // a native module: the firmware (or the tool on the PC) has it, the
-    // device says which ones at deploy time
+    // device says which ones at deploy time; nothing to add to the package
     if (isNativeModule(imported.name)) {
         natives.add(imported.name);
         return undefined;
@@ -256,7 +275,8 @@ function importedModule(importer, imported, libraries, natives) {
         throw new Error(`${where}: no module '${imported.name}' among the sources`);
     }
 
-    // "<library>/<module>" of a library that is not there
+    // "<library>/<module>" of a library that is not there: the standard
+    // library not found, or a library not declared
     if (libraryName === STANDARD_LIBRARY) {
         throw new Error(`${where}: the standard library was not found (${standardLibraryFile()})`);
     }
@@ -282,35 +302,35 @@ function addBytesFile(directory, importer, imported, packaged, libraries, bytesF
         throw new Error(`${imported.place}: '${imported.name}' is a module of the package, it cannot be imported as bytes`);
     }
 
-    // already read
+    // already read: once is enough
     if (bytesFiles.has(imported.name)) {
         return;
     }
 
     // the file, from the library of the importer or from the project
     const libraryName = importer.script.library;
-    const file = libraryName !== undefined
-        ? libraryBytesFile(libraries.get(libraryName), imported)
-        : readBytesFile(directory, imported.name, imported);
+    let file;
+
+    if (libraryName !== undefined) {
+        file = libraryBytesFile(libraries.get(libraryName), imported);
+    } else {
+        file = readBytesFile(directory, imported.name, imported);
+    }
+
     bytesFiles.set(imported.name, file);
 }
 
 /**
  * Removes the oldest packages of the project, keeping 'keep' of them.
  */
-function prune(output, name, keep, current) {
-    // the packages of the project (<name>-<12 hex digits>.qjspkg), newest first
-    const escapedName = name.replace(/[.]/g, "\\.");
-    const pattern = new RegExp(`^${escapedName}-[0-9a-f]{12}\\.qjspkg$`);
-    const packages = fs.readdirSync(output)
-        .filter(file => pattern.test(file))
-        .map(file => ({ file: join(output, file), time: fs.statSync(join(output, file)).mtimeMs }))
-        .sort((a, b) => b.time - a.time);
+function removeOldPackages(output, name, keep, current) {
+    // the packages of the project, newest first
+    const packages = projectPackages(output, name);
 
     // remove those after the first 'keep' (at least one kept), never the current one
     for (const old of packages.slice(Math.max(keep, 1))) {
-        if (old.file !== current) {
-            fs.unlinkSync(old.file);
+        if (old !== current) {
+            fs.unlinkSync(old);
         }
     }
 }
@@ -344,12 +364,14 @@ export function build(directory) {
     const packaged = new Map();   // module name -> module, in package order
 
     for (const path of sources) {
+        // a source named like a module of a library: refused
         const library = libraries.get(libraryOf(path));
         const isLibraryModuleName = library !== undefined && library.modules.has(path);
         if (isLibraryModuleName) {
             throw new Error(`the source '${path}' has the name of a module of the library '${library.name}' (${library.file})`);
         }
 
+        // compiled
         packaged.set(path, programModule(directory, path));
     }
 
@@ -358,7 +380,7 @@ export function build(directory) {
     // is read once and not followed
     const natives = new Set();
     const bytesFiles = new Map();   // module name -> file (qjsx:bytes readBytesFile), in import order
-    const toFollow = [...packaged.values()];
+    const toFollow = Array.from(packaged.values());
 
     while (toFollow.length > 0) {
         const importer = toFollow.shift();
@@ -375,11 +397,13 @@ export function build(directory) {
                 throw new Error(`${imported.place}: '${imported.name}' is imported as bytes elsewhere: add with { type: "bytes" }`);
             }
 
+            // in the package already, or a native module: nothing to add
             const isKnown = packaged.has(imported.name) || natives.has(imported.name);
             if (isKnown) {
                 continue;
             }
 
+            // a module of a library: added, and followed in turn
             const added = importedModule(importer, imported, libraries, natives);
             if (added !== undefined) {
                 packaged.set(imported.name, added);
@@ -391,11 +415,11 @@ export function build(directory) {
     // every imported name must exist (a file imported as bytes exports
     // 'default' only), then what nothing uses is left out
     checkImports(modulesWithBytes(packaged, bytesFiles));
-    const prunedNotes = leaveOutUnused(packaged, bytesFiles);
+    const notes = leaveOutUnused(packaged, bytesFiles);
 
     // link the modules: one table of names for the package, first entry
     // after the manifest
-    const namesEntry = linkModules([...packaged.values()]);
+    const namesEntry = linkModules(Array.from(packaged.values()));
 
     // the entries of the archive; two modules must not give the same entry
     const entries = [namesEntry];
@@ -413,6 +437,7 @@ export function build(directory) {
         ];
 
         for (const entry of moduleEntries) {
+            // one entry per name in a zip
             if (entryNames.has(entry.name)) {
                 throw new Error(`two modules give the package entry '${entry.name}' (one of them is ${module.script.path})`);
             }
@@ -431,17 +456,25 @@ export function build(directory) {
         entries.push(bytesEntry(bytesFile));
     }
 
-    // the libraries actually used; one made by another compiler was compiled
-    // again from its sources: say so
-    const usedNames = new Set(scripts.map(script => script.library).filter(name => name !== undefined));
-    const usedLibraries = [...usedNames].map(name => ({ name, version: libraries.get(name).version }));
-    const notes = [...prunedNotes];
+    // the libraries actually used
+    const usedNames = new Set();
+
+    for (const script of scripts) {
+        if (script.library !== undefined) {
+            usedNames.add(script.library);
+        }
+    }
+
+    // each with its version in the manifest; one made by another compiler
+    // was compiled again from its sources: say so
+    const usedLibraries = [];
 
     for (const name of usedNames) {
         const library = libraries.get(name);
+        usedLibraries.push({ name, version: library.version });
+
         if (!madeByThisCompiler(library)) {
-            notes.push(`library '${name}' (${library.file}) was made by another compiler (${library.compiler}, `
-                + `bytecode version ${library.bytecode}): its modules were compiled again from their sources`);
+            notes.push(`library '${name}' (${library.file}) was made by another compiler (${library.compiler}, bytecode version ${library.bytecode}): its modules were compiled again from their sources`);
         }
     }
 
@@ -449,12 +482,22 @@ export function build(directory) {
     const warnings = [];
 
     for (const module of packaged.values()) {
-        warnings.push(...module.warnings.map(warning => ({ file: module.script.path, ...warning })));
+        for (const warning of module.warnings) {
+            warnings.push({ file: module.script.path, ...warning });
+        }
     }
 
     // the build id covers what changes the program: scripts, main module,
     // files imported as bytes, env, what it may reach on the PC
-    let identity = scripts.map(script => `${script.path}:${script.buildId}`).join("\n") + `\nmain:${project.main}`;
+    // (one line per item; the text is hashed: changing its form changes every
+    // build id)
+    let identity = "";
+
+    for (const script of scripts) {
+        identity += `${script.path}:${script.buildId}\n`;
+    }
+
+    identity += `main:${project.main}`;
 
     for (const record of bytesRecords) {
         identity += `\nbytes:${record.path}:${record.hash}`;
@@ -483,19 +526,20 @@ export function build(directory) {
         env: project.env,   // process.env on a device; left out of the JSON when undefined
         desktop: project.desktop,   // root folder and permissions on the PC; left out when undefined
         libraries: usedLibraries,
-        natives: [...natives].sort(),
+        natives: Array.from(natives).sort(),
         scripts,
         bytes: bytesRecords,   // the files imported as bytes, entries bytes/<path>
     };
+
     entries.unshift({ name: "manifest.json", data: encodeText(JSON.stringify(manifest, null, 1)) });
 
     // write the archive, named by the build id, then remove the oldest packages
     const output = join(directory, project.output);
     fs.mkdirSync(output, { recursive: true });
-    const file = join(output, `${project.name}-${buildId.slice(0, 12)}.qjspkg`);
+    const file = join(output, `${project.name}-${shortBuildId(buildId)}.qjspkg`);
     const archive = writeZip(entries);
     fs.writeFileSync(file, archive);
-    prune(output, project.name, project.keep, file);
+    removeOldPackages(output, project.name, project.keep, file);
 
     return { file, buildId, scriptCount: scripts.length, size: archive.length, warnings, notes };
 }

@@ -36,10 +36,10 @@ for (const size of [0, 5, 125, 126, 300, 70000]) {
     const payload = new Uint8Array(size).map((_, index) => index & 0xff);
     for (const mask of [undefined, new Uint8Array([1, 2, 3, 4])]) {
         const frames = [];
-        const parser = new FrameParser(frame => frames.push(frame));
+        const parser = new FrameParser();
         const encoded = encodeFrame(OPCODE.BINARY, payload, mask);
         for (let offset = 0; offset < encoded.length; offset += 1000) {
-            parser.feed(encoded.subarray(offset, offset + 1000));
+            frames.push(...parser.feed(encoded.subarray(offset, offset + 1000)));
         }
         const same = frames.length === 1 && frames[0].payload.length === size && frames[0].payload.every((byte, index) => byte === (index & 0xff));
         check(same && frames[0].fin && frames[0].opcode === OPCODE.BINARY, `frame of ${size} bytes${mask ? ", masked" : ""}`);

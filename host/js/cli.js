@@ -21,13 +21,17 @@ import { writeTypings } from "qjsx:typings";
 import { loadProject, PROJECT_FILE } from "qjsx:project";
 import { Device } from "qjsx:device";
 import { listFiles, readFile, writeFile, removeFile, makeDirectory, renameFile, sendFolder } from "qjsx:devicefiles";
-import { upload, latestPackage, reducePackage } from "qjsx:deploy";
-import { KIND, KEY, STREAM, kindName } from "qjsx:protocol";
+import { upload, reducePackage } from "qjsx:deploy";
+import { latestPackage, shortBuildId } from "qjsx:packages";
+import { KIND, KEY, STREAM } from "qjsx:protocol";
 import { PackageIndex } from "qjsx:debuginfo";
 import { readReport, profileText } from "qjsx:profile";
 import { CdpServer } from "qjsx:cdp";
 import { flashFirmware, firmwareFolderOf } from "qjsx:flash";
 
+// ### Constants ###############################################################
+
+// The text of 'qjsx help'.
 const HELP = `usage: qjsx <command> [arguments]
 
 commands:
@@ -109,6 +113,40 @@ commands:
 targets: tcp:<host>:<port>   serial:<port>[@<baud rate>]   e.g. serial:COM3, tcp:esp.local:5555
          twin: the twin of the project on this PC (port "twin.ports.agent", 5555)`;
 
+// The usage of 'qjsx device', given when its arguments are wrong.
+const DEVICE_USAGE = `usage: qjsx device <info | run | stop | reset> [--target <target>]
+       qjsx device ls [folder]          the files of the data folder of the device
+       qjsx device read <file> [local]  copies a file of the device to the PC (no local: shown)
+       qjsx device write <local> [file] copies a file of the PC to the device
+       qjsx device rm <file | empty folder>
+       qjsx device mkdir <folder>
+       qjsx device mv <from> <to>       a file replaces a file; folders never replace`;
+
+// The number of positional arguments each action takes: [least, most].
+const DEVICE_ARGUMENTS = {
+    info: [0, 0], run: [0, 0], stop: [0, 0], reset: [0, 0],
+    ls: [0, 1], read: [1, 2], write: [1, 2], rm: [1, 1], mkdir: [1, 1], mv: [2, 2],
+};
+
+const TWIN_AGENT_PORT = 5555;   // the port of the agent of a twin when its project does not give one
+const FRAME_WIDTH = 74;         // width of the frame of visibleWarning(), in characters
+
+// The commands written in JS, by name (functions declared further down).
+const COMMANDS = {
+    "twin-ui": twinUiCommand,
+    debug: debugCommand,
+    profile: profileCommand,
+    build: buildCommand,
+    mklib: mklibCommand,
+    deploy: deployCommand,
+    monitor: monitorCommand,
+    device: deviceCommand,
+    targets: targetsCommand,
+    flash: flashCommand,
+};
+
+// #############################################################################
+
 /**
  * '--name value' options and '--flag' flags; everything else is positional.
  */
@@ -149,9 +187,6 @@ function currentProject() {
     return fs.existsSync(PROJECT_FILE) ? loadProject(".") : undefined;
 }
 
-// The port of the agent of a twin when its project does not give one.
-const TWIN_AGENT_PORT = 5555;
-
 /**
  * The target of a command: --target, else "target" of qjsx.json. "twin" is
  * the twin of the project on this PC ("qjsx agent" in its folder), on the
@@ -168,6 +203,7 @@ function targetOf(options, project) {
         return `tcp:127.0.0.1:${project?.twin?.ports?.agent ?? TWIN_AGENT_PORT}`;
     }
 
+    // any other: as it is written
     return target;
 }
 
@@ -177,9 +213,6 @@ function targetOf(options, project) {
 function status(text) {
     console.error(`qjsx: ${text}`);
 }
-
-// Width of the frame of visibleWarning, in characters.
-const FRAME_WIDTH = 74;
 
 /**
  * A warning that must not be missed, framed with '*' (ASCII: readable in any
@@ -201,6 +234,8 @@ function visibleWarning(text, fix) {
             line += ` ${word}`;
         }
     }
+
+    // the last line
     lines.push(line);
 
     // the fix on its own line, between blank lines
@@ -219,6 +254,7 @@ function visibleWarning(text, fix) {
     for (const content of lines) {
         status(`* ${content}`.trimEnd());
     }
+
     status(border);
     console.error("");
 }
@@ -246,12 +282,16 @@ function monitorHandlers(afterStart = false) {
     // the end of the program settles 'exited'
     let started = !afterStart;
     let onExit = () => {};
+
+    // a promise that onExit() settles
     const exited = new Promise(resolve => {
         onExit = resolve;
     });
 
-    // the handlers of the device
+    // the text of the console of a serial link
     const decoder = new TextDecoder();
+
+    // the handlers of the device
     const handlers = {
         /**
          * Output of the program, to the same stream on the PC.
@@ -280,7 +320,7 @@ function monitorHandlers(afterStart = false) {
                 }
             } else if (kind === KIND.STARTED) {
                 started = true;
-                status(`program started (build ${String(payload.get(KEY.BUILD_ID)).slice(0, 12)})`);
+                status(`program started (build ${shortBuildId(String(payload.get(KEY.BUILD_ID)))})`);
             }
         },
         /**
@@ -299,7 +339,18 @@ function monitorHandlers(afterStart = false) {
  * The latest package of the project, or the one given; throws without one.
  */
 function packageToSend(positional, project) {
-    const packagePath = positional[0] ?? (project && latestPackage(join(project.directory, project.output), project.name));
+    // the one given
+    if (positional[0] !== undefined) {
+        return positional[0];
+    }
+
+    // else the latest of the project
+    let packagePath;
+
+    if (project !== undefined) {
+        packagePath = latestPackage(join(project.directory, project.output), project.name);
+    }
+
     if (packagePath === undefined) {
         throw new Error("no package: give its path or run 'qjsx build' first");
     }
@@ -322,7 +373,7 @@ async function sendPackage(device, packagePath, ram) {
     // send it, then say where it went
     const bytes = fs.readFileSync(packagePath);
     const buildId = await upload(device, bytes, { ram });
-    const sent = `${reducePackage(bytes).length} bytes sent, build ${buildId.slice(0, 12)}`;
+    const sent = `${reducePackage(bytes).length} bytes sent, build ${shortBuildId(buildId)}`;
     if (ram) {
         status(`loaded ${packagePath} in RAM (${sent})`);
         status("warning: a package in RAM is lost at the next restart of the device; 'qjsx deploy' installs it in flash");
@@ -341,6 +392,7 @@ async function deployCommand(args) {
         flags: ["no-run", "monitor", "until-exit", "ram", "reset", "data"],
     });
 
+    // a package in RAM does not survive a restart
     if (options.ram && options.reset) {
         throw new Error("--ram and --reset do not go together: a restart loses the package loaded in RAM");
     }
@@ -358,7 +410,10 @@ async function deployCommand(args) {
 
     // the files of the project's data folder, before the program starts
     if (dataFolder !== undefined) {
-        const count = await sendFolder(device, dataFolder, (path, size) => status(`wrote ${path} (${formatSize(size)})`));
+        const count = await sendFolder(device, dataFolder, (path, size) => {
+            status(`wrote ${path} (${formatSize(size)})`);
+        });
+
         status(`${count} file(s) of ${dataFolder} written to the data folder of the device`);
     }
 
@@ -372,8 +427,9 @@ async function deployCommand(args) {
     // at boot, before the tool opens the session again: no STARTED event
     // then, the end of the program is what counts)
     if (options.reset) {
-        device = await restartDevice(device, target, options.token, options.monitor);
-        monitor = device.monitor ?? monitor;
+        const restarted = await restartDevice(device, target, options.token, options.monitor);
+        device = restarted.device;
+        monitor = restarted.monitor ?? monitor;
     } else {
         await device.request(KIND.RUN);
     }
@@ -408,9 +464,9 @@ function projectDataFolder(project) {
 
 /**
  * Sends RESET to an open device, then waits for it to come back (its link may
- * go away meanwhile: native USB port) and opens the session again. With
- * 'monitored', the device returned carries the monitor of its output in
- * 'monitor'.
+ * go away meanwhile: native USB port) and opens the session again. Returns {
+ * device, monitor }: the device opened again, and with 'monitored' the
+ * monitor of its output (else undefined).
  */
 async function restartDevice(device, target, token, monitored) {
     status("restarting the device");
@@ -424,9 +480,8 @@ async function restartDevice(device, target, token, monitored) {
     // wait for it, open the session again
     const monitor = monitored ? monitorHandlers(false) : undefined;
     const again = await Device.reopen(target, monitor?.handlers ?? {}, token);
-    again.monitor = monitor;
     status(`device restarted, connected again on ${target}`);
-    return again;
+    return { device: again, monitor };
 }
 
 /**
@@ -434,9 +489,13 @@ async function restartDevice(device, target, token, monitored) {
  * 'untilExit' until the program ends. Returns its exit code.
  */
 async function waitForExit(device, monitor, untilExit) {
+    // not until the end of the program: a promise never settled, until
+    // Ctrl+C or the connection closes (which ends the tool)
     if (!untilExit) {
-        await new Promise(() => {});   // until Ctrl+C or the connection closes
+        await new Promise(() => {});
     }
+
+    // the end of the program
 
     const code = await monitor.exited;
     device.close();
@@ -459,30 +518,26 @@ async function monitorCommand(args) {
  * The size of 'bytes' in a short form: "512 B", "12.4 KB", "1.9 MB".
  */
 function formatSize(bytes) {
+    // under a KB: bytes
     if (bytes < 1024) {
         return `${bytes} B`;
     }
 
+    // under a MB: KB
     if (bytes < 1024 * 1024) {
         return `${(bytes / 1024).toFixed(1)} KB`;
     }
 
+    // else MB
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-const DEVICE_USAGE = `usage: qjsx device <info | run | stop | reset> [--target <target>]
-       qjsx device ls [folder]          the files of the data folder of the device
-       qjsx device read <file> [local]  copies a file of the device to the PC (no local: shown)
-       qjsx device write <local> [file] copies a file of the PC to the device
-       qjsx device rm <file | empty folder>
-       qjsx device mkdir <folder>
-       qjsx device mv <from> <to>       a file replaces a file; folders never replace`;
-
-// The number of positional arguments each action takes: [least, most].
-const DEVICE_ARGUMENTS = {
-    info: [0, 0], run: [0, 0], stop: [0, 0], reset: [0, 0],
-    ls: [0, 1], read: [1, 2], write: [1, 2], rm: [1, 1], mkdir: [1, 1], mv: [2, 2],
-};
+/**
+ * A share given in thousandths, as a percentage: 123 -> "12.3 %".
+ */
+function percentOf(thousandths) {
+    return `${(thousandths / 10).toFixed(1)} %`;
+}
 
 /**
  * qjsx device info: the firmware, the program, the data folder, the memory.
@@ -491,6 +546,7 @@ async function deviceInfo(device) {
     // the firmware, the program and its package
     const answer = await device.request(KIND.INFO);
     const where = answer.get(KEY.VOLATILE) === true ? ", in RAM: lost at the next restart" : "";
+    const when = answer.get(KEY.RUNNING) === true ? "this run" : "last run";
     console.log(`firmware: qjsx ${device.version ?? "(unknown: older firmware)"}`);
     console.log(`running:  ${answer.get(KEY.RUNNING)}`);
     console.log(`package:  ${answer.get(KEY.BUILD_ID) ?? "(none)"} (${answer.get(KEY.PACKAGE_SIZE)} bytes${where})`);
@@ -512,7 +568,6 @@ async function deviceInfo(device) {
     const heapUsed = answer.get(KEY.JS_HEAP_USED);
     const heapPeak = answer.get(KEY.JS_HEAP_PEAK);
     if (heapPeak !== undefined) {
-        const when = answer.get(KEY.RUNNING) === true ? "this run" : "last run";
         const heapSize = answer.get(KEY.JS_HEAP_SIZE);
         const ofRegion = heapSize === undefined ? "" : `, of ${formatSize(heapSize)}`;
         console.log(`JS heap:  ${formatSize(heapUsed)} used, ${formatSize(heapPeak)} at most (${when})${ofRegion}`);
@@ -522,18 +577,16 @@ async function deviceInfo(device) {
     // second, and the most over a full second
     const load = answer.get(KEY.JS_LOAD);
     if (load !== undefined) {
-        const when = answer.get(KEY.RUNNING) === true ? "this run" : "last run";
-        const percent = thousandths => `${(thousandths / 10).toFixed(1)} %`;
-        console.log(`JS load:  ${percent(load)} (last second), ${percent(answer.get(KEY.JS_LOAD_PEAK))} at most (${when})`);
+        console.log(`JS load:  ${percentOf(load)} (last second), ${percentOf(answer.get(KEY.JS_LOAD_PEAK))} at most (${when})`);
     }
 
     // the free memory of the board (not the desktop's)
     const ramFree = answer.get(KEY.RAM_FREE);
     if (ramFree !== undefined) {
-        console.log(`RAM:      ${formatSize(ramFree)} free, largest block ${formatSize(answer.get(KEY.RAM_LARGEST))}, `
-            + `lowest ${formatSize(answer.get(KEY.RAM_LOWEST))} since the boot`);
+        console.log(`RAM:      ${formatSize(ramFree)} free, largest block ${formatSize(answer.get(KEY.RAM_LARGEST))}, lowest ${formatSize(answer.get(KEY.RAM_LOWEST))} since the boot`);
     }
 
+    // its PSRAM, when it has one
     const psramFree = answer.get(KEY.PSRAM_FREE);
     if (psramFree !== undefined) {
         console.log(`PSRAM:    ${formatSize(psramFree)} free, largest block ${formatSize(answer.get(KEY.PSRAM_LARGEST))}`);
@@ -547,6 +600,7 @@ async function deviceInfo(device) {
  * qjsx device ls [folder]: one line per entry, folders with a '/'.
  */
 async function deviceList(device, folder) {
+    // one line each: the size of a file, nothing for a folder
     const entries = await listFiles(device, folder ?? "");
 
     for (const entry of entries) {
@@ -560,6 +614,7 @@ async function deviceList(device, folder) {
  * qjsx device read <file> [local]: to a file of the PC, or shown as text.
  */
 async function deviceRead(device, file, local) {
+    // the whole file
     const bytes = await readFile(device, file);
 
     // no local file: shown
@@ -568,6 +623,7 @@ async function deviceRead(device, file, local) {
         return;
     }
 
+    // else written to the local file
     fs.writeFileSync(local, bytes);
     status(`read ${file} into ${local} (${formatSize(bytes.length)})`);
 }
@@ -577,6 +633,7 @@ async function deviceRead(device, file, local) {
  * when no file is given.
  */
 async function deviceWrite(device, local, file) {
+    // the local file, under the name given or its own
     const bytes = fs.readFileSync(local);
     const target = file ?? basename(local);
     await writeFile(device, target, bytes);
@@ -632,11 +689,19 @@ async function deviceCommand(args) {
                 status(`renamed ${operands[0]} to ${operands[1]}`);
                 break;
             }
-            default: {
-                // run, stop, reset: one request each
-                const requests = { run: KIND.RUN, stop: KIND.STOP, reset: KIND.RESET };
-                await device.request(requests[action]);
-                status(`${kindName(requests[action]).toLowerCase()} done`);
+            case "run": {
+                await device.request(KIND.RUN);
+                status("run done");
+                break;
+            }
+            case "stop": {
+                await device.request(KIND.STOP);
+                status("stop done");
+                break;
+            }
+            case "reset": {
+                await device.request(KIND.RESET);
+                status("reset done");
                 break;
             }
         }
@@ -651,6 +716,7 @@ async function deviceCommand(args) {
  * qjsx targets: lists the serial ports.
  */
 function targetsCommand() {
+    // each serial port of the PC, as a target
     const ports = listSerialPorts();
     if (ports.length === 0) {
         console.log("no serial port found");
@@ -678,8 +744,11 @@ async function flashCommand(args) {
         throw new Error("flash: give the serial port of the board with --port (see 'qjsx targets')");
     }
 
-    const oneFirmware = (options.board === undefined) !== (options.firmware === undefined);
-    if (!oneFirmware) {
+    const hasBoard = options.board !== undefined;
+    const hasFirmware = options.firmware !== undefined;
+    const hasBoth = hasBoard && hasFirmware;
+    const hasNone = !hasBoard && !hasFirmware;
+    if (hasBoth || hasNone) {
         throw new Error("flash: give the firmware with --board <name> or --firmware <folder>, one of them");
     }
 
@@ -711,6 +780,7 @@ function printWarnings(warnings) {
  * qjsx build: the package of the project.
  */
 function buildCommand(args) {
+    // at most a folder
     const { positional } = parseArguments(args, {});
     if (positional.length > 1) {
         throw new Error("usage: qjsx build [directory]");
@@ -743,7 +813,7 @@ function buildCommand(args) {
     }
 
     console.log(`built ${result.file}`);
-    console.log(`  ${result.scriptCount} module(s), ${result.size} bytes, build ${result.buildId.slice(0, 12)}`);
+    console.log(`  ${result.scriptCount} module(s), ${result.size} bytes, build ${shortBuildId(result.buildId)}`);
     return 0;
 }
 
@@ -751,16 +821,26 @@ function buildCommand(args) {
  * qjsx mklib: the .qjslib of a library project.
  */
 function mklibCommand(args) {
+    // at most a folder
     const { options, positional } = parseArguments(args, { values: ["output"] });
     if (positional.length > 1) {
         throw new Error("usage: qjsx mklib [directory] [--output <file>]");
     }
 
+    // the library, its warnings, what was written
     const result = makeLibrary(positional[0] ?? ".", options.output);
     printWarnings(result.warnings);
     console.log(`built ${result.file}`);
     console.log(`  library ${result.name} ${result.version}, ${result.moduleCount} module(s), ${result.size} bytes`);
     return 0;
+}
+
+/**
+ * The index of the packages of a project, in its output folder.
+ */
+function projectIndex(project) {
+    const output = join(project.directory, project.output);
+    return new PackageIndex([output], { sourceRoot: project.directory });
 }
 
 /**
@@ -785,19 +865,26 @@ async function debugCommand(args) {
 
     // the packages of the project, to find the one the device runs
     const output = join(project.directory, project.output);
-    const index = new PackageIndex([output], { sourceRoot: project.directory });
+    const index = projectIndex(project);
 
     // the device; its program output goes through the server
     let server = null;
     let deviceClosed;
+
+    // a promise that deviceClosed() settles
     const closed = new Promise(resolve => {
         deviceClosed = resolve;
     });
 
     const handlers = {
-        onLog: (stream, text) => server?.output(stream, text),
-        onClose: () => deviceClosed(),
+        onLog: (stream, text) => {
+            server?.output(stream, text);
+        },
+        onClose: () => {
+            deviceClosed();
+        },
     };
+
     const device = await openDevice(targetOf(options, project), options.token, handlers);
 
     // the latest package of the project, in RAM; started now, or when VS Code
@@ -810,6 +897,8 @@ async function debugCommand(args) {
     // the server
     const host = options.host ?? "127.0.0.1";
     const port = Number(options.port ?? project.debugPort);
+
+    // made, then started
     server = new CdpServer({
         device, index, host, port,
         title: `qjsx ${project.name}`,
@@ -817,6 +906,7 @@ async function debugCommand(args) {
         restart: options.restart === true,
         onStatus: status,
     });
+
     server.start();
     status(`debugger server on ${host}:${server.port()} (VS Code: "node" attach to this port)`);
 
@@ -871,14 +961,18 @@ async function profileCommand(args) {
         let pkg = undefined;
         const canFindPackage = project !== undefined && buildId !== undefined;
         if (canFindPackage) {
-            const index = new PackageIndex([join(project.directory, project.output)], { sourceRoot: project.directory });
-            pkg = index.find(buildId);
+            pkg = projectIndex(project).find(buildId);
         }
 
         // sample for a while
         await device.request(KIND.PROFILE_START, { [KEY.INTERVAL]: interval });
         status(`profiling for ${duration} s...`);
-        await new Promise(resolve => setTimeout(resolve, duration * 1000));
+
+        // the duration asked
+        await new Promise(resolve => {
+            setTimeout(resolve, duration * 1000);
+        });
+
         const answer = await device.request(KIND.PROFILE_STOP);
 
         // the report, functions named from the package when found
@@ -886,21 +980,9 @@ async function profileCommand(args) {
     } finally {
         device.close();
     }
-}
 
-// The commands written in JS, by name.
-const COMMANDS = {
-    "twin-ui": twinUiCommand,
-    debug: debugCommand,
-    profile: profileCommand,
-    build: buildCommand,
-    mklib: mklibCommand,
-    deploy: deployCommand,
-    monitor: monitorCommand,
-    device: deviceCommand,
-    targets: targetsCommand,
-    flash: flashCommand,
-};
+    return 0;
+}
 
 /**
  * Runs the command of 'args' (the arguments after 'qjsx') and exits with its code.

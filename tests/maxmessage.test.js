@@ -11,7 +11,9 @@
 // console line longer than a message, an object whose properties do not fit
 // in one message, a function whose variables do not fit in one message and a
 // recursion whose stack does not, a BigInt longer than a message returned
-// and kept in a variable; a request too large is refused by the tool.
+// and kept in a variable; a request too large is refused by the tool. A
+// function whose statement stops do not fit in one message gets none, with
+// a warning, and the rest of its module is debugged as usual.
 // Run with: bin/Debug/qjsx run -A tests/maxmessage.test.js tcp:127.0.0.1:<port>
 import * as fs from "sys/fs";
 import { build } from "qjsx:build";
@@ -27,6 +29,7 @@ const MAX_MESSAGE = 4096;                 // what the agent was started with
 const PROJECT = "build/maxmessage-project";
 const FUNCTION_COUNT = 40;                // 40 functions of 50 statements: about 8 KB of stops
 const STATEMENTS = 50;
+const TOO_LONG_STATEMENTS = 1100;        // statements of tooLong(): more stops than a 4 KB message holds
 const LONG_STRINGS = 8;                  // strings of 3000 characters in manyLocals()
 const NUMBERS = 200;                     // and that many numbers
 const DEPTH = 120;                       // calls of deep() at its pause
@@ -47,9 +50,19 @@ function programSource() {
         lines.push("    return a;");
         lines.push("}");
     }
+    // a function too long for its statement stops to fit in one message
+    lines.push("function tooLong() {");
+    lines.push("    let b = 0;");
+    for (let s = 0; s < TOO_LONG_STATEMENTS; s++) {
+        lines.push("    b++;");
+    }
+    lines.push("    return b;");
+    lines.push("}");
+
     // every function stays in the package: 'qjsx build' leaves out what
     // nothing uses
     const names = Array.from({ length: FUNCTION_COUNT }, (unused, f) => `f${f}`);
+    names.push("tooLong");
     lines.push(`globalThis.allFunctions = [${names.join(", ")}];`);
     lines.push(`const longLine = "é€😀-".repeat(3000);`);
     lines.push("const big = {};");
@@ -143,6 +156,7 @@ function eventQueue(what) {
 const pauses = eventQueue("pause");
 const exits = eventQueue("exit");
 const output = [];
+const warnings = [];
 let ourRunStarted = false;
 
 // --- the device says its largest message
@@ -170,6 +184,9 @@ const session = new DebugSession(device, index, {
         }
     },
     onError: error => check(false, `session error: ${error.message}`),
+    onWarning: text => {
+        warnings.push(text);
+    },
 });
 await session.attach();
 const main = session.package.script("src/main.js");
@@ -200,6 +217,8 @@ await device.request(KIND.RUN);
 // --- 'debugger;': the long line arrived whole before it, in pieces
 let pause = await pauses.next();
 equal(pause.reason, "debugger", "paused on 'debugger;'");
+equal(warnings.length, 1, "one warning for the module loaded");
+check(/tooLong/.test(warnings[0] ?? ""), "the warning names the function too long for one message");
 const longLine = "é€😀-".repeat(3000);
 equal(output.join(""), `${longLine}\n`, "a console line longer than a message arrives whole (UTF-8 kept)");
 

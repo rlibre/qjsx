@@ -48,24 +48,33 @@ import * as fs from "sys/fs";
 import { join, dirname } from "stdlib/path";
 import { writeZip, readZip } from "qjsx:zip";
 import { loadProject, PROJECT_FILE } from "qjsx:project";
-import { encodeText } from "qjsx:util";
+import { encodeText, executableFolder } from "qjsx:util";
 import { compileModule, compilerId, normalizeImport, BYTECODE_VERSION } from "qjsx:compile";
 import { readBytesFile, bytesFile, bytesEntry } from "qjsx:bytes";
+
+// ### Constants ###############################################################
 
 // The format this tool writes (2: the imports of bytes), and those it reads.
 export const LIBRARY_FORMAT = 2;
 const READABLE_FORMATS = [1, 2];
-export const LIBRARY_EXTENSION = ".qjslib";
-export const STANDARD_LIBRARY = "stdlib";
 
-const decoder = new TextDecoder();
+export const LIBRARY_EXTENSION = ".qjslib";   // extension of a library file
+export const STANDARD_LIBRARY = "stdlib";     // name of the standard library
+
+// The prefixes of the native modules (of the firmware, or of the tool on the
+// PC): "sys/fs", "sys/net", "device/serial", "device/gpio"... No library may
+// take one of these names.
+export const NATIVE_PREFIXES = ["sys", "device"];
+
+const decoder = new TextDecoder();   // UTF-8 bytes -> text
+
+// #############################################################################
 
 /**
- * Where the standard library is: next to the executable (process.argv[0] is
- * its full path).
+ * Where the standard library is: next to the executable.
  */
 export function standardLibraryFile() {
-    return join(dirname(process.argv[0]), `${STANDARD_LIBRARY}${LIBRARY_EXTENSION}`);
+    return join(executableFolder(), `${STANDARD_LIBRARY}${LIBRARY_EXTENSION}`);
 }
 
 /**
@@ -73,14 +82,14 @@ export function standardLibraryFile() {
  * for a name without '/'.
  */
 export function libraryOf(moduleName) {
+    // no '/': not a module of a library
     const slash = moduleName.indexOf("/");
-    return slash < 0 ? undefined : moduleName.slice(0, slash);
-}
+    if (slash < 0) {
+        return undefined;
+    }
 
-// The prefixes of the native modules (of the firmware, or of the tool on the
-// PC): "sys/fs", "sys/net", "device/serial", "device/gpio"... No library may
-// take one of these names.
-export const NATIVE_PREFIXES = ["sys", "device"];
+    return moduleName.slice(0, slash);
+}
 
 /**
  * True if a module name is the one of a native module (sys/..., device/...).
@@ -110,8 +119,9 @@ function readLibraryBytes(directory, libraryName, sourcePath, imported) {
     const file = readBytesFile(directory, path, imported);
 
     // its name, in the library: a program finds it among the library's files
-    const insideLibrary = imported.name.startsWith(`${libraryName}/`) && !imported.name.split("/").includes("..");
-    if (!insideLibrary) {
+    const hasPrefix = imported.name.startsWith(`${libraryName}/`);
+    const goesUp = imported.name.split("/").includes("..");
+    if (!hasPrefix || goesUp) {
         throw new Error(`${imported.place}: '${imported.specifier}' is the module '${imported.name}', outside the library '${libraryName}'`);
     }
 
@@ -153,7 +163,11 @@ export function makeLibrary(directory, outputFile) {
         const name = `${project.name}/${key}`;
         const source = fs.readFileSync(join(directory, sourcePath), "utf8");
         const compiled = compileModule(name, source);
-        warnings.push(...compiled.warnings.map(warning => ({ file: sourcePath, ...warning })));
+
+        // its warnings, with the file they are in
+        for (const warning of compiled.warnings) {
+            warnings.push({ file: sourcePath, ...warning });
+        }
 
         // the files it imports as bytes, each read once
         for (const imported of compiled.imports) {
@@ -163,7 +177,13 @@ export function makeLibrary(directory, outputFile) {
             }
         }
 
-        // its record of the manifest
+        // its record of the manifest: what it imports, then the record
+        const imports = [];
+
+        for (const imported of compiled.imports) {
+            imports.push({ name: imported.name, bytes: imported.bytes });
+        }
+
         const module = {
             name,
             buildId: compiled.buildId,
@@ -172,8 +192,9 @@ export function makeLibrary(directory, outputFile) {
             debug: `debug/${key}.json`,
             outline: `outline/${key}.json`,
             source: `src/${key}.js`,
-            imports: compiled.imports.map(imported => ({ name: imported.name, bytes: imported.bytes })),
+            imports,
         };
+
         modules.push(module);
 
         // its entries: bytecode, sidecar, outline and source
@@ -187,28 +208,40 @@ export function makeLibrary(directory, outputFile) {
     // and device/... are native modules; a bare name is an error; the rest
     // belongs to other libraries, which the program that uses this one must
     // declare. A file imported as bytes is not a module of the library.
-    const names = new Set(modules.map(module => module.name));
+    const names = new Set();
     const natives = new Set();
 
     for (const module of modules) {
-        for (const { name: imported, bytes } of module.imports) {
-            if (bytes) {
+        names.add(module.name);
+    }
+
+    for (const module of modules) {
+        for (const entry of module.imports) {
+            const imported = entry.name;
+
+            // a file imported as bytes: never a module of the library, and
+            // nothing more to check
+            if (entry.bytes) {
                 if (names.has(imported)) {
                     throw new Error(`${module.name} imports '${imported}' as bytes, but it is a module of the library`);
                 }
+
                 continue;
             }
 
+            // a module of this library: it must be one of its modules
             const libraryName = libraryOf(imported);
             const isMissingNeighbour = libraryName === project.name && !names.has(imported);
             if (isMissingNeighbour) {
                 throw new Error(`${module.name} imports '${imported}', which is not among the 'modules' of ${projectFile}`);
             }
 
+            // a native module: listed in the manifest
             if (isNativeModule(imported)) {
                 natives.add(imported);
             }
 
+            // a bare name: no module has it
             if (libraryName === undefined) {
                 throw bareNameError(`${module.name} imports '${imported}'`, imported);
             }
@@ -233,10 +266,11 @@ export function makeLibrary(directory, outputFile) {
         created: new Date().toISOString(),
         compiler: compilerId(),
         bytecode: BYTECODE_VERSION,
-        natives: [...natives].sort(),
+        natives: Array.from(natives).sort(),
         modules,
         bytes: bytesRecords,
     };
+
     entries.unshift({ name: "manifest.json", data: encodeText(JSON.stringify(manifest, null, 1)) });
 
     // write the archive
@@ -262,15 +296,29 @@ export function makeLibrary(directory, outputFile) {
  * bytes), 'entries' the content of the archive (Map(entry name -> bytes)).
  */
 export function readLibrary(file) {
+    // its entries; a damaged archive names the file
+    const archive = fs.readFileSync(file);
+    let entries;
+    try {
+        entries = readZip(archive);
+    } catch (error) {
+        throw new Error(`${file}: ${error.message}`);
+    }
+
     // its manifest
-    const entries = readZip(fs.readFileSync(file));
     const manifestBytes = entries.get("manifest.json");
     if (manifestBytes === undefined) {
         throw new Error(`${file}: not a library (no manifest.json)`);
     }
 
+    let manifest;
+    try {
+        manifest = JSON.parse(decoder.decode(manifestBytes));
+    } catch (error) {
+        throw new Error(`${file}: manifest.json: ${error.message}`);
+    }
+
     // a library, of a format this tool reads
-    const manifest = JSON.parse(decoder.decode(manifestBytes));
     if (manifest.kind !== "library") {
         throw new Error(`${file}: not a library (its manifest is not of kind "library")`);
     }
@@ -280,8 +328,17 @@ export function readLibrary(file) {
     }
 
     // its modules and its files of bytes (none before format 2) by name
-    const modules = new Map(manifest.modules.map(module => [module.name, module]));
-    const bytes = new Map((manifest.bytes ?? []).map(record => [record.name, record]));
+    const modules = new Map();
+    const bytes = new Map();
+
+    for (const module of manifest.modules) {
+        modules.set(module.name, module);
+    }
+
+    for (const record of manifest.bytes ?? []) {
+        bytes.set(record.name, record);
+    }
+
     return {
         file,
         name: manifest.name,
@@ -298,6 +355,7 @@ export function readLibrary(file) {
  * The bytes of the entry 'entryName' of an open library; throws when missing.
  */
 function entryOf(library, entryName) {
+    // a library that lacks an entry its manifest names is damaged
     const bytes = library.entries.get(entryName);
     if (bytes === undefined) {
         throw new Error(`${library.file}: entry '${entryName}' is missing`);
@@ -325,6 +383,7 @@ export function madeByThisCompiler(library) {
  * gives no warning: 'qjsx mklib' gave them when the library was made.
  */
 export function libraryModule(library, name) {
+    // its record and its source
     const record = library.modules.get(name);
     const source = decoder.decode(entryOf(library, record.source));
 
@@ -335,13 +394,19 @@ export function libraryModule(library, name) {
     }
 
     // else what the library holds
+    const imports = [];
+
+    for (const imported of record.imports) {
+        imports.push(storedImport(name, imported));
+    }
+
     return {
         source,
         buildId: record.buildId,
         sourceHash: record.sourceHash,
         bytecode: entryOf(library, record.bytecode),
         sidecar: JSON.parse(decoder.decode(entryOf(library, record.debug))),
-        imports: record.imports.map(imported => storedImport(name, imported)),
+        imports,
         warnings: [],
         outline: JSON.parse(decoder.decode(entryOf(library, record.outline))),
     };
@@ -366,6 +431,7 @@ function storedImport(importer, imported) {
  * from the entries of the library. Throws when the library does not hold it.
  */
 export function libraryBytesFile(library, imported) {
+    // its record in the manifest, then its entry
     const record = library.bytes.get(imported.name);
     if (record === undefined) {
         throw new Error(`${imported.place}: the library '${library.name}' (${library.file}) has no file '${imported.name}' imported as bytes`);

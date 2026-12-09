@@ -37,6 +37,16 @@ of the wrong type, is an error.
 | `desktop` | — | the program as a program of the PC: root folder and permissions ([Programs of the PC](../pc-programs/)) |
 | `twin` | — | the digital twin of the project: board, parts, ports ([The digital twin](../twin/)) |
 
+The file may hold comments (`//` and `/* */`) and trailing commas, as `jsconfig.json`
+does. VS Code reads a `.json` file as strict JSON and underlines them; to keep it from
+doing so, add to the `.vscode/settings.json` of the project:
+
+```json
+{
+    "files.associations": { "qjsx.json": "jsonc" }
+}
+```
+
 ## Targets
 
 A target names a device:

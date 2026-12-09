@@ -134,6 +134,8 @@ check "debug info (lines, breakpoints, scopes)" "$BIN/qjsx" run -A tests/debugin
 check "the CDP server against a fake session (breakpoint races, a failed attach)" "$BIN/qjsx" run -A tests/cdpserver.test.js
 check "debug session against a fake device (a refused LOAD_FUNCTION)" "$BIN/qjsx" run -A tests/debugsession.test.js
 check "websocket (sha1, base64, frames, server)" "$BIN/qjsx" run -A tests/websocket.test.js
+check "websocket: an exception of a message handler reaches the loop, the connection is not closed silently" \
+    bash -c "! '$BIN/qjsx' run -A tests/fixtures/wsthrow.js > build/wsthrow.txt 2>&1 && grep -q 'message handler failed on purpose' build/wsthrow.txt"
 check "net and serial modules" "$BIN/qjsx" run -A tests/net.test.js
 check "process.exit: qjsx run returns its code, nothing runs after it"     bash -c "out=\$('$BIN/qjsx' run tests/fixtures/exit-async.js 2>&1); test \$? -eq 6 && test -z \"\$out\""
 
@@ -372,6 +374,7 @@ check "deploy --reset restarts the device, the package starts at boot" bash -c "
 check "debugger stub (breakpoints, steps, pause, values)" "$BIN/qjsx" run -A tests/debugger.test.js "$AGENT_TARGET"
 check "debugger proxy core (lines, names, evaluation)" "$BIN/qjsx" run -A tests/proxy.test.js "$AGENT_TARGET"
 check "debugger CDP server (as js-debug)" "$BIN/qjsx" run -A tests/cdp.test.js "$AGENT_TARGET"
+check "an upload of more than 4 GB is refused" "$BIN/qjsx" run -A tests/uploadsize.test.js "$AGENT_TARGET"
 timed "sampling profiler of the agent (qjsx profile)" "$BIN/qjsx" run -A tests/profile.test.js "$AGENT_TARGET"
 check "device info gives the JS heap of the program" bash -c "'$BIN/qjsx' device info --target '$AGENT_TARGET' 2>/dev/null | grep -q '^JS heap:  .* at most (last run)'"
 

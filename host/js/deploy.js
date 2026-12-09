@@ -8,70 +8,45 @@
 // Sends a package to a device and starts it.
 //
 // The device gets a reduced package: manifest.json (with "reduced": true),
-// names.bin, bytecode/ and bytes/ only, what its loader reads. The debug sidecars (debug/) and
-// the sources (src/) stay in the full package on the PC, where the debugger
-// finds it by its build id, which does not change.
-import * as fs from "sys/fs";
+// names.bin, bytecode/ and bytes/ only, what its loader reads. The debug
+// sidecars (debug/) and the sources (src/) stay in the full package on the
+// PC, where the debugger finds it by its build id, which does not change.
 import { sha256 } from "sys/crypto";
 import { readZip, writeZip } from "qjsx:zip";
 import { KIND, KEY, UPLOAD_CHUNK } from "qjsx:protocol";
 import { BYTES_PREFIX, BYTES_ALIGNMENT } from "qjsx:bytes";
-
-// The entry of the names of a package and its alignment (as qjsx:build).
-const NAMES_ENTRY = "names.bin";
-const NAMES_ALIGNMENT = 8;
-
-/**
- * The manifest of a package (its manifest.json, parsed).
- */
-export function packageManifest(packageBytes) {
-    const manifest = readZip(packageBytes).get("manifest.json");
-    if (manifest === undefined) {
-        throw new Error("not a package: no manifest.json");
-    }
-
-    return JSON.parse(new TextDecoder().decode(manifest));
-}
-
-/**
- * The most recent package of a project output directory, or undefined.
- */
-export function latestPackage(directory, name) {
-    if (!fs.existsSync(directory)) {
-        return undefined;
-    }
-
-    // packages are named <name>-<12 hex digits of the build id>.qjspkg
-    const escapedName = name.replace(/[.]/g, "\\.");
-    const pattern = new RegExp(`^${escapedName}-[0-9a-f]{12}\\.qjspkg$`);
-
-    // the one modified last
-    const newest = fs.readdirSync(directory)
-        .filter(file => pattern.test(file))
-        .map(file => ({ path: `${directory}/${file}`, time: fs.statSync(`${directory}/${file}`).mtimeMs }))
-        .sort((a, b) => b.time - a.time)[0];
-    return newest?.path;
-}
+import { NAMES_ENTRY, NAMES_ALIGNMENT, packageManifest } from "qjsx:packages";
+import { encodeText } from "qjsx:util";
 
 /**
  * The reduced package of a full one: its manifest marked "reduced": true,
  * its names, its bytecode/ and bytes/ entries, stored as in any package
- * (read in place). The
- * scripts of the manifest lose their 'debug' and 'source' entries, which are
- * not in the reduced package.
+ * (read in place). The scripts of the manifest lose their 'debug' and
+ * 'source' entries, which are not in the reduced package.
  */
 export function reducePackage(packageBytes) {
-    // the manifest without what the device does not get
     const entries = readZip(packageBytes);
     const manifest = packageManifest(packageBytes);
-    const scripts = manifest.scripts.map(({ debug, source, ...kept }) => kept);
+
+    // the scripts of the manifest without what the device does not get
+    const scripts = [];
+
+    for (const script of manifest.scripts) {
+        const copy = { ...script };
+        delete copy.debug;
+        delete copy.source;
+        scripts.push(copy);
+    }
+
+    // the manifest, marked reduced
     const reducedManifest = { ...manifest, scripts, reduced: true };
     const manifestText = JSON.stringify(reducedManifest, null, 1);
 
     // then the entries the loader reads
-    const kept = [{ name: "manifest.json", data: new TextEncoder().encode(manifestText) }];
+    const kept = [{ name: "manifest.json", data: encodeText(manifestText) }];
 
     for (const [name, data] of entries) {
+        // the bytecode of the modules
         if (name.startsWith("bytecode/")) {
             kept.push({ name, data });
         }
@@ -97,12 +72,22 @@ export function reducePackage(packageBytes) {
  * when the device does not say which ones it has (an older firmware).
  */
 export function missingNatives(device, manifest) {
+    // an older firmware does not list them: nothing to check
     const deviceListsNatives = Array.isArray(device.natives);
     if (!deviceListsNatives) {
         return [];
     }
 
-    return (manifest.natives ?? []).filter(name => !device.natives.includes(name));
+    // those of the program the device does not have
+    const missing = [];
+
+    for (const name of manifest.natives ?? []) {
+        if (!device.natives.includes(name)) {
+            missing.push(name);
+        }
+    }
+
+    return missing;
 }
 
 /**
@@ -129,13 +114,14 @@ export async function upload(device, packageBytes, { onProgress, ram = false } =
     // every native module the program imports must be in the firmware
     const missing = missingNatives(device, manifest);
     if (missing.length > 0) {
-        throw new Error(`the program needs native module(s) ${missing.join(", ")}, which this device does not have`
-            + ` (it has: ${device.natives.join(", ")})`);
+        throw new Error(`the program needs native module(s) ${missing.join(", ")}, which this device does not have (it has: ${device.natives.join(", ")})`);
     }
 
-    // announce the reduced package: the device checks it can take it
+    // the reduced package
     const reduced = reducePackage(packageBytes);
     const buildId = manifest.buildId;
+
+    // announce it: the device checks it can take it
     await device.request(KIND.UPLOAD_BEGIN, {
         [KEY.SIZE]: reduced.length,
         [KEY.SHA256]: sha256(reduced),

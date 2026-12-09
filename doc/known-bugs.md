@@ -281,6 +281,38 @@ agent could compute it from the published `busyMs` / time instead, or the loop c
 wake once a second. Until then a stuck value means "frozen OR asleep": check with a
 trace or a timer.
 
+### A request whose answer was lost may run twice (2026-12-09)
+
+Found while fixing point 2 of the debugger review (2026-12-08). The tool sends a request
+again, with the same number, when no answer came in time (`host/js/device.js`, 3
+attempts). The agent answers such a repeat from the answer it kept, without running it
+again, but it keeps only the LAST answer of each answerer (the agent, the debugger:
+`agent.h` `_agentAnswer` / `_debuggerAnswer`), and the debugger also drops a repeat still
+in its queue. A finished request whose answer frame was lost AND replaced by a later
+answer is no longer known: its repeat runs a second time. Example: the DEBUG_DETACH of a
+VS Code client leaving `qjsx debug`, its answer lost, sent again after the new client's
+DEBUG_ATTACH was answered: debugging is off while VS Code believes it is attached
+(reconnecting VS Code repairs it). Same for a STEP (stops one statement further) or a CALL
+with a side effect. Needs a lost frame: practically never over USB, possible on a noisy
+UART. Not fixed (user, 2026-12-09: rare, debugging only). Fix studied: a window of the
+numbers already run (highest number + a 64-bit mask, as IPsec's anti-replay), reset by
+HELLO; a repeat known there but whose answer is gone gets an ERROR "answer lost, request
+not run again" instead of running again.
+
+### STARTED may name the build id of another package (2026-12-09)
+
+Found by the review of the debugger and the agent (`working_on.md`, point 26). To run the
+installed package, `runOnce()` (`common/agent/runner.cpp`) maps it with
+`board::openPackage()`, then asks `installed()` for its build id: two calls, each under
+the storage's lock. An UPLOAD_END finishing between them (transport thread) makes the
+other slot the installed one, and STARTED names the new package while the old one runs:
+`DebugSession` then loads the wrong debug info and sets the breakpoints by line with it,
+for that whole run, without a word. A window of microseconds, and only when a run starts
+while an upload ends: the tool never does it (`qjsx deploy` waits for UPLOAD_END before
+RUN, one host at a time). A package in RAM is safe (`acquire()` gives both at once). Not
+fixed (user, 2026-12-09). Fix studied: `board::openPackage()` also gives the build id of
+the slot it maps, read under the same lock (board.h and its four implementations).
+
 ## Minor and differences with Node or the web
 
 The local fixes of this section were made on 2026-11-11 (`history.md`); the ones left

@@ -16,7 +16,7 @@
 // five in turn), the three kinds of deflate blocks (stored, fixed and
 // dynamic codes), the transparency of tRNS; and a few files the decoder
 // must refuse.
-import { deflateSync, constants } from "node:zlib";
+import { deflateSync, constants, crc32 } from "node:zlib";   // crc32: the one of PNG
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,23 +30,6 @@ let seed = 12345;
 function random(limit) {
     seed = (seed * 1103515245 + 12345) & 0x7fffffff;
     return seed % limit;
-}
-
-// The CRC-32 of PNG.
-const CRC_TABLE = Array.from({ length: 256 }, (_, value) => {
-    let crc = value;
-    for (let bit = 0; bit < 8; bit++) {
-        crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
-    }
-    return crc >>> 0;
-});
-
-function crc32(bytes) {
-    let crc = 0xffffffff;
-    for (const byte of bytes) {
-        crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-    }
-    return (crc ^ 0xffffffff) >>> 0;
 }
 
 // A chunk: length, type, data, CRC.

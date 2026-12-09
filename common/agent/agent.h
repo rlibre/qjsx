@@ -51,41 +51,49 @@ public:
 // transport thread, one upload at a time; installed() also on the JS thread
 // (the runner, at boot and at each run): the implementation protects what
 // they share.
+// What Storage::beginUpload() says: the agent answers UPLOAD_BEGIN with it.
+enum class UploadStart {
+    Ready,       // the upload may go on
+    DoesNotFit,  // larger than the room of the storage (a slot of the flash, the free RAM)
+    InUse,       // the room it needs is still used by the running program
+    Failed,      // the storage failed (erasing the flash...) or is not there
+};
+
 class Storage {
 public:
     /**
      * Virtual destructor, for the platform implementations.
      */
-    virtual      ~Storage() {
+    virtual             ~Storage() {
     }
 
     /**
      * Prepares the reception of a package of 'size' bytes (erases the partition, opens a
-     * temporary file...). Returns false if it cannot hold it.
+     * temporary file...). Says why it cannot, when it cannot.
      */
-    virtual bool beginUpload(size_t size) = 0;
+    virtual UploadStart beginUpload(size_t size) = 0;
 
     /**
      * Writes a chunk at 'offset'; chunks come in order, without gaps.
      */
-    virtual bool writeUpload(size_t offset, const uint8_t *data, size_t size) = 0;
+    virtual bool        writeUpload(size_t offset, const uint8_t *data, size_t size) = 0;
 
     /**
      * Installs the uploaded package with its build id (all bytes received,
      * SHA-256 checked). Ends the upload, whether it succeeds or not.
      */
-    virtual bool finishUpload(const char *buildId) = 0;
+    virtual bool        finishUpload(const char *buildId) = 0;
 
     /**
      * Drops the upload in progress; the installed package stays.
      */
-    virtual void abortUpload() = 0;
+    virtual void        abortUpload() = 0;
 
     /**
      * Build id (null terminated, at most 'buildIdSize' bytes) and size of
      * the installed package. Returns false if none.
      */
-    virtual bool installed(char *buildId, size_t buildIdSize, size_t *packageSize) = 0;
+    virtual bool        installed(char *buildId, size_t buildIdSize, size_t *packageSize) = 0;
 };
 
 // Starts and stops the JS program: the runner of agent::runDevice()

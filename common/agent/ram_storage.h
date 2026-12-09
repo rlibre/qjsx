@@ -36,10 +36,10 @@ public:
                     ~RamStorage();
 
     /**
-     * Allocates the room of the coming package. False if the RAM cannot hold
-     * it (the current package stays).
+     * Allocates the room of the coming package. DoesNotFit if the RAM cannot
+     * hold it (the current package stays).
      */
-    bool            beginUpload(size_t size) override;
+    UploadStart     beginUpload(size_t size) override;
 
     /**
      * Copies a chunk into the coming package.

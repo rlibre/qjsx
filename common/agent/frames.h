@@ -18,11 +18,6 @@ const uint8_t MAGIC = 0xe5;   // first byte of a frame's body
 const uint8_t VERSION = 1;    // version of the framing
 
 /**
- * CRC-16/CCITT-FALSE of 'data' (polynomial 0x1021, initial value 0xffff).
- */
-uint16_t crc16(const uint8_t *data, size_t size);
-
-/**
  * Frame of 'message', delimiters included; *frameSize receives its size.
  * Malloc'd: the caller frees it.
  */

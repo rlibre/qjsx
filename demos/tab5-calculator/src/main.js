@@ -6,45 +6,71 @@
  */
 
 // A scientific and programmer's calculator on the M5Stack Tab5 (1280 x 720,
-// landscape), made with stdlib/ui: the expression typed and its result above,
-// the scientific keys (or the programmer's) on the left, the digits and
-// operators on the right.
+// landscape), made with stdlib/ui: the expression typed and its result at
+// the top, the scientific keys (or the programmer's) on the left, the digits
+// and the operators on the right.
 //   - the expression is a list of pieces, one per key ("sin(", "7", "×"):
-//     ⌫ takes the last one away; it is read by a small parser of our own
-//     (no eval on a device): + − × ÷ mod, ^ (right to left), unary −,
-//     postfix % ², functions, π e Ans, numbers with an exponent (EXP),
-//     a multiplication left out (2π, 3(4)), parentheses left open closed;
-//   - its result is shown as it is typed, small; "=" makes it the answer
-//     ("ans", the answer: the last result), large;
-//   - 2nd turns sin cos tan into their inverses, ln log into e^x 10^x, √x
-//     into x²;
-//     deg / rad chooses the unit of the angles;
-//   - m+ / m- add the result to a memory or take it from it, mr types it,
-//     mc clears it;
-//   - dec / hex / bin: the programmer's mode in hex and bin, whole numbers
-//     on 64 bits in two's complement (BigInt, wrapped at each step), the
-//     operators of C (and or xor not nand nor << >>, rotations rol ror,
-//     |x|), the result
-//     also shown in the other bases; the keys change with the mode, the
-//     digits the base has not are disabled.
+//     ⌫ takes the last one away; expression.js computes its value;
+//   - its result is shown, small, while it is typed; "=" makes it the answer
+//     ("Ans", the last result), shown large;
+//   - 2nd turns sin cos tan into their inverses, ln and log into eˣ and 10ˣ,
+//     √x into x²; deg / rad chooses the unit of the angles;
+//   - m+ and m- add the result to the memory or take it away, mr types the
+//     memory, mc clears it;
+//   - dec / hex / bin: the programmer's mode in hex and binary, whole numbers
+//     of 64 bits; the keys change with the mode, the digits the base does
+//     not have are disabled, and the result is also shown in the other
+//     bases.
 import { Display } from "stdlib/display";
 import { Touch } from "stdlib/touch";
 import { Ui, defaultTheme, Component, VBox, HBox, Button } from "stdlib/ui";
+import { evaluate, evaluateInteger, format, formatInteger, toInteger, RADIX } from "./expression.js";
 import keys40 from "./keys40.bin" with { type: "bytes" };
 import small22 from "./small22.bin" with { type: "bytes" };
 import result96 from "./result96.bin" with { type: "bytes" };
 
+// ### Constants ###############################################################
+
+// fonts, colors, styles
+// the colors of the screen
+const SCREEN_BACKGROUND = 0x0b0f14;     // the area of the expression and the result
+const MODES_COLOR = 0x7dd3fc;           // the modes in the corner
+const EXPRESSION_COLOR = 0xe6edf3;      // the expression being typed
+const MUTED_COLOR = 0x8b9bb0;           // the expression after "=", the preview, the other bases
+const ANSWER_COLOR = 0xffffff;          // the answer, after "="
+
+// the screen of the calculator
+const EXPRESSION_Y = 16;            // points from the top to the expression
+
+// what the keys do
+// the pieces that go on from the answer when typed right after "="
+const OPERATORS = [
+    "+", "−", "×", "÷", "^", " mod ", "%", "²",
+    " and ", " or ", " xor ", " nand ", " nor ", "<<", ">>", " rol ", " ror ",
+];
+
+// ### The screen and the touch panel ##########################################
+
 const lcd = new Display({ type: "builtin", backlight: 22, rotation: 90, commands: 4096 });
 const touch = new Touch({ type: "gt911", port: 0, sda: 31, scl: 32, interrupt: 23, display: lcd });
 
-// a size in points (1/160 inch), in pixels of this glass
-const pt = points => Math.round(points * lcd.ppi / 160);
+/**
+ * A size in points (1/160 inch), in pixels of this screen.
+ */
+function pt(points) {
+    return Math.round(points * lcd.ppi / 160);
+}
+
+// ### Fonts, colors, styles ###################################################
 
 const FONT_KEYS = lcd.font(keys40);
 const FONT_SMALL = lcd.font(small22);
 const FONT_RESULT = lcd.font(result96, { tabularDigits: true });
 
+// the theme, with the fonts of the calculator
 const theme = defaultTheme({ fonts: { normal: FONT_KEYS, small: FONT_SMALL, title: FONT_KEYS } });
+
+// the keys: a color for each kind, a lighter one while pressed
 theme.addStyles({
     "Button.key": { flex: 1, height: "100%", borderRadius: pt(10), padding: 0 },
     "Button.digit": { backgroundColor: 0x2a3441, color: 0xf0f3f6 },
@@ -62,472 +88,85 @@ theme.addStyles({
     "Button.on": { backgroundColor: 0x0e4a6e, color: 0xe0f2fe },
     "Button.on:active": { backgroundColor: 0x155e85 },
 });
+
+// the user interface, on the screen and the touch panel
 const ui = new Ui({ display: lcd, touch, theme });
 
-// ### the parser ##############################################################
-
-/** An error of the expression: shown as "error". */
-class ExpressionError extends Error {}
-
-// the functions of one argument, by their name in the expression
-const FUNCTIONS = {
-    "sin": x => Math.sin(toRadians(x)),
-    "cos": x => Math.cos(toRadians(x)),
-    "tan": x => Math.tan(toRadians(x)),
-    "asin": x => fromRadians(Math.asin(x)),
-    "acos": x => fromRadians(Math.acos(x)),
-    "atan": x => fromRadians(Math.atan(x)),
-    "ln": x => Math.log(x),
-    "log": x => Math.log10(x),
-    "√": x => Math.sqrt(x),
-    "sinh": x => Math.sinh(x),
-    "cosh": x => Math.cosh(x),
-    "tanh": x => Math.tanh(x),
-    "abs": x => Math.abs(x),
-};
+// ### The state of the calculator #############################################
 
 const state = {
     pieces: [],                     // the expression, one piece per key: { typed, shown }
-    answer: 0,                      // Ans: the last result given by "="
-    memory: 0,                      // m+ / m- add to it or take from it, mr types it
-    shown: null,                    // the result "=" gave, while nothing is typed after it
+    answer: 0,                      // Ans: the last result given by "=" (a Number)
+    integerAnswer: 0n,              // Ans in the programmer's mode (a BigInt of 64 bits)
+    memory: 0,                      // m+ and m- add to it or take from it, mr types it
+    shown: null,                    // the result "=" gave, as shown, while nothing is typed after it
     shownValue: null,               // its value (a Number or a BigInt); null: an error
-    degrees: true,                  // the unit of the angles
-    second: false,                  // 2nd: the inverse functions
+    degrees: true,                  // the unit of the angles: degrees, else radians
+    second: false,                  // 2nd: the inverse functions on the keys
     base: "dec",                    // "dec" (scientific), "hex" or "bin" (programmer's)
-    integerAnswer: 0n,              // Ans in the programmer's mode (64 bits)
 };
 
-/** An angle of the expression in radians. */
-function toRadians(angle) {
-    return state.degrees ? angle * Math.PI / 180 : angle;
-}
-
-/** An angle in radians in the unit of the expression. */
-function fromRadians(angle) {
-    return state.degrees ? angle * 180 / Math.PI : angle;
+/**
+ * True in the programmer's mode (hex or bin).
+ */
+function isProgrammer() {
+    return state.base !== "dec";
 }
 
 /**
- * The tokens of an expression: { kind, value }, kind being "number",
- * "name" (a function, a constant, mod, Ans) or a symbol.
+ * The expression as the parser reads it.
  */
-function tokenize(text) {
-    const tokens = [];
-    let at = 0;
+function typed() {
+    const parts = [];
 
-    while (at < text.length) {
-        const char = text[at];
-
-        // a number, maybe with an exponent (EXP gives "E")
-        const isDigit = char >= "0" && char <= "9";
-        if (isDigit || char === ".") {
-            const match = /^(\d*\.?\d*)(E[−-]?\d+)?/.exec(text.slice(at));
-            const written = match[0];
-            const number = Number(written.replace("−", "-"));
-            if (written === "." || Number.isNaN(number)) {
-                throw new ExpressionError("bad number");
-            }
-            tokens.push({ kind: "number", value: number });
-            at += written.length;
-            continue;
-        }
-
-        // a name: letters, π, or the roots
-        const name = /^(Ans|M|[a-z]+|π|√)/.exec(text.slice(at));
-        if (name !== null) {
-            tokens.push({ kind: "name", value: name[0] });
-            at += name[0].length;
-            continue;
-        }
-
-        // a symbol
-        tokens.push({ kind: char, value: char });
-        at++;
+    // the pieces, as the parser reads them
+    for (const piece of state.pieces) {
+        parts.push(piece.typed);
     }
 
-    return tokens;
+    return parts.join("");
 }
 
 /**
- * The value of an expression, by recursive descent:
- *   sum      := product (('+' | '−') product)*
- *   product  := unary (('×' | '÷' | 'mod') unary | unary after a value: ×)*
- *   unary    := '−' unary | power
- *   power    := postfix ('^' unary)?           (right to left)
- *   postfix  := primary ('%' | '²')*
- *   primary  := number | π | e | Ans | function primary | '(' sum ')'?
+ * The expression as it is shown.
  */
-function evaluate(text) {
-    const tokens = tokenize(text);
-    let at = 0;
+function shownExpression() {
+    const parts = [];
 
-    const peek = () => tokens[at];
-    const take = () => tokens[at++];
-    const isName = (token, name) => token !== undefined && token.kind === "name" && token.value === name;
-
-    /** True when the next token may begin a value: a multiplication left out. */
-    const beginsValue = token => {
-        if (token === undefined) {
-            return false;
-        }
-        const isFunctionOrConstant = token.kind === "name" && token.value !== "mod";
-        return token.kind === "number" || token.kind === "(" || isFunctionOrConstant;
-    };
-
-    const sum = () => {
-        let value = product();
-        while (peek()?.kind === "+" || peek()?.kind === "−") {
-            const operator = take().kind;
-            const right = product();
-            value = operator === "+" ? value + right : value - right;
-        }
-        return value;
-    };
-
-    const product = () => {
-        let value = unary();
-        for (;;) {
-            const token = peek();
-            if (token?.kind === "×") {
-                take();
-                value *= unary();
-            } else if (token?.kind === "÷") {
-                take();
-                value /= unary();
-            } else if (isName(token, "mod")) {
-                take();
-                const right = unary();
-                value = value - right * Math.floor(value / right);
-            } else if (beginsValue(token)) {
-                value *= unary();
-            } else {
-                return value;
-            }
-        }
-    };
-
-    const unary = () => {
-        if (peek()?.kind === "−") {
-            take();
-            return -unary();
-        }
-        return power();
-    };
-
-    const power = () => {
-        const base = postfix();
-        if (peek()?.kind === "^") {
-            take();
-            return Math.pow(base, unary());
-        }
-        return base;
-    };
-
-    const postfix = () => {
-        let value = primary();
-        for (;;) {
-            const kind = peek()?.kind;
-            if (kind === "%") {
-                value /= 100;
-            } else if (kind === "²") {
-                value *= value;
-            } else {
-                return value;
-            }
-            take();
-        }
-    };
-
-    const primary = () => {
-        const token = take();
-        if (token === undefined) {
-            throw new ExpressionError("incomplete");
-        }
-
-        // a number, a constant
-        if (token.kind === "number") {
-            return token.value;
-        }
-        if (isName(token, "π")) {
-            return Math.PI;
-        }
-        if (isName(token, "e")) {
-            return Math.E;
-        }
-        if (isName(token, "Ans")) {
-            return state.answer;
-        }
-        if (isName(token, "M")) {
-            return state.memory;
-        }
-
-        // a function of what follows (its parenthesis is in the expression)
-        if (token.kind === "name" && token.value in FUNCTIONS) {
-            return FUNCTIONS[token.value](power());
-        }
-
-        // parentheses; left open at the end: closed
-        if (token.kind === "(") {
-            const value = sum();
-            if (peek()?.kind === ")") {
-                take();
-            } else if (peek() !== undefined) {
-                throw new ExpressionError("parenthesis");
-            }
-            return value;
-        }
-
-        throw new ExpressionError(`unexpected ${token.value}`);
-    };
-
-    const value = sum();
-    if (at < tokens.length) {
-        throw new ExpressionError("unexpected end");
+    // the pieces, as they are shown
+    for (const piece of state.pieces) {
+        parts.push(piece.shown);
     }
-    return value;
+
+    return parts.join("");
 }
 
 /**
- * A result as shown: 12 significant digits at most, in scientific form
- * when very large or very small; "∞"; "error" for no number.
+ * The value of the expression typed: a Number (dec) or a BigInt (hex, bin).
+ * Throws an ExpressionError when it cannot be read.
  */
-function format(value) {
-    if (Number.isNaN(value)) {
-        return "error";
-    }
-    if (!Number.isFinite(value)) {
-        return value > 0 ? "∞" : "-∞";
-    }
-
-    const size = Math.abs(value);
-    const isScientific = size >= 1e12 || (size !== 0 && size < 1e-9);
-    if (isScientific) {
-        const [mantissa, exponent] = value.toExponential(8).split("e");
-        return `${Number(mantissa)}e${exponent}`;
-    }
-    return String(Number(value.toPrecision(12)));
-}
-
-// ### the programmer's mode: whole numbers on 64 bits ##########################
-
-const BITS = 64;
-const RADIX = { dec: 10, hex: 16, bin: 2 };
-const SPAN = 1n << 64n;             // 2^64
-const HALF = 1n << 63n;             // the first value of 64 bits that is negative signed
-
-// BigInt.asUintN(64, x) gave x itself for a negative x before the engine
-// change AA of qjsx (2026-12-07): the two below wrap by hand, so that the
-// demo is right on a firmware older than it.
-
-/** The 64 bits of a whole number, as an unsigned value (0 to 2^64 - 1). */
-function unsigned(value) {
-    const rest = value % SPAN;
-    return rest < 0n ? rest + SPAN : rest;
-}
-
-/** A whole number wrapped to 64 bits, signed (two's complement). */
-function wrap(value) {
-    const bits = unsigned(value);
-    return bits >= HALF ? bits - SPAN : bits;
-}
-
-/** A Number as a whole number of 64 bits (its fraction cut); 0 for no number. */
-function toInteger(value) {
-    return Number.isFinite(value) ? wrap(BigInt(Math.trunc(value))) : 0n;
-}
-
-/** 'value' turned left by 'count' bits on 64 bits (right when negative). */
-function rotate(value, count) {
-    const by = BigInt(((Number(count % 64n) % 64) + 64) % 64);
-    const bits = unsigned(value);
-    const turned = (bits << by) | (bits >> (BigInt(BITS) - by));
-    return wrap(turned);
-}
-
-/**
- * The tokens of an expression of the programmer's mode: numbers in base
- * 'radix' (16: digits and A-F; 2: 0 and 1), names, << >>, symbols.
- */
-function tokenizeInteger(text, radix) {
-    const tokens = [];
-    const digits = radix === 16 ? /^[0-9A-F]+/ : /^[01]+/;
-    const prefix = radix === 16 ? "0x" : "0b";
-    let at = 0;
-
-    while (at < text.length) {
-        const rest = text.slice(at);
-
-        // spaces around the names
-        if (rest[0] === " ") {
-            at++;
-            continue;
-        }
-
-        // a name, or a shift (before the numbers: "Ans" begins with the
-        // hex digit A)
-        const name = /^(Ans|M|nand|nor|and|or|xor|not|mod|rol|ror|abs|<<|>>)/.exec(rest);
-        if (name !== null) {
-            tokens.push({ kind: name[0], value: name[0] });
-            at += name[0].length;
-            continue;
-        }
-
-        // a number
-        const number = digits.exec(rest);
-        if (number !== null) {
-            tokens.push({ kind: "number", value: wrap(BigInt(prefix + number[0])) });
-            at += number[0].length;
-            continue;
-        }
-
-        // a symbol; anything else is not of this base (a 2 in binary...)
-        if ("+−×÷()".includes(rest[0])) {
-            tokens.push({ kind: rest[0], value: rest[0] });
-            at++;
-            continue;
-        }
-        throw new ExpressionError(`not in base ${radix}: ${rest[0]}`);
-    }
-
-    return tokens;
-}
-
-/**
- * The value (BigInt, 64 bits) of an expression of the programmer's mode,
- * by recursive descent, the precedences of C:
- *   or      := xor (('or' | 'nor') xor)*
- *   xor     := and ('xor' and)*
- *   and     := shift (('and' | 'nand') shift)*
- *   shift   := sum (('<<' | '>>' | 'rol' | 'ror') sum)*
- *   sum     := product (('+' | '−') product)*
- *   product := unary (('×' | '÷' | 'mod') unary)*
- *   unary   := ('−' | 'not') unary | primary
- *   primary := number | Ans | M | 'abs' primary | '(' or ')'?
- * Each step wrapped to 64 bits; ÷ cuts toward 0; >> keeps the sign.
- */
-function evaluateInteger(text, radix) {
-    const tokens = tokenizeInteger(text, radix);
-    let at = 0;
-    const peek = () => tokens[at]?.kind;
-    const take = () => tokens[at++];
-
-    /** A level of binary operators: 'operate' for each of 'kinds', over 'next'. */
-    const level = (kinds, next, operate) => () => {
-        let value = next();
-        while (kinds.includes(peek())) {
-            const kind = take().kind;
-            value = wrap(operate(kind, value, next()));
-        }
-        return value;
-    };
-
-    const primary = () => {
-        const token = take();
-        if (token === undefined) {
-            throw new ExpressionError("incomplete");
-        }
-        if (token.kind === "number") {
-            return token.value;
-        }
-        if (token.kind === "Ans") {
-            return state.integerAnswer;
-        }
-        if (token.kind === "M") {
-            return toInteger(state.memory);
-        }
-        if (token.kind === "abs") {
-            const value = primary();
-            return wrap(value < 0n ? -value : value);
-        }
-        if (token.kind === "(") {
-            const value = or();
-            if (peek() === ")") {
-                take();
-            } else if (peek() !== undefined) {
-                throw new ExpressionError("parenthesis");
-            }
-            return value;
-        }
-        throw new ExpressionError(`unexpected ${token.value}`);
-    };
-
-    const unary = () => {
-        if (peek() === "−") {
-            take();
-            return wrap(-unary());
-        }
-        if (peek() === "not") {
-            take();
-            return wrap(~unary());
-        }
-        return primary();
-    };
-
-    const product = level(["×", "÷", "mod"], unary, (kind, a, b) => {
-        if (kind === "×") {
-            return a * b;
-        }
-        if (b === 0n) {
-            throw new ExpressionError("division by zero");
-        }
-        return kind === "÷" ? a / b : a % b;
-    });
-    const sum = level(["+", "−"], product, (kind, a, b) => (kind === "+" ? a + b : a - b));
-    const shift = level(["<<", ">>", "rol", "ror"], sum, (kind, a, b) => {
-        if (kind === "rol" || kind === "ror") {
-            return rotate(a, kind === "rol" ? b : -b);
-        }
-        const by = b < 0n ? 0n : (b > 64n ? 64n : b);
-        return kind === "<<" ? a << by : a >> by;
-    });
-    const and = level(["and", "nand"], shift, (kind, a, b) => (kind === "and" ? a & b : ~(a & b)));
-    const xor = level(["xor"], and, (kind, a, b) => a ^ b);
-    const or = level(["or", "nor"], xor, (kind, a, b) => (kind === "or" ? a | b : ~(a | b)));
-
-    const value = or();
-    if (at < tokens.length) {
-        throw new ExpressionError("unexpected end");
-    }
-    return value;
-}
-
-/**
- * A whole number of 64 bits as shown in 'base': decimal signed; hex and bin
- * its 64 bits (no leading zeros), in groups of 4 digits.
- */
-function formatInteger(value, base) {
-    if (base === "dec") {
-        return value.toString();
-    }
-    const digits = unsigned(value).toString(RADIX[base]).toUpperCase();
-    const groups = [];
-    for (let end = digits.length; end > 0; end -= 4) {
-        groups.unshift(digits.slice(Math.max(0, end - 4), end));
-    }
-    return groups.join(" ");
-}
-
-// ### the expression in the mode ##############################################
-
-/** The value of the expression typed: a Number (dec) or a BigInt (hex, bin). */
 function valueOfTyped() {
-    if (state.base === "dec") {
-        return evaluate(typed());
+    if (isProgrammer()) {
+        const values = { answer: state.integerAnswer, memory: state.memory };
+        return evaluateInteger(typed(), RADIX[state.base], values);
     }
-    return evaluateInteger(typed(), RADIX[state.base]);
+
+    // scientific: a Number
+    const values = { degrees: state.degrees, answer: state.answer, memory: state.memory };
+    return evaluate(typed(), values);
 }
 
-/** A value as shown in the mode. */
-function shownOf(value) {
-    return state.base === "dec" ? format(value) : formatInteger(value, state.base);
-}
-
-/** The value of the expression typed, or null when there is none yet. */
+/**
+ * The value of the expression typed, or null when there is none yet or it
+ * cannot be read.
+ */
 function previewValue() {
+    // nothing typed: no preview
     if (state.pieces.length === 0) {
         return null;
     }
+
+    // its value; while it cannot be read (an operator at the end...): none
     try {
         return valueOfTyped();
     } catch (error) {
@@ -535,86 +174,361 @@ function previewValue() {
     }
 }
 
-// ### the screen of the calculator ############################################
+/**
+ * A value as shown in the mode.
+ */
+function shownOf(value) {
+    // a whole number, in the base of the mode
+    if (isProgrammer()) {
+        return formatInteger(value, state.base);
+    }
 
-/** The largest of 'fonts' (largest first) in which 'text' fits in 'width'. */
+    // a Number
+    return format(value);
+}
+
+// ### The screen of the calculator ############################################
+
+/**
+ * The largest of 'fonts' (largest first) in which 'text' fits in 'width';
+ * the smallest when none does.
+ */
 function fitting(display, text, fonts, width) {
+    // the first one it fits in
     for (const font of fonts) {
         if (display.textWidth(text, font) <= width) {
             return font;
         }
     }
+
+    // it fits in none: the smallest
     return fonts[fonts.length - 1];
 }
 
 /**
- * The expression on its line (the end shown when too long), the result
+ * The modes, in the top left corner: "deg 2nd m" or "hex 64-bit m".
+ */
+function modesText() {
+    const parts = [];
+    if (isProgrammer()) {
+        parts.push(state.base);
+        parts.push("64-bit");
+    } else if (state.degrees) {
+        parts.push("deg");
+    } else {
+        parts.push("rad");
+    }
+
+    // 2nd, in the scientific mode
+    if (!isProgrammer() && state.second) {
+        parts.push("2nd");
+    }
+
+    // m: something is in the memory
+    if (state.memory !== 0) {
+        parts.push("m");
+    }
+
+    return parts.join("   ");
+}
+
+/**
+ * The value in the other bases, for the programmer's mode: "dec 255     hex
+ * FF" (not binary: too wide).
+ */
+function otherBasesText(value) {
+    const parts = [];
+
+    // the bases other than the one of the mode
+    for (const base of ["dec", "hex"]) {
+        if (base !== state.base) {
+            parts.push(`${base} ${formatInteger(value, base)}`);
+        }
+    }
+
+    return parts.join("     ");
+}
+
+/**
+ * The expression on its line (its end shown when too long), the result
  * under it (large after "="), the modes in the corner; in the programmer's
  * mode, the value in the other bases on the right of the modes.
  */
 class Screen extends Component {
+    /**
+     * Draws the modes, the other bases, the expression and the result.
+     */
     draw(ctx) {
         super.draw(ctx);
         const display = ctx.display;
-        const box = this._inner;
+        const box = this.contentBox;
         const right = box.x + box.width;
-        const isProgrammer = state.base !== "dec";
+        const bottom = box.y + box.height;
 
         // the modes
-        const memory = state.memory !== 0 ? "   m" : "";
-        const second = state.second ? "   2nd" : "";
-        const modes = isProgrammer ? `${state.base}   64-bit${memory}` : `${state.degrees ? "deg" : "rad"}${second}${memory}`;
-        display.text(box.x, box.y, modes, FONT_SMALL, 0x7dd3fc);
+        display.text(box.x, box.y, modesText(), FONT_SMALL, MODES_COLOR);
 
-        // the programmer's mode: the value in the other bases (not bin: too wide)
-        const value = state.shown !== null ? state.shownValue : previewValue();
-        if (isProgrammer && typeof value === "bigint") {
-            const others = ["dec", "hex"].filter(base => base !== state.base);
-            const text = others.map(base => `${base} ${formatInteger(value, base)}`).join("     ");
-            const width = display.textWidth(text, FONT_SMALL);
-            display.text(right - width, box.y, text, FONT_SMALL, 0x8b9bb0);
+        // the value: the answer after "=", else the preview of what is typed
+        let value = previewValue();
+        if (state.shown !== null) {
+            value = state.shownValue;
         }
 
-        // the expression, its end at the right (cut on the left when too long)
-        const expression = state.pieces.map(piece => piece.shown).join("");
-        const expressionColor = state.shown === null ? 0xe6edf3 : 0x8b9bb0;
-        const expressionY = box.y + pt(16);
+        // the programmer's mode: the value in the other bases
+        const isWholeNumber = typeof value === "bigint";
+        if (isProgrammer() && isWholeNumber) {
+            const text = otherBasesText(value);
+            const width = display.textWidth(text, FONT_SMALL);
+            display.text(right - width, box.y, text, FONT_SMALL, MUTED_COLOR);
+        }
+
+        // the expression, its end on the right (cut on the left when too long);
+        // muted after "="
+        const expression = shownExpression();
+        let expressionColor = EXPRESSION_COLOR;
+        if (state.shown !== null) {
+            expressionColor = MUTED_COLOR;
+        }
+
+        // the expression
         const expressionWidth = display.textWidth(expression, FONT_KEYS);
+        const expressionY = box.y + pt(EXPRESSION_Y);
         display.text(right - expressionWidth, expressionY, expression, FONT_KEYS, expressionColor);
 
-        // the result: the answer, large (smaller when too wide: 64 bits in
-        // binary); else the preview, smaller and muted
+        // after "=": the answer, large (smaller when too wide: 64 bits in
+        // binary), and no preview
         if (state.shown !== null) {
             const font = fitting(display, state.shown, [FONT_RESULT, FONT_KEYS, FONT_SMALL], box.width);
             const width = display.textWidth(state.shown, font);
-            display.text(right - width, box.y + box.height - font.lineHeight, state.shown, font, 0xffffff);
+            display.text(right - width, bottom - font.lineHeight, state.shown, font, ANSWER_COLOR);
             return;
         }
 
+        // else the preview, smaller and muted
         if (value !== null) {
             const text = `= ${shownOf(value)}`;
             const font = fitting(display, text, [FONT_KEYS, FONT_SMALL], box.width);
             const width = display.textWidth(text, font);
-            display.text(right - width, box.y + box.height - font.lineHeight, text, font, 0x8b9bb0);
+            display.text(right - width, bottom - font.lineHeight, text, font, MUTED_COLOR);
         }
     }
 }
 
-// ### the keys ################################################################
+// the area of the expression and the result, at the top
+const screen = new Screen({
+    style: {
+        height: pt(110),
+        backgroundColor: SCREEN_BACKGROUND,
+        borderRadius: pt(10),
+        padding: [pt(8), pt(14)],
+    },
+});
 
-/** The expression as the parser reads it. */
-function typed() {
-    return state.pieces.map(piece => piece.typed).join("");
-}
-
-// the pieces that go on from the answer after "="
-const OPERATORS = ["+", "−", "×", "÷", "^", " mod ", "%", "²", " and ", " or ", " xor ", " nand ", " nor ", "<<", ">>", " rol ", " ror "];
+// ### The keys ################################################################
 
 /**
- * Adds a piece to the expression (after a result: a new expression). After
- * "=", an operator goes on from the answer: shown as its value ("25+"), read
- * as Ans (its digits beyond those shown kept). 'shown': how the piece is
- * written in the expression.
+ * A key: its text, its kind (its look: "digit", "function", "operator",
+ * "clear", "equals", "memory", "on"), what it does.
+ */
+function key(text, kind, action) {
+    return new Button({ text, className: `key ${kind}`, onClick: action });
+}
+
+/**
+ * A key that types a piece of the expression ('piece', the key's text by
+ * default), written 'shown' in the expression (the piece itself by
+ * default).
+ */
+function typeKey(text, kind, piece = text, shown = piece) {
+    return key(text, kind, () => {
+        type(piece, shown);
+    });
+}
+
+/**
+ * A row of keys.
+ */
+function row(...keys) {
+    return new HBox({ style: { flex: 1, gap: pt(6) }, children: keys });
+}
+
+// the keys 2nd changes: their label and the piece they type, without and
+// with 2nd
+const secondKeys = [
+    { first: { label: "sin", piece: "sin(" }, second: { label: "sin⁻¹", piece: "asin(" } },
+    { first: { label: "cos", piece: "cos(" }, second: { label: "cos⁻¹", piece: "acos(" } },
+    { first: { label: "tan", piece: "tan(" }, second: { label: "tan⁻¹", piece: "atan(" } },
+    { first: { label: "ln", piece: "ln(" }, second: { label: "eˣ", piece: "e^(" } },
+    { first: { label: "log", piece: "log(" }, second: { label: "10ˣ", piece: "10^(" } },
+    { first: { label: "√x", piece: "√(" }, second: { label: "x²", piece: "²" } },
+];
+
+// their keys: the piece typed depends on 2nd
+for (const entry of secondKeys) {
+    entry.button = key(entry.first.label, "function", () => {
+        let piece = entry.first.piece;
+        if (state.second) {
+            piece = entry.second.piece;
+        }
+
+        // typed
+        type(piece);
+    });
+}
+
+// 2nd, and deg / rad
+const secondButton = key("2nd", "function", toggleSecond);
+const degreesButton = key("deg", "function", toggleDegrees);
+
+// the key of the base, one on each pad
+const baseButtons = [key("dec", "on", nextBase), key("dec", "on", nextBase)];
+
+// the digits, 0 to F; those the base does not have are disabled
+const digitButtons = new Map();
+
+// a key for each
+for (const name of "0123456789ABCDEF") {
+    digitButtons.set(name, typeKey(name, "digit"));
+}
+
+// the point, and % (both disabled in whole numbers)
+const pointButton = typeKey(".", "digit");
+const percentButton = typeKey("%", "operator");
+
+/**
+ * The key of a digit.
+ */
+function digit(name) {
+    return digitButtons.get(name);
+}
+
+/**
+ * The memory keys at the end of two rows: mc and m- above, mr and m+ under.
+ */
+function memoryKeys() {
+    const clear = key("mc", "memory", memoryClear);
+    const subtract = key("m-", "memory", () => {
+        memoryChange(-1);
+    });
+
+    // mr and m+
+    const recall = typeKey("mr", "memory", "M", "m");
+    const add = key("m+", "memory", () => {
+        memoryChange(1);
+    });
+
+    return { clear, subtract, recall, add };
+}
+
+// the memory keys of the scientific pad
+const scientificMemory = memoryKeys();
+
+// the scientific keys, on the left in dec
+const scientific = new VBox({
+    style: { flex: 5, gap: pt(6) },
+    children: [
+        row(
+            secondButton,
+            degreesButton,
+            typeKey("exp", "function", "E"),
+            typeKey("mod", "function", " mod "),
+            typeKey("|x|", "function", "abs("),
+        ),
+        row(
+            secondKeys[0].button,
+            secondKeys[1].button,
+            secondKeys[2].button,
+            typeKey("π", "function"),
+            typeKey("e", "function"),
+        ),
+        row(
+            secondKeys[3].button,
+            secondKeys[4].button,
+            secondKeys[5].button,
+            typeKey("x^y", "function", "^"),
+            typeKey("1/x", "function", "^(−1)"),
+        ),
+        row(
+            typeKey("sinh", "function", "sinh("),
+            typeKey("cosh", "function", "cosh("),
+            typeKey("tanh", "function", "tanh("),
+            scientificMemory.clear,
+            scientificMemory.subtract,
+        ),
+        row(
+            baseButtons[0],
+            typeKey("(", "function"),
+            typeKey(")", "function"),
+            scientificMemory.recall,
+            scientificMemory.add,
+        ),
+    ],
+});
+
+// the memory keys of the programmer's pad
+const programmerMemory = memoryKeys();
+
+// the programmer's keys, on the left in hex and bin
+const programmer = new VBox({
+    style: { flex: 5, gap: pt(6) },
+    hidden: true,
+    children: [
+        row(digit("A"), digit("B"), digit("C"), digit("D"), digit("E")),
+        row(
+            digit("F"),
+            typeKey("and", "function", " and "),
+            typeKey("or", "function", " or "),
+            typeKey("xor", "function", " xor "),
+            typeKey("not", "function", "not "),
+        ),
+        row(
+            typeKey("nand", "function", " nand "),
+            typeKey("nor", "function", " nor "),
+            typeKey("<<", "function"),
+            typeKey(">>", "function"),
+            typeKey("mod", "function", " mod "),
+        ),
+        row(
+            typeKey("rol", "function", " rol "),
+            typeKey("ror", "function", " ror "),
+            typeKey("|x|", "function", "abs("),
+            programmerMemory.clear,
+            programmerMemory.subtract,
+        ),
+        row(
+            baseButtons[1],
+            typeKey("(", "function"),
+            typeKey(")", "function"),
+            programmerMemory.recall,
+            programmerMemory.add,
+        ),
+    ],
+});
+
+// the digits and the operators, on the right
+const numbers = new VBox({
+    style: { flex: 4, gap: pt(6) },
+    children: [
+        row(
+            key("AC", "clear", clearAll),
+            key("⌫", "clear", backspace),
+            percentButton,
+            typeKey("÷", "operator"),
+        ),
+        row(digit("7"), digit("8"), digit("9"), typeKey("×", "operator")),
+        row(digit("4"), digit("5"), digit("6"), typeKey("−", "operator")),
+        row(digit("1"), digit("2"), digit("3"), typeKey("+", "operator")),
+        row(digit("0"), pointButton, typeKey("±", "digit", "−"), key("=", "equals", equals)),
+    ],
+});
+
+// ### What the keys do ########################################################
+
+/**
+ * Adds a piece to the expression, written 'shown' in it. Right after "=",
+ * an operator goes on from the answer (shown as its value, "25+", read as
+ * Ans so that its digits beyond those shown are kept); anything else starts
+ * a new expression.
  */
 function type(piece, shown = piece) {
     if (state.shown !== null) {
@@ -623,14 +537,21 @@ function type(piece, shown = piece) {
         const isValid = state.shown !== "error";
         state.shown = null;
 
-        // "not" applies to the answer: "not FF"
+        // "not" applies to the answer ("not FF"): the expression is ready
         if (piece === "not " && isValid) {
             state.pieces = [{ typed: piece, shown }, answer];
             screen.invalidate();
             return;
         }
-        state.pieces = isOperator && isValid ? [answer] : [];
+
+        // an operator goes on from the answer
+        state.pieces = [];
+        if (isOperator && isValid) {
+            state.pieces.push(answer);
+        }
     }
+
+    // the piece added, the expression drawn again
     state.pieces.push({ typed: piece, shown });
     screen.invalidate();
 }
@@ -647,189 +568,181 @@ function keepAnswer(value) {
         state.answer = value;
         state.integerAnswer = toInteger(value);
     }
+
+    // the answer shown
     state.shownValue = value;
     state.shown = shownOf(value);
 }
 
-/** "=": the result becomes the answer. */
+/**
+ * "=": the result becomes the answer; "error" when the expression cannot be
+ * read.
+ */
 function equals() {
+    // nothing typed: nothing to compute
     if (state.pieces.length === 0) {
         return;
     }
+
+    // its value as the answer; "error" when it cannot be read
     try {
         keepAnswer(valueOfTyped());
     } catch (error) {
         state.shown = "error";
         state.shownValue = null;
     }
+
+    // drawn again
     screen.invalidate();
 }
 
 /**
- * m+ (sign 1) and m- (sign -1): the result shown (after "="), else the
- * value of the expression typed, added to the memory or taken from it.
+ * m+ (sign 1) and m- (sign -1): the answer shown (after "="), else the value
+ * of the expression typed, added to the memory or taken from it.
  */
 function memoryChange(sign) {
     try {
-        const value = state.shown !== null ? state.answer : Number(valueOfTyped());
+        let value = state.answer;
+        if (state.shown === null) {
+            value = Number(valueOfTyped());
+        }
+
+        // added or taken away
         if (Number.isFinite(value)) {
             state.memory += sign * value;
         }
     } catch (error) {
-        // nothing to add
+        // the expression cannot be read: nothing to add
     }
+
+    // drawn again
     screen.invalidate();
 }
 
-/** mc: the memory cleared. */
+/**
+ * mc: the memory cleared.
+ */
 function memoryClear() {
     state.memory = 0;
     screen.invalidate();
 }
 
-/** AC: everything cleared but the answer and the memory. */
+/**
+ * AC: everything cleared but the answer and the memory.
+ */
 function clearAll() {
     state.pieces = [];
     state.shown = null;
     screen.invalidate();
 }
 
-/** ⌫: the last piece taken away. */
+/**
+ * ⌫: the last piece taken away.
+ */
 function backspace() {
     state.shown = null;
     state.pieces.pop();
     screen.invalidate();
 }
 
-/** 2nd: the inverse functions on the keys, or back. */
+/**
+ * 2nd: the inverse functions on the keys, or back.
+ */
 function toggleSecond() {
     state.second = !state.second;
-    for (const key of secondKeys) {
-        key.button.text = state.second ? key.second[0] : key.first[0];
-    }
-    secondButton.className = state.second ? "key on" : "key function";
-    screen.invalidate();
-}
 
-/** deg / rad. */
-function toggleDegrees() {
-    state.degrees = !state.degrees;
-    degreesButton.text = state.degrees ? "deg" : "rad";
+    // the labels of the keys
+    for (const entry of secondKeys) {
+        if (state.second) {
+            entry.button.text = entry.second.label;
+        } else {
+            entry.button.text = entry.first.label;
+        }
+    }
+
+    // the 2nd key lit while on
+    if (state.second) {
+        secondButton.className = "key on";
+    } else {
+        secondButton.className = "key function";
+    }
+
+    // drawn again
     screen.invalidate();
 }
 
 /**
- * dec -> hex -> bin -> dec: the keys of the mode shown, the digits the base
- * has not disabled, the answer shown in the new base (an operator goes on
- * from it).
+ * deg / rad.
  */
-function nextBase() {
-    state.base = { dec: "hex", hex: "bin", bin: "dec" }[state.base];
-    const isProgrammer = state.base !== "dec";
-
-    // the keys
-    scientific.hidden = isProgrammer;
-    programmer.hidden = !isProgrammer;
-    for (const button of baseButtons) {
-        button.text = state.base;
+function toggleDegrees() {
+    state.degrees = !state.degrees;
+    if (state.degrees) {
+        degreesButton.text = "deg";
+    } else {
+        degreesButton.text = "rad";
     }
-    for (const [name, button] of digitButtons) {
-        button.disabled = parseInt(name, 16) >= RADIX[state.base];
-    }
-    pointButton.disabled = isProgrammer;
-    percentButton.disabled = isProgrammer;
 
-    // the answer, in the new base
-    state.pieces = [];
-    keepAnswer(isProgrammer ? state.integerAnswer : state.answer);
+    // drawn again
     screen.invalidate();
 }
 
-/** A key: its text, its look, what it does. */
-function key(text, kind, action) {
-    return new Button({ text, className: `key ${kind}`, onClick: action });
+/**
+ * The base after 'base': dec, hex, bin, then dec again.
+ */
+function baseAfter(base) {
+    if (base === "dec") {
+        return "hex";
+    }
+
+    // after hex, bin
+    if (base === "hex") {
+        return "bin";
+    }
+
+    // after bin, back to dec
+    return "dec";
 }
 
-/** A key that types a piece ('shown' in the expression: the piece itself by default). */
-function typeKey(text, kind, piece = text, shown = piece) {
-    return key(text, kind, () => type(piece, shown));
+/**
+ * dec -> hex -> bin -> dec: the keys of the mode shown, the digits the base
+ * does not have disabled, the answer shown in the new base (an operator goes
+ * on from it).
+ */
+function nextBase() {
+    state.base = baseAfter(state.base);
+
+    // the keys of the mode
+    scientific.hidden = isProgrammer();
+    programmer.hidden = !isProgrammer();
+
+    // the key of the base shows the base
+    for (const button of baseButtons) {
+        button.text = state.base;
+    }
+
+    // the digits the base does not have, the point and % in whole numbers
+    for (const [name, button] of digitButtons) {
+        const digitValue = parseInt(name, 16);
+        button.disabled = digitValue >= RADIX[state.base];
+    }
+
+    // no point and no % in whole numbers
+    pointButton.disabled = isProgrammer();
+    percentButton.disabled = isProgrammer();
+
+    // the answer, in the new base
+    state.pieces = [];
+    if (isProgrammer()) {
+        keepAnswer(state.integerAnswer);
+    } else {
+        keepAnswer(state.answer);
+    }
+
+    // drawn again
+    screen.invalidate();
 }
 
-// the keys 2nd changes: [label, piece] without and with 2nd
-const secondKeys = [
-    { first: ["sin", "sin("], second: ["sin⁻¹", "asin("] },
-    { first: ["cos", "cos("], second: ["cos⁻¹", "acos("] },
-    { first: ["tan", "tan("], second: ["tan⁻¹", "atan("] },
-    { first: ["ln", "ln("], second: ["eˣ", "e^("] },
-    { first: ["log", "log("], second: ["10ˣ", "10^("] },
-    { first: ["√x", "√("], second: ["x²", "²"] },
-];
-for (const entry of secondKeys) {
-    entry.button = key(entry.first[0], "function", () => type(state.second ? entry.second[1] : entry.first[1]));
-}
-const secondButton = key("2nd", "function", toggleSecond);
-
-// mr types the memory
-const recallButton = typeKey("mr", "memory", "M", "m");
-const degreesButton = key("deg", "function", toggleDegrees);
-
-// the key of the base, on both pads
-const baseButtons = [key("dec", "on", nextBase), key("dec", "on", nextBase)];
-
-// the digits, disabled when the base has not them
-const digitButtons = new Map();
-for (const digit of "0123456789ABCDEF") {
-    digitButtons.set(digit, typeKey(digit, "digit"));
-}
-const pointButton = typeKey(".", "digit");
-const percentButton = typeKey("%", "operator");
-
-/** A row of keys. */
-function row(...keys) {
-    return new HBox({ style: { flex: 1, gap: pt(6) }, children: keys });
-}
-
-const scientific = new VBox({
-    style: { flex: 5, gap: pt(6) },
-    children: [
-        row(secondButton, degreesButton, typeKey("exp", "function", "E"), typeKey("mod", "function", " mod "), typeKey("|x|", "function", "abs(")),
-        row(secondKeys[0].button, secondKeys[1].button, secondKeys[2].button, typeKey("π", "function"), typeKey("e", "function")),
-        row(secondKeys[3].button, secondKeys[4].button, secondKeys[5].button, typeKey("x^y", "function", "^"), typeKey("1/x", "function", "^(−1)")),
-        row(typeKey("sinh", "function", "sinh("), typeKey("cosh", "function", "cosh("), typeKey("tanh", "function", "tanh("), key("mc", "memory", memoryClear), key("m-", "memory", () => memoryChange(-1))),
-        row(baseButtons[0], typeKey("(", "function"), typeKey(")", "function"), recallButton, key("m+", "memory", () => memoryChange(1))),
-    ],
-});
-
-// the programmer's keys, shown in hex and bin
-const digit = name => digitButtons.get(name);
-const programmer = new VBox({
-    style: { flex: 5, gap: pt(6) },
-    children: [
-        row(digit("A"), digit("B"), digit("C"), digit("D"), digit("E")),
-        row(digit("F"), typeKey("and", "function", " and "), typeKey("or", "function", " or "), typeKey("xor", "function", " xor "), typeKey("not", "function", "not ")),
-        row(typeKey("nand", "function", " nand "), typeKey("nor", "function", " nor "), typeKey("<<", "function"), typeKey(">>", "function"), typeKey("mod", "function", " mod ")),
-        row(typeKey("rol", "function", " rol "), typeKey("ror", "function", " ror "), typeKey("|x|", "function", "abs("), key("mc", "memory", memoryClear), key("m-", "memory", () => memoryChange(-1))),
-        row(baseButtons[1], typeKey("(", "function"), typeKey(")", "function"), typeKey("mr", "memory", "M", "m"), key("m+", "memory", () => memoryChange(1))),
-    ],
-});
-programmer.hidden = true;
-
-const numbers = new VBox({
-    style: { flex: 4, gap: pt(6) },
-    children: [
-        row(key("AC", "clear", clearAll), key("⌫", "clear", backspace), percentButton, typeKey("÷", "operator")),
-        row(digit("7"), digit("8"), digit("9"), typeKey("×", "operator")),
-        row(digit("4"), digit("5"), digit("6"), typeKey("−", "operator")),
-        row(digit("1"), digit("2"), digit("3"), typeKey("+", "operator")),
-        row(digit("0"), pointButton, typeKey("±", "digit", "−"), key("=", "equals", equals)),
-    ],
-});
-
-// ### the page ################################################################
-
-const screen = new Screen({
-    style: { height: pt(110), backgroundColor: 0x0b0f14, borderRadius: pt(10), padding: [pt(8), pt(14)] },
-});
+// ### The page ################################################################
 
 ui.show(new VBox({
     style: { padding: pt(8), gap: pt(8) },

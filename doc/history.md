@@ -4,6 +4,42 @@ A fixed defect leaves `known-bugs.md` and arrives here, with what was done. The 
 one comes first. The section "Measures and findings" at the end keeps the results of
 measurements that changed no code but settle a question.
 
+## 2026-12-09
+
+### "cannot store a package of this size" when the slot was in use
+
+Found by the review of the debugger and the agent (`working_on.md`, point 27). A board
+runs the installed package in place from one of its two flash slots; an upload writes the
+other one, and is refused when that slot is the one the program still runs from: a
+program running, a `qjsx deploy --no-run` (another package installed, the program still
+running from its slot), then a second deploy. `beginUpload()` returned only false, and the
+agent said "cannot store a package of this size" for every cause (too large, slot in use,
+flash erase failed). Done: `Storage::beginUpload()` returns an `UploadStart` (`Ready`,
+`DoesNotFit`, `InUse`, `Failed`; `common/agent/agent.h`), set by the five storages (RAM,
+desktop, ESP32, `ports/freertos/slot_storage`, RP2350); the agent gives a message for each
+(`describeRefusal`), for a slot in use: "the program still runs from the package slot this
+upload needs: stop it (qjsx device stop) or run the installed package, then upload again".
+`doc/new-device.md` updated. Test written first and seen failing on the M5Stack Tab5:
+`tests/uploadbusy.test.js` (4, BOARD ONLY: the desktop agent and the twin have no slots,
+so not in run-tests.sh), passes after the fix (Tab5 flashed, MAC checked); the RP2350 and
+Teensy firmwares build (their CMake had to be configured again for `paths.cpp`, added on
+2026-12-08).
+
+### The size of UPLOAD_BEGIN had no bound
+
+Found by the review of the debugger and the agent (`working_on.md`, point 25). The agent
+read SIZE as a 64-bit integer, checked only `size > 0`, then converted it to `size_t`: on
+a 32-bit board 2^32 + 100 became 100 and the upload of 100 bytes began (seen on the
+M5Stack Tab5: both UPLOAD_BEGIN, flash and RAM, accepted, then a chunk of 100 bytes); the
+SHA-256 checked at UPLOAD_END kept a real tool from installing anything. The desktop
+agent and the twin had no bound at all: 4 GB + 100 bytes were reserved (Windows granted
+them), a larger size would have stopped them (`memory::allocate` is fatal). Done
+(`common/agent/agent.cpp`): `MAX_PACKAGE_SIZE` = 32 MB (user), a larger size refused
+before the conversion, "UPLOAD_BEGIN: a package of N bytes is too large (at most N)".
+Test written first and seen failing on the PC and on the Tab5: `tests/uploadsize.test.js`
+(4, in run-tests.sh; runs against a board too), passes on both after the fix (Tab5
+flashed).
+
 ## 2026-12-08
 
 ### A DEBUG_DETACH arriving while the program ended was lost

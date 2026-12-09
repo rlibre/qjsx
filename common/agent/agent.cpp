@@ -108,6 +108,12 @@ namespace {
 // Bytes of a LOG message around its text: [LOG, 0, {STREAM: n, TEXT: <head>}].
 const size_t LOG_OVERHEAD = 32;
 
+// Largest package UPLOAD_BEGIN accepts (user, 2026-12-09: 32 MB, more than any
+// flash of a board). Checked on the 64-bit size of the request, before it is
+// converted to size_t: on a 32-bit board a larger size would lose its high
+// bits (2^32 + 100 became 100), and the desktop agent would allocate it.
+const int64_t MAX_PACKAGE_SIZE = 32 * 1024 * 1024;
+
 /**
  * Starts a message [kind, id, payload]: the caller writes the payload.
  */
@@ -115,6 +121,39 @@ void writeHeader(cbor::Writer *writer, int kind, int64_t id) {
     writer->array(3);
     writer->integer(kind);
     writer->integer(id);
+}
+
+/**
+ * Writes into 'message' why the storage refused an upload of 'size' bytes
+ * ('start' is not Ready), to RAM when 'toRam'.
+ */
+void describeRefusal(UploadStart start, bool toRam, size_t size, char *message, size_t messageSize) {
+    switch (start) {
+        case UploadStart::DoesNotFit: {
+            if (toRam) {
+                snprintf(message, messageSize,
+                         "not enough RAM for this package (%u bytes): install it in flash with qjsx deploy",
+                         (unsigned)size);
+            } else {
+                snprintf(message, messageSize, "a package of %u bytes does not fit in a package slot of this device",
+                         (unsigned)size);
+            }
+
+            break;
+        }
+        case UploadStart::InUse: {
+            // a package was installed while the program ran: the program
+            // still runs from the slot this upload needs
+            snprintf(message, messageSize,
+                     "the program still runs from the package slot this upload needs: "
+                     "stop it (qjsx device stop) or run the installed package, then upload again");
+            break;
+        }
+        default: {
+            snprintf(message, messageSize, "cannot prepare the storage of the package");
+            break;
+        }
+    }
 }
 
 } // namespace
@@ -680,6 +719,15 @@ void Agent::handleUploadBegin(int64_t id, const Fields *fields) {
         return;
     }
 
+    // a size no board can hold: refused before it becomes a size_t
+    if (size > MAX_PACKAGE_SIZE) {
+        char message[96];
+        snprintf(message, sizeof(message), "UPLOAD_BEGIN: a package of %lld bytes is too large (at most %lld)",
+                 (long long)size, (long long)MAX_PACKAGE_SIZE);
+        respondError(id, message);
+        return;
+    }
+
     // the package must hold the bytecode this engine reads: refused now,
     // before anything is written, so that the installed package stays
     int64_t bytecode = 0;
@@ -706,18 +754,12 @@ void Agent::handleUploadBegin(int64_t id, const Fields *fields) {
     // where it goes: RAM (VOLATILE) or flash; the storage prepares room
     bool toRam = fields->flag(KEY_VOLATILE);
     _uploadStorage = toRam ? (Storage *)_ram : _storage;
-    if (!_uploadStorage->beginUpload((size_t)size)) {
+    UploadStart start = _uploadStorage->beginUpload((size_t)size);
+    if (start != UploadStart::Ready) {
         _uploading = false;
-        if (toRam) {
-            char message[160];
-            snprintf(message, sizeof(message),
-                     "not enough RAM for this package (%u bytes): install it in flash with qjsx deploy",
-                     (unsigned)size);
-            respondError(id, message);
-        } else {
-            respondError(id, "cannot store a package of this size");
-        }
-
+        char message[192];
+        describeRefusal(start, toRam, (size_t)size, message, sizeof(message));
+        respondError(id, message);
         return;
     }
 
