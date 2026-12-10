@@ -855,6 +855,18 @@ its details. Read the section of a subject before working on it.
   power good by gpio.onChange (no debounce: switched electronically, user), status LED at 25 Hz (STEP 40, holds end
   at the closest step). Board: JS thread 92.7 % -> 26.7 % busy; left: breath ~9 %,
   RFID polling ~15 % (user: not touched for now).
+- Instruction cache (user, 2026-12-10, after the measure of known-bugs.md "Speed of
+  the Teensy 4.0": a 32 KB instruction cache makes `uibench` 37-43 % faster on the
+  Open Nextion; it costs 16 KB of internal RAM):
+  - the ESP32 boards WITH PSRAM get a 32 KB instruction cache
+    (`CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB` in their `sdkconfig.board`): TO DO
+    (noted, not applied yet; the user: "pour les cartes esp avec psram tu peux noter
+    de mettre le cache a 32K");
+  - the boards WITHOUT PSRAM keep 16 KB (the program would lose that RAM): the hot
+    code is made to fit 16 KB instead (lead E of 2026-12-10: native profiler on the
+    ESP32, then the hot code grouped). The user prefers this lead;
+  - this reopens the point above "no IRAM / cache tuning for now" for these two
+    items only.
 
 ## Memory and load read by the program
 

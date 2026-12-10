@@ -13,6 +13,9 @@
 //   scroll: a scrolling VBox moves 4 pixels at each image, back and forth
 // Every 2 s it prints images a second, ms an image, the time show() takes,
 // layouts an image and the JS load.
+// In a measure build that counts the opcodes (global __opcodeStats, PC:
+// premake5 ... --opcode-stats), it also counts them from 3 s to 13 s, then
+// prints them with the number of images of that time.
 
 import { Display } from "stdlib/display";
 import { Ui, defaultTheme, Component, VBox, HBox, Label, Button, Switch, Checkbox, Slider } from "stdlib/ui";
@@ -26,6 +29,8 @@ import { CASE } from "./case.js";
 const REPORT_MS = 2000;                     // between two printed reports
 const SCROLL_STEP = 4;                      // pixels a scroll image moves
 const ROWS = 16;                            // rows of the scrolling part
+const STATS_START_MS = 3000;                // opcodes counted from then (start-up left out)
+const STATS_MS = 10000;                     // ... for so long
 
 // ### The screen and the page #################################################
 
@@ -183,6 +188,35 @@ lcd.show = async (areas) => {
 setInterval(() => {
     report();
 }, REPORT_MS);
+
+// ### The opcodes executed (measure build only) ###############################
+
+let stepAtStatsStart = 0;                   // images made before the counting
+
+/**
+ * Starts counting the opcodes, then reads them STATS_MS later.
+ */
+function startOpcodeStats() {
+    stepAtStatsStart = step;
+    __opcodeStats("start");
+    setTimeout(printOpcodeStats, STATS_MS);
+}
+
+/**
+ * Prints the opcodes counted, between two marker lines, with the images made
+ * meanwhile (to give the counts by image).
+ */
+function printOpcodeStats() {
+    const images = step - stepAtStatsStart;
+    console.log(`STATS begin ${CASE} images ${images}`);
+    console.log(__opcodeStats("read"));
+    console.log("STATS end");
+}
+
+// only in a build that counts them
+if (typeof __opcodeStats === "function") {
+    setTimeout(startOpcodeStats, STATS_START_MS);
+}
 
 countComponents(page);
 ui.show(page);

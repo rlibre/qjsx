@@ -206,7 +206,9 @@ const resultIndex = compute.locals.findIndex(variable => variable.name === "resu
 const box = locals[boxIndex];
 check(isObjectValue(box, OBJECT_KIND.PLAIN), "'box' is an object");
 equal(box[3], "Object", "class name of 'box'");
-check(Array.isArray(locals[resultIndex]) && locals[resultIndex][0] === VALUE.UNINITIALIZED, "'result' in its temporal dead zone");
+// 'result' is always written before it is read: it has no dead zone mark
+// (engine change AO), the frame starts it at undefined
+equal(locals[resultIndex], undefined, "'result' before its declaration: undefined");
 
 const properties = (await device.request(KIND.GET_PROPERTIES, { [KEY.HANDLE]: box[1] }));
 const names = properties.get(KEY.PROPERTIES).map(property => property[0]);

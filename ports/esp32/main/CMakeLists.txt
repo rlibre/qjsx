@@ -102,6 +102,18 @@ if(QJSX_BOARD_DRAW OR QJSX_DRAW)
     set(QJSX_DRAW_DEFINES QJSX_HAS_DRAW=1)
 endif()
 
+# measure (temporary, 2026-12-10): the native profiler, globals
+# __nativeProfileStart / __nativeProfileStop (native_profiler_esp32.cpp,
+# Xtensa chips); idf.py -DQJSX_NATIVE_PROFILER=ON (stays in the CMake cache);
+# samples named by tools/profile/native-profile-esp32.js. Its timer driver is
+# always required: ESP-IDF finds the requirements in a first pass that does
+# not see the -D options (no code linked when unused)
+set(QJSX_PROFILER_SOURCES "")
+set(QJSX_PROFILER_REQUIRES esp_driver_gptimer)
+if(QJSX_NATIVE_PROFILER)
+    set(QJSX_PROFILER_SOURCES "native_profiler_esp32.cpp")
+endif()
+
 idf_component_register(
     SRCS
         ${QJSX_ENGINE_SOURCES}
@@ -121,6 +133,7 @@ idf_component_register(
         ${QJSX_DRAW_BUILD_SOURCES}
         ${QJSX_BOARD_SOURCES}
         ${QJSX_SCREEN_SOURCES}
+        ${QJSX_PROFILER_SOURCES}
         "${QJSX_DESCRIPTION_SOURCE}"
         "main.cpp"
         "board_esp32.cpp"
@@ -156,7 +169,8 @@ idf_component_register(
         vfs
         ${QJSX_USB_REQUIRES}
         ${QJSX_DAC_REQUIRES}
-        ${QJSX_SCREEN_REQUIRES})
+        ${QJSX_SCREEN_REQUIRES}
+        ${QJSX_PROFILER_REQUIRES})
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ${QJSX_DEFINES} ${QJSX_USB_DEFINES} ${QJSX_DAC_DEFINES} ${QJSX_DRAW_DEFINES}
                            ${QJSX_SCREEN_DEFINES})

@@ -168,16 +168,79 @@ port.onData(bytes => {
     bytes.forEach(byte => parser.push(byte));
 });
 
-// a plain loop makes nothing
+// a loop with an index makes nothing (for...of would make an iterator)
 port.onData(bytes => {
-    for (const byte of bytes) {
-        parser.push(byte);
+    for (let i = 0; i < bytes.length; i++) {
+        parser.push(bytes[i]);
     }
 });
 ```
 
 An allocation that does not fit throws `InternalError: out of memory` where it was
 asked; the agent of the board still answers (`qjsx device info`, `qjsx deploy`).
+
+## Code that runs often
+
+Code that runs for each image, each component of a page, each value received, is
+where a board spends its time. There, three habits that are free on a PC cost a lot on
+a board. Measured on an Open Nextion 3.5 (ESP32-S3) with a `stdlib/ui` page of 77
+components, changing only these three in `stdlib/ui` took an image from 27.7 to
+21.4 ms when a text changes, and from 92.5 to 66.9 ms when a list scrolls (the JS part
+of the image 30 to 42 % shorter):
+
+- **loop over an array with an index, not `for...of`**: `for...of` makes an iterator
+  object at each loop and calls its `next()` at each turn (−16 % alone on that page):
+
+  ```js
+  // not, in code that runs often
+  for (const child of children) {
+      paint(child);
+  }
+
+  // an index loop makes nothing
+  for (let i = 0; i < children.length; i++) {
+      paint(children[i]);
+  }
+  ```
+
+  `for...of` stays the right choice for a `Map` or a `Set`, and in code that runs
+  rarely;
+- **compare, do not call `Math.min` / `Math.max`** for two values: each one is a call
+  to native code (−3 %):
+
+  ```js
+  // not
+  const right = Math.min(a.x + a.width, b.x + b.width);
+
+  // a comparison makes no call
+  const aRight = a.x + a.width;
+  const bRight = b.x + b.width;
+  const right = aRight < bRight ? aRight : bRight;
+  ```
+
+- **make no object at each call**: an object returned by a function called for each
+  component (a rectangle, a pair of values) is one more allocation and one more object
+  to free each time. Keep one and write the result into it, and make a callback once
+  rather than one at each timer (−5 to −11 %):
+
+  ```js
+  // not: a new object at each call
+  function centerOf(box) {
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  }
+
+  // the result written into an object kept for that use
+  const center = { x: 0, y: 0 };
+
+  function findCenter(box, out) {
+      out.x = box.x + box.width / 2;
+      out.y = box.y + box.height / 2;
+  }
+  ```
+
+The engine runs this code from the flash through a small instruction cache (16 KB on
+an ESP32-S3): an iterator, a native call or an allocation also brings the engine's code
+for it into that cache. The profile of the board shows it, not the twin.
 
 ## Tasks
 
@@ -251,6 +314,8 @@ nested arrays with 32 KB.
 - loops at the slowest rate that is right; nothing sent when nothing changed;
 - animations computed from `Date.now()`;
 - functions made once; few long-lived tasks;
+- in code that runs often: index loops over arrays, comparisons rather than
+  `Math.min` / `Math.max`, no object made at each call;
 - each loop `while (!self.stopped)`, its fallible steps in `try` / `catch`;
 - one `Mutex` per shared bus;
 - `load()` and `memory()` checked on the board, not only on the twin.

@@ -175,7 +175,77 @@ throws(() => {
     iterator.next();
 }, TDZ, "generator: read before the declaration after a yield");
 
+// typeof does not escape the dead zone
+throws(() => {
+    typeof early;
+    let early = 1;
+}, TDZ, "typeof before the declaration");
+
+// a function of a loop's block, called on the second turn before the
+// declaration it reads (each turn has its own binding, in its dead zone)
+throws(() => {
+    for (let n = 0; n < 2; n++) {
+        if (n === 1) {
+            peek();
+        }
+
+        let value = n;
+        function peek() {
+            return value;
+        }
+    }
+}, TDZ, "function of a loop's block called before the declaration on the second turn");
+
+// a direct eval reads the variables by name
+throws(() => {
+    eval("e");
+    let e = 1;
+}, TDZ, "direct eval before the declaration");
+
 // ### Accesses after the declaration: they read the right value ###############
+
+// Engine change AO: the variables proven always written before being read get
+// no uninitialized mark at the entry of their scope; each turn of a loop must
+// still see its own declarations.
+
+{
+    const seen = [];
+    for (let i = 0; i < 3; i++) {
+        let x;
+        if (i === 0) {
+            x = 5;
+        }
+
+        seen.push(x);
+    }
+
+    equal(seen.join(","), "5,,", "loop: 'let x;' is undefined again on each turn");
+}
+
+{
+    const seen = [];
+    for (let i = 0; i < 3; i++) {
+        const box = { value: i };
+        seen.push(box.value);
+    }
+
+    equal(seen.join(","), "0,1,2", "loop: a const object made on each turn");
+}
+
+{
+    const names = [];
+    for (let i = 0; i < 2; i++) {
+        class Point {
+            name() {
+                return `p${i}`;
+            }
+        }
+
+        names.push(new Point().name());
+    }
+
+    equal(names.join(","), "p0,p1", "loop: a class declared on each turn");
+}
 
 {
     let total = 0;

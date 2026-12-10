@@ -29,7 +29,7 @@ export function withDebugger(x) {
 export function tdz() {
     debugger;
     let later = 1;
-    return later;
+    return (() => later)();   // captured: it keeps its dead zone mark (engine change AO)
 }
 
 export function thrower() {

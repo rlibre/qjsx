@@ -272,6 +272,10 @@ in the include path (no two headers share a name; keep it so).
   that is refused: `deploy --ram` of 72 KB failed). JS heap measured
   (`tools/bench/mem-empty`, `mem-ui`): an empty program 64.9 KB, a program importing
   every name of `stdlib/ui` (10 modules) 174.5 KB.
+- 2026-12-10, evening: flashed with engine changes AJ and AK (user's request); the same
+  program with `stdlib/ui` glued into one module, once started: `jsHeap` 146.4 KB
+  (153.6 KB after AI, before AK and the glue). Installed in flash: the measure program
+  (the test program of the debugger is no longer there).
 
 ## ITEAD Open Nextion 3.5"
 

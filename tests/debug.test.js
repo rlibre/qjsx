@@ -102,7 +102,9 @@ equal(events[0].frame.number, addLocation.number, "frame 0 is add()");
 equal(events[0].frame.pc, doubledStop.pc, "frame 0 stops at the breakpoint pc");
 equal(events[0].a, 2, "argument a");
 equal(events[0].sum, 5, "local sum");
-equal(events[0].doubled, debug.UNINITIALIZED, "'doubled' is in its temporal dead zone");
+// 'doubled' is always written before it is read: it has no dead zone mark
+// (engine change AO), the frame starts it at undefined
+equal(events[0].doubled, undefined, "'doubled' before its declaration: undefined");
 check(events[0].caller.isBytecode && events[0].caller.module.endsWith("debug.test.js"), "frame 1 is the test module");
 check(debug.frame(0) === null, "no frame outside the hook");
 

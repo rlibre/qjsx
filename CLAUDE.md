@@ -82,7 +82,7 @@ before working on its subject.
 - **process on a device**: exit() ends the program, not the process; argv, env, cwd.
 - **Long JS computation on a device**: yieldIfDue() every 100 ms; a JS endless loop is not seen by the watchdog.
 - **Sampling profiler**: qjsx profile, QJSX_PROFILER.
-- **Speed of the client board**: measures; optimize algorithms first, not low level.
+- **Speed of the client board**: measures; optimize algorithms first, not low level; 32 KB instruction cache on ESP32 boards with PSRAM (to do), hot code fit in 16 KB without PSRAM.
 - **Memory and load read by the program**: board.memory(), board.load().
 - **jsbind methods made on first read**: QuickJS function lists per class.
 - **GC threshold capped by the memory limit**: engine T.

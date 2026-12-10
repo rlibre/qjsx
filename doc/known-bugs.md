@@ -230,6 +230,20 @@ behaviour as it is. Nothing fixed.
   (stock of async states, engine change X).
 - The ESP32-S3 has a 16 KB cache for a 25 KB `JS_CallInternal`: the same effect is likely
   there (not measured: the native profiler exists on the Teensy only).
+  MEASURED 2026-12-10 on the Open Nextion (ESP32-S3, PSRAM): the same firmware built
+  with `CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB` (8 ways, 32-byte lines) instead of 16 KB,
+  `tools/bench/uibench` built by the same tool: `scroll` 93.4 -> 59.0 ms an image
+  (−37 %; without `show()`: 61.6 -> 28.3 ms, −54 %), `text` 27.9 -> 15.9 ms (−43 %;
+  without `show()`: 20.6 -> 9.8 ms, −52 %); `show()` 31.8 -> 30.7 and 7.3 -> 6.1 ms.
+  The 16 KB firmware built again gave the same times (93.2 and 28.0 ms). Cost: 16 KB of
+  internal RAM (same program: 218.2 -> 202.2 KB free, largest block 172 -> 156 KB).
+  The instruction cache is the bottleneck of the JS code on this chip. In that firmware
+  `JS_CallInternal` is 28,770 bytes; the handlers of the opcodes `uibench` and the
+  thermostat execute most (counts of engine change AN) are small but spread over the
+  whole function (offsets 980 to 27,600): about 3.5 KB for the 27 first (76 % of the
+  instructions), 6.9 KB for the 55 first (93 %), 13.6 KB for all the executed ones
+  (dispatch table read from the ELF with `tools/idf.ps1 objdump`). The working set of
+  the rest of the engine (properties, allocation, freeing) is not measured yet.
 
 ### Found by the coding rules pass (2026-11-17), not fixed
 

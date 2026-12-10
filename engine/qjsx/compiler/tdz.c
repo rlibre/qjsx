@@ -20,9 +20,14 @@
  *   1. a forward data-flow analysis, "the variable is surely initialized",
  *      one bit per local variable, over the bytecode of the function (labels
  *      still symbolic):
- *        - OP_enter_scope puts the variables of its scope in the dead zone
- *          (as resolve_labels() will emit OP_set_loc_uninitialized), except
- *          the function declarations it initializes;
+ *        - OP_set_loc_uninitialized puts a variable in the dead zone:
+ *          resolve_variables() has already turned each OP_enter_scope into
+ *          one per lexical variable of the scope, and the function
+ *          declarations of the scope into OP_fclosure + OP_put_loc (engine
+ *          change AO: before it, this pass looked for OP_enter_scope, which
+ *          it never met; the result was the same, the variables being
+ *          uninitialized at the start of the function and the loops meeting
+ *          at a label before their block);
  *        - OP_put_loc (the initialization of a declaration) and a
  *          successful OP_put_loc_check / OP_put_loc_check_init initialize;
  *        - at a label, a variable is initialized only if it is on every path
@@ -39,7 +44,17 @@
  *   2. each OP_get_loc_check / OP_put_loc_check on a variable surely
  *      initialized at that point becomes OP_get_loc / OP_put_loc, same size:
  *      nothing moves, and the optimizations of resolve_labels() (inc_loc,
- *      add_loc, set_loc, short opcodes) then apply as for 'var'.
+ *      add_loc, set_loc, short opcodes) then apply as for 'var';
+ *   3. (engine change AO) a variable that no instruction reads or writes
+ *      any more but OP_get_loc / OP_put_loc / OP_set_loc, and that no
+ *      closure captures, can never be seen in its dead zone: its
+ *      OP_set_loc_uninitialized are removed (the code is copied without
+ *      them, the labels moving with it, as compiler/fold.c does). The
+ *      interpreter starts every local at undefined; in a loop's block the
+ *      value of the previous turn stays until the first write of the turn.
+ *      Only the debugger sees the difference: such a variable shows
+ *      undefined, or its previous value, before its declaration (accepted
+ *      by the user, 2026-12-10).
  *
  * Left as they are: closure variables (another function may read them
  * before the initialization: OP_get_var_ref_check), 'this' of a derived
@@ -104,26 +119,6 @@ static void tdz_reach(TdzState *t, int label)
     }
 }
 
-/* OP_enter_scope: the variables of 'scope' enter their dead zone, except
-   the function declarations, which resolve_labels() initializes there. */
-static void tdz_enter_scope(TdzState *t, int scope)
-{
-    JSFunctionDef *fd = t->fd;
-    int idx;
-
-    for(idx = fd->scopes[scope].first; idx >= 0;) {
-        JSVarDef *vd = &fd->vars[idx];
-        if (vd->scope_level != scope)
-            break;
-        if (vd->var_kind == JS_VAR_FUNCTION_DECL ||
-            vd->var_kind == JS_VAR_NEW_FUNCTION_DECL)
-            tdz_set(t->current, idx);
-        else
-            tdz_clear(t->current, idx);
-        idx = vd->scope_next;
-    }
-}
-
 /* One scan of the bytecode. When 'rewrite' is set, the checks on variables
    surely initialized are replaced; else only the label states change. */
 static void tdz_scan(TdzState *t, BOOL rewrite)
@@ -161,8 +156,8 @@ static void tdz_scan(TdzState *t, BOOL rewrite)
             continue;
 
         switch(op) {
-        case OP_enter_scope:
-            tdz_enter_scope(t, get_u16(bc + pos + 1));
+        case OP_set_loc_uninitialized:
+            tdz_clear(t->current, get_u16(bc + pos + 1));
             break;
         case OP_put_loc:
         case OP_put_loc_check_init:
@@ -210,6 +205,78 @@ static void tdz_scan(TdzState *t, BOOL rewrite)
     }
 }
 
+/* Engine change AO: removes the dead zone marks (OP_set_loc_uninitialized)
+   that no instruction can see, after the checks were replaced (step 3
+   above). Returns -1 only when out of memory. */
+static int tdz_remove_useless_marks(JSContext *ctx, JSFunctionDef *fd)
+{
+    uint8_t *bc = fd->byte_code.buf;
+    int size = fd->byte_code.size;
+    uint8_t *useless;
+    DynBuf out;
+    int pos, op, len, idx, removed;
+
+    useless = js_mallocz(ctx, fd->var_count);
+    if (!useless)
+        return -1;
+
+    /* every variable not captured is a candidate (a closure reads it with a
+       check; 'this' of a derived class constructor keeps its own) */
+    for(idx = 0; idx < fd->var_count; idx++)
+        useless[idx] = !fd->vars[idx].is_captured && idx != fd->this_var_idx;
+
+    /* any access but its mark, a plain read and a plain write may see the
+       mark: a check left (also in the code the scan did not reach), a
+       reference object, a closing */
+    for(pos = 0; pos < size; pos += len) {
+        op = bc[pos];
+        len = opcode_info[op].size;
+
+        if (opcode_info[op].fmt == OP_FMT_loc) {
+            BOOL is_plain = (op == OP_get_loc || op == OP_put_loc ||
+                             op == OP_set_loc || op == OP_set_loc_uninitialized);
+            if (!is_plain)
+                useless[get_u16(bc + pos + 1)] = 0;
+        } else if (op == OP_make_loc_ref) {
+            useless[get_u16(bc + pos + 5)] = 0;
+        }
+    }
+
+    /* the code again, without the useless marks; a label moves with the
+       code (its position after it, as resolve_variables() sets it) */
+    js_dbuf_bytecode_init(ctx, &out);
+    removed = 0;
+
+    for(pos = 0; pos < size; pos += len) {
+        op = bc[pos];
+        len = opcode_info[op].size;
+
+        if (op == OP_set_loc_uninitialized && useless[get_u16(bc + pos + 1)]) {
+            removed++;
+            continue;
+        }
+        dbuf_put(&out, bc + pos, len);
+        if (op == OP_label)
+            fd->label_slots[get_u32(bc + pos + 1)].pos2 = out.size;
+    }
+    js_free(ctx, useless);
+
+    /* out of memory: the labels may have moved, the function cannot be used */
+    if (dbuf_error(&out)) {
+        dbuf_free(&out);
+        return -1;
+    }
+
+    /* nothing removed: the code stays (the labels kept their positions) */
+    if (removed == 0) {
+        dbuf_free(&out);
+        return 0;
+    }
+    dbuf_free(&fd->byte_code);
+    fd->byte_code = out;
+    return 0;
+}
+
 /* qjsx: called by js_create_function() between resolve_variables() and
    resolve_labels(). Returns -1 only when out of memory. */
 int remove_useless_tdz_checks(JSContext *ctx, JSFunctionDef *fd)
@@ -241,9 +308,13 @@ int remove_useless_tdz_checks(JSContext *ctx, JSFunctionDef *fd)
     }
 
     /* 2. a fixed point: a last scan replaces the useless checks (the states
-       it reads are the final ones) */
-    if (scan < TDZ_MAX_SCANS)
+       it reads are the final ones), then 3. the dead zone marks nothing can
+       read are removed */
+    if (scan < TDZ_MAX_SCANS) {
         tdz_scan(&t, TRUE);
+        if (tdz_remove_useless_marks(ctx, fd))
+            goto done;
+    }
     ret = 0;
 
  done:

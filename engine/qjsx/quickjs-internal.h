@@ -459,6 +459,14 @@ struct JSRuntime {
     JSShape **shape_hash;
     void *user_opaque;
     JSDebugState debug; /* qjsx */
+#ifdef QJSX_OPCODE_STATS
+    /* qjsx: measure (temporary): the opcodes executed by the interpreter
+       [256] and the pairs of opcodes executed one after the other in a
+       frame [256 * 256] since JS_StartOpcodeStats() (calloc, outside the
+       JS heap); NULL: not counting */
+    uint64_t *opcode_counts;
+    uint64_t *opcode_pair_counts;
+#endif
 };
 
 struct JSClass {

@@ -575,6 +575,10 @@ __exception int resolve_variables(JSContext *ctx, JSFunctionDef *s)
                             } else {
                                 /* XXX: should check if variable can be used
                                    before initialization */
+                                /* qjsx: engine change AO: done after
+                                   this pass by remove_useless_tdz_checks()
+                                   (compiler/tdz.c), which removes the
+                                   marks nothing can read */
                                 dbuf_putc(&bc_out, OP_set_loc_uninitialized);
                                 dbuf_put_u16(&bc_out, scope_idx);
                             }

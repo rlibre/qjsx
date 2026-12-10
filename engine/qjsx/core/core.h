@@ -571,4 +571,9 @@ void js_debug_mark_exception_reported(JSContext *ctx);
 void js_debug_exception_caught(JSRuntime *rt, JSFunctionBytecode *b, int handler_offset);
 void js_debug_forget_exception(JSRuntime *rt);
 
+#ifdef QJSX_OPCODE_STATS
+/* qjsx: measure (temporary): frees the counts of the opcodes (interpreter.c) */
+void js_free_opcode_stats(JSRuntime *rt);
+#endif
+
 #endif /* QUICKJS_CORE_H */

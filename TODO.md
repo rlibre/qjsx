@@ -142,6 +142,70 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
 
 ## Moteur et vitesse
 
+- [ ] **Interpréteur 15 % plus rapide** (utilisateur, 10/12 : un objectif à viser, pas un
+      chiffre attaché à un banc ; « une optim logique vaut 1000 optims de compilo » : les
+      options de compilation et le placement du code sont laissés de côté). Analyse de
+      `core/interpreter.c` faite le 10/12, rien de codé.
+      Repères ACCORDÉS (10/12), chacun avec un binaire témoin : le microbench de Bellard
+      sur le PC (la boucle, test par test) et `uibench` sur l'Open Nextion (un vrai
+      programme ; 96,4 ms par image le 10/12).
+      Ordre ACCORDÉ (10/12) :
+      1. les pistes sans changement de bytecode, une par une, chacune mesurée seule :
+         - FAIT le 10/12 (changement moteur AL) : `OP_div` de deux entiers qui tombe
+           juste, calculée en entiers ; Open Nextion 3,1 -> 0,25 µs par division juste,
+           3,2 -> 2,6 µs pour les autres ; `tools/bench/div-bench` ;
+         - FAIT le 10/12 (changement moteur AM, mesuré à part d'AL) : `OP_mod` avec
+           un opérande négatif calculé en entiers ; Open Nextion 3,5 -> 0,21 µs, PC
+           33 -> 2,5 ns ;
+         - `Uint8Array` / `Int16Array` / `Int32Array` lus et écrits sur place dans
+           `get_array_el` / `put_array_el` (aujourd'hui un appel à `JS_GetPropertyValue`) ;
+         - `length` d'une chaîne (aujourd'hui le chemin lent général) et d'un tableau
+           (aujourd'hui une recherche par hachage) ;
+         - comparaisons avec un flottant sur place (aujourd'hui `js_relational_slow`) ;
+         - appel direct d'une fonction native depuis `OP_call` / `OP_call_method`
+           (aujourd'hui `JS_CallInternal` puis `js_call_c_function`) ;
+         - interruptions interrogées aux sauts arrière et aux appels seulement (pause du
+           débogueur à vérifier) ;
+      2. les opcodes fusionnés (BC_VERSION ; plan à présenter avant tout code) : champ
+         d'une variable locale (`this.x` : un dispatch et deux mises à jour du compteur de
+         références en moins), comparer et sauter, atome de `get_field` sur 16 bits.
+         AVANT de les concevoir : compter les opcodes et les paires d'opcodes exécutés.
+         FAIT le 10/12 (changement moteur AN, build de mesure `--opcode-stats`,
+         `uibench` 3 cas + thermostat dans le jumeau) : 1er opcode partout
+         `set_loc_uninitialized` (5 à 8 %, paire avec lui-même 3 à 6 %) : les
+         `let` / `const` mis en zone morte à l'entrée de leur portée même quand le
+         changement N a prouvé qu'aucun accès ne peut précéder l'initialisation (le
+         « XXX » de Bellard dans `resolve_labels()`) : FAIT le 10/12 (changement moteur
+         AO, compilateur seul) : plus aucun `set_loc_uninitialized` dans `uibench` et le
+         thermostat, −5 à −8 % d'instructions, Open Nextion `scroll` 95,4 -> 93,4 ms /
+         image, `text` 28,5 -> 27,9 ; le débogueur montre `undefined` avant la
+         déclaration (accepté) ; puis `get_field` 7-8,5 % (paires
+         `get_arg0/1 get_field`, `get_loc0 get_field` : 4 à 6 % des paires) ;
+         `get_private_field` 2,2-2,7 % (champs `#` de `stdlib/ui`), sans chemin rapide
+         dans l'interpréteur. Tableaux typés : peu utilisés (`put_array_el` 0,2 à 1,9 %),
+         piste mise en bas de la liste (utilisateur, 10/12) ;
+         profil natif dans le jumeau FAIT le 10/12 : `__nativeProfileStart` /
+         `__nativeProfileStop` sur Windows (build `--native-profiler`,
+         `host/platform/native_profiler_host.cpp`, noms par
+         `tools/profile/native-profile.sh`) ; `uibench` 60 s par cas, parts du temps
+         de travail (le jumeau attend le fil SPI simulé 89 à 98 % du temps) :
+         `JS_CallInternal` 27,5 / 32,5 / 42,1 % (text / press / scroll),
+         `find_own_property` 8-10 %, `JS_DupValue` 6-9 %, `JS_FreeValue` +
+         `JS_FreeValueRT` + `set_value` 5-10 %, `__js_malloc` + `__js_free` 2-7 %,
+         promesses 1-5 % (un `show()` async par image) ; thermostat : trop peu
+         d'échantillons (259) pour conclure. Sur le PC, pas sur la carte ;
+      3. en dernier, si les appels pèsent encore : appels JS -> JS sans récursion C (très
+         gros : pile JS à part, exceptions, générateurs / async / constructeurs restent
+         récursifs, débogueur à repasser).
+      Les pistes qui ajoutent du code dans la boucle peuvent ralentir les cartes
+      (`JS_CallInternal` 25 Ko, cache de 16 Ko du S3) : deux firmwares comparés à chaque
+      fois. Pas su : la part du temps de `uibench` passée dans la boucle (un profil dans
+      le jumeau, sur le PC, la donnerait).
+      Écartées pour cet objectif : `-fira-region=one` sur l'ESP32 (non essayé, −10 % sur
+      la RP2350), options GCC des sauts calculés, cache d'instructions de 32 Ko, LTO sauf
+      `interpreter.c`, compilation guidée par profil, boucle en IRAM, opcodes rares sortis
+      de la boucle.
+
 - [ ] **Veille des corrections de QuickJS et de ses forks** (utilisateur, 07/12) : de
       temps en temps (tous les quelques mois, avant une release), selon
       `doc/upstream-watch.md` ; le journal des revues est à la fin de ce fichier.
@@ -160,6 +224,65 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
       pour l'instant (utilisateur) ; à décider. Même effet probable sur l'ESP32-S3 (cache
       de 16 Ko pour un `JS_CallInternal` de 25 Ko). known-bugs.md « Speed of the Teensy
       4.0 ».
+      MESURÉ le 10/12 sur l'Open Nextion (demande de l'utilisateur : « l'ordre des
+      opcodes ») : cache d'instructions de 32 Ko au lieu de 16 -> `uibench` `scroll`
+      93,4 -> 59,0 ms / image (−37 %, partie JS −54 %), `text` 27,9 -> 15,9 (−43 %) ;
+      coût 16 Ko de RAM interne. Le cache est LE goulot. Code des opcodes chauds petit
+      mais éparpillé dans les 28,8 Ko de `JS_CallInternal` (3,5 Ko pour 76 % des
+      instructions, 6,9 Ko pour 93 %). Le numéro d'un opcode ne compte pas (table de
+      dispatch = données) : c'est l'emplacement du code. À décider : cache de 32 Ko sur
+      les cartes à PSRAM, et / ou faire tenir le code chaud dans 16 Ko (cartes sans
+      PSRAM) après un profil natif sur l'ESP32. Touche la décision du 16/11 (pas
+      d'IRAM ni de réglage du cache pour l'instant).
+      DÉCIDÉ (utilisateur, 10/12, decisions.md « Speed of the client board ») :
+      - [ ] cache d'instructions de 32 Ko sur les cartes ESP32 AVEC PSRAM
+        (`CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB` dans leur `sdkconfig.board` : Open
+        Nextion, YD, DevKitC ; vérifier ce qu'offrent l'ESP32 de la WT32-SC01 et les P4) ;
+      - [ ] sans PSRAM (aqua, carte cliente) : 16 Ko gardés, le code chaud regroupé
+        pour y tenir (piste E, profil natif de l'ESP32 en cours).
+      PROFIL NATIF DE L'ESP32 fait le 10/12 (`native_profiler_esp32.cpp`, firmware
+      `-DQJSX_NATIVE_PROFILER=ON`, `tools/profile/native-profile-esp32.js` ; Open
+      Nextion, `uibench`, 30 000 échantillons à 1 kHz) : lignes de cache de 32 o
+      réellement exécutées par la tâche JS : 80 % des échantillons dans 11,9 Ko
+      (`scroll`) / 15,4 Ko (`text`), 90 % dans 17,0 / 23,6 Ko, 95 % dans 22,9 / 32,1 Ko :
+      même parfaitement rangé, le code chaud dépasse 16 Ko. `JS_CallInternal` 42-49 %
+      des échantillons, dont 11-14 % à l'entrée / sortie d'un appel ; création
+      d'objets et propriétés (`JS_NewObjectFromShape`, `JS_DefineProperty`,
+      `JS_CreateProperty`, `add_property`, formes, `free_gc_object`, malloc / free)
+      ≈ 10 % ; itérateurs de `for...of` ≈ 4 % ; champs privés et `JS_CheckBrand` ≈ 3-4 % ;
+      `js_call_c_function` 2,4 %, `Math.min/max` 1,8 % (`scroll`).
+      `stdlib/ui` ALLÉGÉ le 10/12 (accord de l'utilisateur, E à G ; Open Nextion,
+      `uibench`, ms / image `text` / `scroll`) : départ 27,7 / 92,5 ; E boucles à index
+      au lieu de `for...of` 23,3 / 77,3 ; F comparaisons au lieu de `Math.min/max`
+      22,6 / 75,2 ; G pas d'objet neuf par composant et par image (rectangles de
+      `#paint` réutilisés, `intersectInto`, rappel du minuteur fait une fois)
+      21,4 / 66,9 : −23 % / −28 % (partie JS −30 % / −42 %). Code chaud pas plus petit
+      (moins de travail, pas moins de code). Règles écrites pour les programmes :
+      manuel, guides/good-practices.md « Code that runs often ». `#x` gardés (voulus :
+      pas d'écrasement par une classe dérivée, utilisateur). Restent :
+      - H (le style principal) : le style est déjà gardé par composant ; reste le coût
+        des appels `_isShown()` / `_clips()` / `_inFlow()` / `_style()` : à rediscuter ;
+      - piste moteur (idée de l'utilisateur, `Math.clamp`) : l'interpréteur reconnaît
+        un appel à `Math.min` / `Math.max` (et un `Math.clamp` à ajouter) et le calcule
+        sans appel natif ; tous les programmes en profiteraient ;
+      - PSRAM à 80 MHz au lieu de 40 (défaut) sur les ESP32-S3 à PSRAM octale :
+        ESSAYÉ le 10/12 sur l'Open Nextion (`CONFIG_SPIRAM_SPEED_80M` dans le
+        `sdkconfig` du dossier de build seulement ; démarrage « Speed: 80MHz »,
+        réglage des délais fait, test de la PSRAM OK en 407 ms au lieu de 731) :
+        `uibench` `text` 21,4 -> 19,8 ms / image, `scroll` 66,9 -> 63,1 (partie JS
+        −10 %), aucune RAM prise. Témoin : le même firmware à 40 MHz, mesuré juste
+        avant ; stabilité vue sur quelques minutes seulement. ACCORDÉ (utilisateur,
+        10/12) : le mettre dans le `sdkconfig.board` de l'Open Nextion, de la YD et de
+        la DevKitC APRÈS un essai d'une nuit. Pour cet essai, proposé et en attente
+        (l'utilisateur dira quand) : un programme d'endurance `tools/bench/psram-soak`
+        (motifs écrits puis relus en PSRAM, page `stdlib/ui` en même temps, compteur de
+        démarrages, passes et erreurs dans `/data`, lus par `qjsx device read`), plus
+        un journal `qjsx monitor` de la nuit si le PC reste allumé. L'entrée / sortie d'un appel JS (11,5 % + 3,2 % de la boucle) est
+        surtout de l'attente du cache de données (fonction appelée en PSRAM, bytecode
+        en flash), pas du calcul : rien d'intéressant à réécrire dans le moteur ;
+      - piste moteur : un chemin rapide pour `get_private_field` (champs `#`) :
+        ÉCARTÉE (utilisateur, 10/12 : « pas assez intéressant » ; gain estimé 1,5 à
+        3 % d'une image : seuls les deux appels C disparaissaient, pas la recherche).
 - [ ] **ESP32 sans PSRAM, causes non prouvées** : chaînes +64 % avec le tas en région
       (blocs > 128 o servis par `RegionHeap`, en flash ; piste `RegionHeap` en IRAM :
       REPORTÉE, utilisateur : « plus tard ») ; fonctions créées en boucle deux fois plus
@@ -266,7 +389,9 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
       « Cost of a module ») : mesuré sur l'Open Nextion, mémoire utilisée une fois
       démarré 102 897 -> 99 860 o (−3,0 Ko ; 106 069 avant AK : −6,2 Ko en tout) ;
       `jsHeap` inchangé (212 608 o : la place libérée reste dans des blocs déjà pris) ;
-      paquet 737 222 -> 729 093 o ; `uibench` scroll 96,4 ms/image. Restent : les
+      paquet 737 222 -> 729 093 o ; `uibench` scroll 96,4 ms/image. Sur aqua (sans
+      PSRAM, AJ + AK, 10/12 au soir) : `jsHeap` 153 624 -> 146 416 o (−7,2 Ko, son
+      allocateur prend de plus petits blocs). Restent : les
       champs de `JSModuleDef` qui ne servent qu'au chargement (≈ 80 o par module, ≈ 80
       endroits de `core/modules.c`), non faits ; une table vers les fichiers d'origine
       pour le débogueur (il montre le texte recollé), si l'utilisateur la veut.

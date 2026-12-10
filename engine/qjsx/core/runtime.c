@@ -1187,6 +1187,10 @@ void JS_FreeRuntime(JSRuntime *rt)
 
     JS_FreeValueRT(rt, rt->current_exception);
     js_debug_forget_exception(rt);   /* qjsx */
+#ifdef QJSX_OPCODE_STATS
+    /* qjsx: measure (temporary): the counts of the opcodes */
+    js_free_opcode_stats(rt);
+#endif
 
     list_for_each_safe(el, el1, &rt->job_list) {
         JSJobEntry *e = list_entry(el, JSJobEntry, link);

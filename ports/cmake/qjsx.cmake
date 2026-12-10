@@ -134,8 +134,10 @@ endif()
 
 # measure (temporary, 2026-11-17): samples of the instruction address of the
 # JS thread, globals __nativeProfileStart(intervalUs, capacity) and
-# __nativeProfileStop(); only the i.MX RT1062 port implements it for now:
-# tools/teensy.ps1 configure -DQJSX_NATIVE_PROFILER=ON (stays in the CMake cache)
+# __nativeProfileStop(); only the i.MX RT1062 port implements it among the
+# boards: tools/teensy.ps1 configure -DQJSX_NATIVE_PROFILER=ON (stays in the
+# CMake cache). The desktop has it on Windows (2026-12-10): premake5 ...
+# --native-profiler, samples named by tools/profile/native-profile.sh
 if(QJSX_NATIVE_PROFILER)
     list(APPEND QJSX_DEFINES "QJSX_NATIVE_PROFILER")
 endif()

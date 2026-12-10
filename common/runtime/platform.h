@@ -57,16 +57,20 @@ void randomBytes(void *buffer, size_t size);
 void yieldIfDue();
 
 #ifdef QJSX_NATIVE_PROFILER
-// Measure (temporary, QJSX_NATIVE_PROFILER, i.MX RT1062 only for now): a
-// sample of the native profiler that is not an instruction address.
+// Measure (temporary, QJSX_NATIVE_PROFILER: the i.MX RT1062 port, the ESP32
+// port on the Xtensa chips, and the desktop on Windows): a sample of the
+// native profiler that is not an instruction address.
 const uint32_t NATIVE_SAMPLE_OTHER_TASK = 0xFFFFFFF0;   // another task ran (or the idle task)
 const uint32_t NATIVE_SAMPLE_INTERRUPT = 0xFFFFFFF1;    // an interrupt handler ran
+const uint32_t NATIVE_SAMPLE_OUTSIDE = 0xFFFFFFF2;      // desktop: in a system library (a wait, I/O)
+const uint32_t NATIVE_SAMPLE_C_LIBRARY = 0xFFFFFFF3;    // desktop: in the C library (malloc, free, memcpy...)
 
 /**
  * Starts sampling, every 'intervalUs' microseconds, the instruction address
  * where the calling thread (the JS thread) is, into a new buffer of at most
  * 'capacity' samples (the previous one is freed). JS thread. False when the
- * port has no native profiler.
+ * port has no native profiler. On the desktop a sample is the offset of the
+ * address from the base of the executable (64-bit addresses do not fit).
  */
 bool nativeProfileStart(int intervalUs, int capacity);
 

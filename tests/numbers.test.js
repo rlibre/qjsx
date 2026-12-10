@@ -76,4 +76,88 @@ equal(JSON.parse("1e3"), 1000, "JSON: 1e3");
 equal(JSON.parse("10E-1"), 1, "JSON: 10E-1");
 equal(JSON.stringify(JSON.parse("[1,-2,300000]")), "[1,-2,300000]", "JSON: an array of integers");
 
+// ### Division of two integers ##################################################
+
+// Engine change AL divides two integers without a double when the division is
+// exact. The operands go through a function: the compiler computes a division
+// of two literals itself.
+
+/**
+ * a / b, computed when the program runs.
+ */
+function divide(a, b) {
+    return a / b;
+}
+
+// exact: an integer
+equal(divide(12, 4), 3, "12 / 4");
+equal(divide(12, -4), -3, "12 / -4");
+equal(divide(-12, 4), -3, "-12 / 4");
+equal(divide(-12, -4), 3, "-12 / -4");
+equal(divide(0, 5), 0, "0 / 5 is +0");
+equal(divide(7, 1), 7, "7 / 1");
+equal(divide(7, -1), -7, "7 / -1");
+equal(divide(2147483647, 1), 2147483647, "INT32_MAX / 1");
+equal(divide(-2147483648, 1), -2147483648, "INT32_MIN / 1");
+equal(divide(-2147483648, 2), -1073741824, "INT32_MIN / 2");
+equal(divide(2147483647, -1), -2147483647, "INT32_MAX / -1");
+
+// not exact: a double
+equal(divide(1, 2), 0.5, "1 / 2");
+equal(divide(-1, 2), -0.5, "-1 / 2");
+equal(divide(10, 4), 2.5, "10 / 4");
+equal(divide(1, 3), 1 / 3, "1 / 3");
+equal(divide(2147483647, 2), 1073741823.5, "INT32_MAX / 2");
+
+// the results that are not an int32
+equal(divide(0, -5), -0, "0 / -5 is -0");
+equal(divide(-2147483648, -1), 2147483648, "INT32_MIN / -1 is 2^31");
+equal(divide(5, 0), Infinity, "5 / 0");
+equal(divide(-5, 0), -Infinity, "-5 / 0");
+equal(divide(0, 0), NaN, "0 / 0");
+
+// one operand is not an integer: the path of before
+equal(divide(7.5, 2.5), 3, "7.5 / 2.5");
+equal(divide(6, 1.5), 4, "6 / 1.5");
+equal(divide("12", 4), 3, "'12' / 4");
+
+// ### Remainder of two integers #################################################
+
+// Engine change AM computes a negative dividend or divisor with integers too.
+
+/**
+ * a % b, computed when the program runs.
+ */
+function remainder(a, b) {
+    return a % b;
+}
+
+// positive operands (the path of before AM)
+equal(remainder(7, 3), 1, "7 % 3");
+equal(remainder(6, 3), 0, "6 % 3 is +0");
+
+// the sign of the result is the sign of the dividend
+equal(remainder(-7, 3), -1, "-7 % 3");
+equal(remainder(7, -3), 1, "7 % -3");
+equal(remainder(-7, -3), -1, "-7 % -3");
+equal(remainder(-2147483648, 2147483647), -1, "INT32_MIN % INT32_MAX");
+equal(remainder(2147483647, -2147483648), 2147483647, "INT32_MAX % INT32_MIN");
+
+// a zero remainder of a negative dividend is -0
+equal(remainder(-6, 3), -0, "-6 % 3 is -0");
+equal(remainder(-6, -3), -0, "-6 % -3 is -0");
+equal(remainder(6, -3), 0, "6 % -3 is +0");
+equal(remainder(0, -5), 0, "0 % -5 is +0");
+equal(remainder(-2147483648, 2), -0, "INT32_MIN % 2 is -0");
+equal(remainder(-2147483648, -1), -0, "INT32_MIN % -1 is -0");
+
+// a zero divisor
+equal(remainder(5, 0), NaN, "5 % 0");
+equal(remainder(-5, 0), NaN, "-5 % 0");
+equal(remainder(0, 0), NaN, "0 % 0");
+
+// one operand is not an integer: the path of before
+equal(remainder(-7.5, 2), -1.5, "-7.5 % 2");
+equal(remainder("-7", 3), -1, "'-7' % 3");
+
 report("numbers");

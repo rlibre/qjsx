@@ -100,9 +100,42 @@ if CROSS ~= nil and os.getenv("QJSX_CROSS_PREFIX") ~= nil then
     CROSS_COMPILERS[CROSS].prefix = os.getenv("QJSX_CROSS_PREFIX")
 end
 
+-- Measure (temporary): every executed opcode and pair of opcodes counted by
+-- the interpreter (engine define QJSX_OPCODE_STATS, global __opcodeStats()).
+-- Built in folders of its own, so that the usual executables stay as they are:
+--   premake5 gmake --cc=gcc --shell=posix --opcode-stats
+--   make -C build/stats config=release   (executables in bin/stats/Release)
+newoption {
+    trigger = "opcode-stats",
+    description = "Measure build: count the opcodes executed (build/stats, bin/stats)",
+}
+local OPCODE_STATS = _OPTIONS["opcode-stats"] ~= nil
+
+-- Measure (temporary): where the JS thread is in the native code, sampled
+-- (QJSX_NATIVE_PROFILER, globals __nativeProfileStart / __nativeProfileStop,
+-- host/platform/native_profiler_host.cpp, Windows only). Folders of its own;
+-- the Profile configuration keeps the debug info addr2line needs:
+--   premake5 gmake --cc=gcc --shell=posix --native-profiler
+--   make -C build/profiler config=profile   (bin/profiler/Profile)
+newoption {
+    trigger = "native-profiler",
+    description = "Measure build: sample the native code of the JS thread (build/profiler, bin/profiler)",
+}
+local NATIVE_PROFILER = _OPTIONS["native-profiler"] ~= nil
+
 workspace "qjsx"
     configurations { "Debug", "Release", "Profile" }
-    if CROSS == nil then
+    if OPCODE_STATS then
+        location "build/stats"
+        targetdir "bin/stats/%{cfg.buildcfg}"
+        objdir "build/stats/obj/%{prj.name}/%{cfg.buildcfg}"
+        defines { "QJSX_OPCODE_STATS" }
+    elseif NATIVE_PROFILER then
+        location "build/profiler"
+        targetdir "bin/profiler/%{cfg.buildcfg}"
+        objdir "build/profiler/obj/%{prj.name}/%{cfg.buildcfg}"
+        defines { "QJSX_NATIVE_PROFILER" }
+    elseif CROSS == nil then
         location "build"
         targetdir "bin/%{cfg.buildcfg}"
         objdir "build/obj/%{prj.name}/%{cfg.buildcfg}"

@@ -121,7 +121,9 @@ const scopes = await session.scopes(0);
 const variables = new Map(scopes.flatMap(scope => scope.variables.map(variable => [variable.name, variable.value])));
 equal(variables.get("width")?.value, 3, "argument 'width'");
 equal(variables.get("box")?.className, "Object", "'box' is an object");
-equal(variables.get("result")?.type, "uninitialized", "'result' in its temporal dead zone");
+// 'result' is always written before it is read: no dead zone mark (engine
+// change AO)
+equal(variables.get("result")?.type, "undefined", "'result' before its declaration: undefined");
 check(scopes.some(scope => scope.kind === "closure" && scope.variables.some(variable => variable.name === "area")), "the imported 'area' is a closure variable");
 
 const boxProperties = await session.properties(variables.get("box").handle);

@@ -780,6 +780,19 @@ void JS_DumpMallocMap(JSRuntime *rt);
 void JS_DumpCalledFunctions(JSRuntime *rt);
 #endif
 
+#ifdef QJSX_OPCODE_STATS
+/* qjsx: measure (temporary): JS_StartOpcodeStats() clears the counts and
+   starts counting every opcode the interpreter executes in this runtime,
+   and every pair of opcodes executed one after the other in a frame.
+   JS_GetOpcodeStats() gives the counts: 'opcodes' [256], 'pairs'
+   [256 * 256] (first * 256 + second); NULL before a start.
+   JS_GetOpcodeName(): the name of an opcode of the final bytecode, NULL for
+   a number that is none. */
+void JS_StartOpcodeStats(JSRuntime *rt);
+void JS_GetOpcodeStats(JSRuntime *rt, const uint64_t **opcodes, const uint64_t **pairs);
+const char *JS_GetOpcodeName(int opcode);
+#endif
+
 #ifdef QJSX_ALLOC_HISTOGRAM
 /* qjsx: measure (temporary): the blocks of the JS heap by their size as a
    small block of QuickJS's allocator (8 + the size rounded to 8), in steps

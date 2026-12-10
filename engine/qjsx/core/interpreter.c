@@ -13,6 +13,24 @@ static JSValue JS_CallConstructorInternal(JSContext *ctx,
                                           JSValueConst new_target,
                                           int argc, JSValue *argv, int flags);
 
+#ifdef QJSX_OPCODE_STATS
+/* qjsx: measure (temporary): counts the opcode 'op' about to be executed,
+   and the pair it makes with the previous opcode of the same frame
+   ('*previous', -1 for none), when this runtime counts */
+static inline void js_count_opcode(JSRuntime *rt, int *previous, int op)
+{
+    if (rt->opcode_counts == NULL)
+        return;
+    rt->opcode_counts[op]++;
+    if (*previous >= 0)
+        rt->opcode_pair_counts[*previous * 256 + op]++;
+    *previous = op;
+}
+#define COUNT_OPCODE(op) js_count_opcode(rt, &stats_previous, (op))
+#else
+#define COUNT_OPCODE(op)
+#endif
+
 /* argv[] is modified if (flags & JS_CALL_FLAG_COPY_ARGV) = 0. */
 JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                JSValueConst this_obj, JSValueConst new_target,
@@ -28,6 +46,11 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
     JSValue *local_buf, *stack_buf, *var_buf, *arg_buf, *sp, ret_val, *pval;
     JSVarRef **var_refs;
     size_t alloca_size;
+#ifdef QJSX_OPCODE_STATS
+    /* qjsx: measure (temporary): the previous opcode of this frame, for the
+       pairs (COUNT_OPCODE); -1: none yet */
+    int stats_previous = -1;
+#endif
 
     /* qjsx: debugger stops. A frame whose function has stops (see
        js_debug_frame_has_stops) checks them before each instruction. The
@@ -44,6 +67,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             goto exception;                                         \
         REFRESH_DEBUG_DISPATCH();                                   \
     }                                                               \
+    COUNT_OPCODE(*pc);                                              \
     switch (opcode = *pc++)
 #define CASE(op)        case op
 #define DEFAULT         default
@@ -68,7 +92,7 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
     const void * const *dispatch = dispatch_table;
 #define REFRESH_DEBUG_DISPATCH()                                    \
     (dispatch = js_debug_frame_has_stops(rt, b) ? debug_dispatch_table : dispatch_table)
-#define SWITCH(pc)      goto *dispatch[opcode = *pc++];
+#define SWITCH(pc)      COUNT_OPCODE(*pc); goto *dispatch[opcode = *pc++];
 #ifdef OPCODE_ASM_LABEL
 #define CASE(op)        case_ ## op: asm volatile("label_" #op ":\n.globl label_" #op); dummy_case_ ## op
 #else
@@ -2237,10 +2261,28 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 op1 = sp[-2];
                 op2 = sp[-1];
                 if (likely(JS_VALUE_IS_BOTH_INT(op1, op2))) {
-                    int v1, v2;
+                    int v1, v2, quotient;
+                    BOOL is_special, is_exact;
                     v1 = JS_VALUE_GET_INT(op1);
                     v2 = JS_VALUE_GET_INT(op2);
-                    sp[-2] = JS_NewFloat64(ctx, (double)v1 / (double)v2);
+                    /* qjsx: engine change AL: a division that falls exact
+                       is done with integers. The 'double' division below
+                       and the checks of JS_NewFloat64 are software calls
+                       on a chip whose FPU has single precision only. */
+                    is_special = (v2 == 0 ||                        /* Infinity, NaN */
+                                  (v1 == INT32_MIN && v2 == -1) ||  /* 2^31; the C division traps */
+                                  (v1 == 0 && v2 < 0));             /* -0 */
+                    is_exact = FALSE;
+                    if (!is_special) {
+                        quotient = v1 / v2;
+                        is_exact = (quotient * v2 == v1);
+                    }
+                    if (is_exact) {
+                        sp[-2] = JS_NewInt32(ctx, quotient);
+                    } else {
+                        /* never an int32 here: JS_NewFloat64's checks are useless */
+                        sp[-2] = __JS_NewFloat64(ctx, (double)v1 / (double)v2);
+                    }
                     sp--;
                 } else {
                     goto binary_arith_slow;
@@ -2254,14 +2296,27 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 op2 = sp[-1];
                 if (likely(JS_VALUE_IS_BOTH_INT(op1, op2))) {
                     int v1, v2, r;
+                    BOOL is_special, is_minus_zero;
                     v1 = JS_VALUE_GET_INT(op1);
                     v2 = JS_VALUE_GET_INT(op2);
-                    /* We must avoid v2 = 0, v1 = INT32_MIN and v2 =
-                       -1 and the cases where the result is -0. */
-                    if (unlikely(v1 < 0 || v2 <= 0))
+                    /* qjsx: engine change AM: a negative operand is computed
+                       with integers too, not by fmod() in the slow path (a
+                       software call on a chip whose FPU has single precision
+                       only). Two cases keep the slow path: */
+                    is_special = (v2 == 0 ||                        /* NaN */
+                                  (v1 == INT32_MIN && v2 == -1));   /* the C remainder traps */
+                    if (unlikely(is_special))
                         goto binary_arith_slow;
                     r = v1 % v2;
-                    sp[-2] = JS_NewInt32(ctx, r);
+                    /* the result has the sign of the dividend, in C as in
+                       JS; only a zero remainder of a negative dividend
+                       differs: -0 in JS */
+                    is_minus_zero = (r == 0 && v1 < 0);
+                    if (unlikely(is_minus_zero)) {
+                        sp[-2] = __JS_NewFloat64(ctx, -0.0);
+                    } else {
+                        sp[-2] = JS_NewInt32(ctx, r);
+                    }
                     sp--;
                 } else {
                     goto binary_arith_slow;
@@ -2948,6 +3003,53 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
 #ifdef OPCODE_ASM_LABEL
 
 #pragma GCC diagnostic pop
+#endif
+
+#ifdef QJSX_OPCODE_STATS
+/* qjsx: measure (temporary): the names of the opcodes of the final
+   bytecode, by number (the DEF entries of quickjs-opcode.h, in order; the
+   'def' ones only exist while compiling) */
+static const char * const opcode_stats_names[256] = {
+#define DEF(id, size, n_pop, n_push, f) #id,
+#define def(id, size, n_pop, n_push, f)
+#include "quickjs-opcode.h"
+};
+
+void JS_StartOpcodeStats(JSRuntime *rt)
+{
+    /* the tables, made once, then cleared at each start */
+    if (rt->opcode_counts == NULL) {
+        rt->opcode_counts = calloc(256, sizeof(uint64_t));
+        rt->opcode_pair_counts = calloc(256 * 256, sizeof(uint64_t));
+        if (!rt->opcode_counts || !rt->opcode_pair_counts)
+            abort();
+    }
+    memset(rt->opcode_counts, 0, 256 * sizeof(uint64_t));
+    memset(rt->opcode_pair_counts, 0, 256 * 256 * sizeof(uint64_t));
+}
+
+void JS_GetOpcodeStats(JSRuntime *rt, const uint64_t **opcodes, const uint64_t **pairs)
+{
+    *opcodes = rt->opcode_counts;
+    *pairs = rt->opcode_pair_counts;
+}
+
+const char *JS_GetOpcodeName(int opcode)
+{
+    if (opcode < 0 || opcode >= 256)
+        return NULL;
+    return opcode_stats_names[opcode];
+}
+
+/* frees the tables of JS_StartOpcodeStats() (JS_FreeRuntime: free() is
+   forbidden in core/runtime.c) */
+void js_free_opcode_stats(JSRuntime *rt)
+{
+    free(rt->opcode_counts);
+    free(rt->opcode_pair_counts);
+    rt->opcode_counts = NULL;
+    rt->opcode_pair_counts = NULL;
+}
 #endif
 
 JSValue JS_Call(JSContext *ctx, JSValueConst func_obj, JSValueConst this_obj,

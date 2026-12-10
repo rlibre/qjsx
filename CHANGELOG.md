@@ -85,6 +85,22 @@ or a firmware to be flashed again; `Z` for fixes only.
 - Once a package has started, the tables that only served to link its modules (imports,
   exports, modules requested) are freed: about 3 KB of JS heap less for a program that
   uses `stdlib/ui`, more with more modules.
+- The division of two integers is faster on a board without a double FPU (ESP32-S3,
+  ESP32-P4): about 12 times when it falls exact (`12 / 4`), done with integers, and
+  about a fifth when it does not.
+- The remainder of two integers with a negative operand (`-7 % 3`) is computed like
+  the others: about 17 times faster on a board without a double FPU, 13 times on the
+  PC.
+- A `let` / `const` that can never be read before its declaration is no longer put
+  in its temporal dead zone at the entry of its block: 5 to 8 % fewer instructions
+  executed by a `stdlib/ui` program, about 2 % less time an image on the Open Nextion,
+  smaller packages (build the program again to get it). In the debugger, such a
+  variable now shows `undefined` (or its value of the previous turn of a loop) before
+  its declaration, instead of "uninitialized".
+- `stdlib/ui` draws an image faster on a board: no iterator, native `Math` call or new
+  rectangle for each component of each image any more. On the Open Nextion, a page of
+  77 components: 27.7 -> 21.4 ms an image when a text changes, 92.5 -> 66.9 ms when a
+  list scrolls. The manual's good practices give the same three rules for programs.
 
 - `qjsx mklib`: a module of a library may be glued from parts, `"ui": ["src/ui.js",
   "src/ui/*.js"]` in `modules`: the library holds one module, which costs less RAM on a
