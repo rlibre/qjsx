@@ -15,7 +15,7 @@
 // rendering, 1, 2, 3, 4 or 8 bits per pixel, character maps of the four
 // formats, glyph offsets of 16 or 32 bits. The kerning table, when there is
 // one, is ignored. What the format leaves unsaid was settled on a file made
-// by the tool (temp/fonts/inter/parse.js, 2026-11-17): the glyph bits are
+// by the tool (2026-11-17): the glyph bits are
 // read most significant first, the offsets of the glyphs count from the
 // start of the 'glyf' table, the box of a glyph has a signed x and y.
 //

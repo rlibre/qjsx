@@ -13,7 +13,8 @@
 //                          bytes[] ({ path, size, hash } of each file imported as bytes)
 //   bytecode/<name>.qbc    bytecode without debug info (what runs on the ESP):
 //                          no source text, positions nor variable names; the
-//                          module name and the function numbers stay
+//                          module name and the function numbers stay; aligned
+//                          on 4 bytes (its tables of variables are read in place)
 //   debug/<name>.json      debug sidecar of the script
 //   names.bin              the names the bytecode is linked to (see linkModules)
 //   src/<path>             exact copy of the compiled source
@@ -57,7 +58,7 @@ import { compileModule, compilerId, BYTECODE_VERSION } from "qjsx:compile";
 import { link, engineNames } from "sys/compiler";
 import { checkImports, pruneModules } from "qjsx:prune";
 import { readBytesFile, bytesModule, bytesEntry } from "qjsx:bytes";
-import { NAMES_ENTRY, NAMES_ALIGNMENT, shortBuildId, projectPackages } from "qjsx:packages";
+import { NAMES_ENTRY, NAMES_ALIGNMENT, BYTECODE_ALIGNMENT, shortBuildId, projectPackages } from "qjsx:packages";
 import {
     readLibrary, libraryModule, libraryBytesFile, libraryOf, isNativeModule, bareNameError, madeByThisCompiler,
     standardLibraryFile, STANDARD_LIBRARY, NATIVE_PREFIXES,
@@ -429,9 +430,10 @@ export function build(directory) {
     for (const module of packaged.values()) {
         scripts.push(module.script);
 
-        // its bytecode, sidecar and source
+        // its bytecode (aligned: the engine reads parts of it where the
+        // package lies), sidecar and source
         const moduleEntries = [
-            { name: module.script.bytecode, data: module.bytecode },
+            { name: module.script.bytecode, data: module.bytecode, align: BYTECODE_ALIGNMENT },
             { name: module.script.debug, data: encodeText(JSON.stringify(module.sidecar, null, 1)) },
             { name: module.script.source, data: encodeText(module.source) },
         ];

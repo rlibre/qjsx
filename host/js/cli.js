@@ -27,7 +27,7 @@ import { KIND, KEY, STREAM } from "qjsx:protocol";
 import { PackageIndex } from "qjsx:debuginfo";
 import { readReport, profileText } from "qjsx:profile";
 import { CdpServer } from "qjsx:cdp";
-import { flashFirmware, firmwareFolderOf } from "qjsx:flash";
+import { flashFirmware, firmwareFolderOf, readChip } from "qjsx:flash";
 
 // ### Constants ###############################################################
 
@@ -91,6 +91,9 @@ commands:
       --firmware <folder> another firmware: a folder with its firmware.json, or a
                           build folder of ESP-IDF (ports/esp32/build-<board>)
       --baud <rate>       speed of the transfer (default 921600)
+  chip --port <port>                           which chip a board has and its MAC address, read
+                                               through the loader of its ROM (any firmware, or
+                                               none); the board restarts after
   agent [--host h] [--port p] [--storage dir] [--token t]
                                                desktop device agent (stand-in for an ESP)
       --board <name | file.json>  digital twin of a board (boards/<name>.json):
@@ -143,6 +146,7 @@ const COMMANDS = {
     device: deviceCommand,
     targets: targetsCommand,
     flash: flashCommand,
+    chip: chipCommand,
 };
 
 // #############################################################################
@@ -763,6 +767,31 @@ async function flashCommand(args) {
     const port = options.port.replace(/^serial:/, "");
     const folder = options.firmware ?? firmwareFolderOf(options.board);
     await flashFirmware({ port, folder, baudRate, log: status });
+    return 0;
+}
+
+/**
+ * qjsx chip --port <port>: the chip of a board and its MAC address, read
+ * through the loader of its ROM (qjsx:flash).
+ */
+async function chipCommand(args) {
+    // the port
+    const { options, positional } = parseArguments(args, { values: ["port"] });
+    if (positional.length > 0) {
+        throw new Error(`chip: unexpected argument '${positional[0]}'`);
+    }
+
+    if (options.port === undefined) {
+        throw new Error("chip: give the serial port of the board with --port (see 'qjsx targets')");
+    }
+
+    // read, a "serial:COM3" target taken as its port
+    const port = options.port.replace(/^serial:/, "");
+    const { chip, mac } = await readChip({ port, log: status });
+
+    // what was read
+    console.log(`chip: ${chip}`);
+    console.log(`mac:  ${mac ?? "not known for this chip (its eFuse registers are not in flashers/esp32.js)"}`);
     return 0;
 }
 

@@ -144,8 +144,8 @@ void Mutex::unlock() {
 // The list of the waiting tasks is guarded by a critical section, not by a
 // mutex: a few instructions on at most MAX_WAITERS entries.
 //
-// What it costs, measured on an ESP32-P4 (2026-11-19, temp/wsp4/sigbench,
-// three runs each, against the binary semaphore):
+// What it costs, measured on an ESP32-P4 (2026-11-19, three runs each, against
+// the binary semaphore):
 //   - an awaited I2C read of one byte: 267 us against 270 us (281 us with a
 //     mutex around the list);
 //   - an awaited show() of 16 x 16 pixels: 258 us against 190 us (230 us

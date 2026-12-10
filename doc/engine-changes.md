@@ -578,8 +578,7 @@ of a text already in the firmware: on a 32-bit board about 5 KB of text, 6 KB of
 `JSString` headers, 4 KB of block headers, plus the rounding.
 
 - **Switch**: `QJSX_ROM_ATOMS` in `quickjs.h` (1 by default); 0 gives back the original
-  QuickJS. A copy of the five files before the change is in `temp/rom-atoms-backup/`
-  (not in git).
+  QuickJS.
 - **Immortal reference count**: `JS_REF_COUNT_IMMORTAL` (0x40000000). `JS_DupValue`,
   `JS_FreeValue` (and their `RT` versions) and `js_free_string` never change a count at
   or above it (`JS_REF_COUNT_IS_MORTAL`). This is the cost on the hot path (below).
@@ -653,13 +652,19 @@ without (`JS_MALLOC_LARGE_BLOCKS_ONLY`).
   globals.cpp). It gave the figures above. A second measure option, `QJSX_MEMORY_MAP`
   (temporary too), adds `JS_DumpMallocMap(rt)` (`quickjs.h`, `core/runtime.c`): the
   arenas by block size, the arenas kept aside and the bytes of the large blocks (the
-  global `__memoryMap()` of globals.cpp).
+  global `__memoryMap()` of globals.cpp). Since 2026-12-10 it also adds a bit `called`
+  to `JSFunctionBytecode` (one of its free bits: the size does not change), set by
+  `JS_CallInternal` at each call (and where a generator or an async function resumes),
+  and `JS_DumpCalledFunctions(rt)` (`quickjs.h`, `core/gc.c`): one line per function
+  bytecode, called or not, the bytes of its block, its module, name and number (the
+  global `__calledFunctions()`): how many functions of a program are never called, for
+  the lazy loading of the bytecode of functions (TODO).
 - **Measures on the board** (ESP32-S3 without PSRAM, 2026-11-16, with the region of
   architecture.md): its program 255.8 KB -> 205.8 KB of JS heap; an empty program
   62.0 KB (157.1 KB at the start of this work, with the names in the heap).
 - **Speed**: on the PC, microbench +3.9 % with the small arenas over the system malloc
   (string building +50 %; the same loops over a RegionHeap are faster than over
-  malloc). On the board a throw-away benchmark (temp/allocbench) against the shared
+  malloc). On the board a throw-away benchmark against the shared
   heap with QuickJS's arenas: objects -9 %, arrays equal, JSON +8 %, properties +27 %,
   string building +62 %, closures in a loop +85 %; the two additions above (arena in
   constant time, room when growing) changed nothing. The cause is not found: the same
@@ -868,7 +873,7 @@ even when the caller only awaited it.
   tracker (before: reported "unhandled", then "handled" at the await: nothing printed
   either way). Async generators keep QuickJS's path. Bytecode unchanged: no BC_VERSION
   bump.
-- Measured 2026-11-17 with `temp/awaitbench` (JS heap of tasks waiting at an `await` in a
+- Measured 2026-11-17 (JS heap of tasks waiting at an `await` in a
   chain of async calls; time of an `await f()`; one turn handed between two tasks), on the
   PC (YD twin, Release) and on the Teensy 4.0; a pending promise alone is unchanged (373 B
   on the PC, 244 B on the Teensy):
@@ -941,7 +946,7 @@ changes on the devices, the bytecode format neither.
   takes) still asked the other module for an export left out, and the package refused
   to start; now such a name of an import clause is left out too, and a default import
   (which cannot be) keeps the export it names.
-- **Measured** on the Teensy 4.0 (`temp/deadfn`, JS heap after start): 99 unused
+- **Measured** on the Teensy 4.0 (JS heap after start): 99 unused
   functions and a class of 20 methods 98,696 -> 65,344 bytes (the same bytecode as the
   source without them); `import { Mutex } from "stdlib/tasks"` 82,320 -> 67,016 bytes.
 - Tests: `tests/prune.test.js` (outline, what the build leaves out, the check of the
@@ -979,7 +984,7 @@ flash.
 - Measured on the Teensy 4.0 (same layout, the ITCM experiment of `doc/known-bugs.md` in
   place): `await f()` 3.50 -> 2.80 us, `await g()` 6.65 -> 5.10 us; `RegionHeap` gone from
   the profile. On the client board (ESP32-S3 without PSRAM, JS heap in a 248 KB region),
-  the same firmware without then with X (`temp/awaitbench-small`: 30 tasks instead of 100,
+  the same firmware without then with X (30 tasks instead of 100,
   which do not fit in the region): `await f()` 10.25 -> 7.20 us, `await g()` 19.70 ->
   13.80 us, hand-over between two tasks 192 -> 133 us (-30 % each); the RAM per waiting
   task is unchanged (the kept states are at most 2 KB in all).
@@ -1006,8 +1011,7 @@ nor where the import is written. Compiler only: nothing changes on the devices.
 - **Bytecode unchanged**: the outline is not written; the attributes were already
   serialized with the module (`bytecode/writer.c`, upstream). `BC_VERSION` not bumped.
   Checked by hashing, with the executable before and after the change, the bytecode
-  of three modules (one with `with` clauses) as compiled and as linked: identical
-  (`temp/bytes/bytecode-probe.js`).
+  of three modules (one with `with` clauses) as compiled and as linked: identical.
 - **In the tool**: `qjsx:compile` checks the attributes of every import (only `type:
   "bytes"`, else an error at the position of the module string) and marks the imports
   of bytes; `qjsx build` copies their files into the package (`bytes/<module name>`).
@@ -1192,7 +1196,7 @@ description of its block variable (4 bytes).
 
 - The bytecode format does not change: `BC_VERSION` not bumped. Same bytecode in debug
   and production.
-- Measured (`temp/deadcode/probe.js`): `const D = false; if (D) { ... }` 161 -> 56 bytes
+- Measured: `const D = false; if (D) { ... }` 161 -> 56 bytes
   (the module alone), `if (!1) { ... }` 151 -> 56, `if (0) { function helper() ... }`
   133 -> 59.
 - Tests: `tests/fold.test.js` 157 (each new fold compared with the same expression at run
@@ -1256,7 +1260,7 @@ stopped at the next breakpoint met, in another function.
   stop late.
 - **Cost, without debugger** (the same firmware runs in production): PC microbench,
   3 passes of each alternated, 4481.6 -> 4484.1 ms (+0.06 %, noise). Open Nextion 3.5
-  (ESP32-S3), one pass each (`temp/p8bench`): total 15 550 -> 15 521 ms; the slow paths
+  (ESP32-S3), one pass each: total 15 550 -> 15 521 ms; the slow paths
   concerned (getters, setters, spread calls, for...of) +1 to +2 %; `properties` +33 %
   and `closures` -28 %, which the added code cannot cost or save (141 ms over ~24 000
   operations): the place of the interpreter's code in the flash cache moved (firmware
@@ -1326,6 +1330,69 @@ by the hook's throw: the program ended only by that side effect.
 - Tests: `tests/proxy.test.js` 68 (`process.exit(4)` typed during a pause on an exception:
   the program ends, its catch does not run; it passed before AH too, by the side effect
   above), `debug` 47; Bellard's tests: 0 failure.
+
+## AI. Tables of variables read in place
+
+2026-12-10, agreed with the user (step 3 of the package executed in place, change S;
+option "both tables" of two, the other being the table of variables alone). With S the
+bytecode of a package stays in flash, but each function still copied into the JS heap its
+table of variables (`vardefs`, 12 bytes an entry) and its table of closure variables
+(`closure_var`, 8 bytes): measured on the ESP32-S3 without PSRAM, 35 % and 14 % of the
+48.4 KB that the 275 functions of `stdlib/ui` take, the rest
+being the header of each function (46 %) and its constants (5 %).
+
+- **Format** (bytecode with fixed atom indexes only, `JS_WRITE_OBJ_FIXED_ATOMS`): after
+  the count of locals, the two tables as they lie in memory (`bc_put_tables_in_place`,
+  `bytecode/writer.c`), each entry built from zero bytes (its padding is the same in
+  every package), at a multiple of `BC_TABLE_ALIGNMENT` (4) bytes from the start of the
+  bytecode (zero bytes before them; the header of such a bytecode is
+  `BC_FIXED_ATOMS_HEADER_SIZE`, 2 bytes, asserted in `JS_WriteObjectAtoms`). Their
+  atoms are the fixed indexes. The format without fixed indexes (the PC, the debugger's
+  LOAD_FUNCTION) does not change.
+- **Reader** (`bytecode/reader.c`): `bc_get_tables` skips the alignment and the tables;
+  with `JS_READ_OBJ_ROM_DATA` and the tables at an aligned address, `vardefs` and
+  `closure_var` point there and the block of the function is smaller by their size
+  (`JSFunctionBytecode.tables_in_place`); otherwise they are copied into the block.
+  Their names are checked (`bc_check_table_atoms`: names of the engine or of the package,
+  as `bc_idx_to_atom` checks the others). Nothing writes into these tables once read (the
+  interpreter, `core/closures.c` and the debugger only read them); freeing a function
+  frees their names, which are constant (no-op).
+- **Same layout on the PC and the devices**: the PC writes the image the device reads.
+  `JSClosureVar` and `JSBytecodeVarDef` get `JS_GCC_LAYOUT` (GCC on Windows lays bit
+  fields out as MSVC otherwise), `_Static_assert` of their sizes (8, 12) and of the
+  offsets of their plain fields (`quickjs-internal.h`), and `js_table_layout_is_expected()`
+  compares one entry of each, set field by field, with the bytes expected (the bit
+  fields): a bytecode with fixed atom indexes is refused by an engine that lays them out
+  otherwise (`JS_ReadObjectAtoms`).
+- `JS_ComputeMemoryUsage` no longer counts tables read in place (`core/gc.c`).
+- **Package** (`host/js`): each `bytecode/*.qbc` is 4-byte aligned in the archive, in
+  the full package and in the reduced one (`BYTECODE_ALIGNMENT` of `qjsx:packages`, `align`
+  of `writeZip`).
+- **`BC_VERSION` 0x46 -> 0x47**: every package must be built again and the firmwares
+  flashed again.
+- **Speed**: measured before writing it on the ESP32-S3 without PSRAM ("aqua") with a
+  throw-away probe that read in flash, where the tables would lie, what closures read of
+  them (`tools/bench/closure-bench`: a closure made in a loop, a captured `let` loop
+  variable, 600 different closures, callbacks of `map` / `filter`): no cost above the
+  noise of the placement of the code (a control reading in RAM moved by as much, both
+  ways: ±10-30 %).
+- **Measured** (2026-12-10, firmwares built with AI):
+  - JS heap on "aqua" (ESP32-S3 without PSRAM, measure option `QJSX_MEMORY_MAP`, after
+    `__gc()`): a program importing every name of `stdlib/ui` 175,512 -> 153,608 bytes
+    (−21.4 KB, the estimate was ≈ 22 KB); an empty program unchanged (64,936 bytes);
+  - JS heap on the Open Nextion (`tools/bench/uibench`, 77 components, read without a
+    GC): −15.6 KB (text 467,224 -> 451,272, press 463,120 -> 447,168 bytes);
+  - speed on the boards: `uibench` the same (text 28.6-29.0 -> 28.7-29.3 ms an image,
+    press 28.8 -> 29.0, scroll 96.4 -> 95.5; the reference of 2026-12-09, before the
+    changes of `stdlib/ui` of that evening); `closure-bench` on aqua inside the range
+    of three firmwares of before (loopLet, cold, callbacks), `hot` 1692-1976 ->
+    1217-1267 ms (placement or AI: not told apart); the thermostat demo on the Open
+    Nextion: no difference seen by the user;
+  - PC: Bellard's tests pass; microbench against the split engine of before AI +0.4 %
+    on the total (3 passes each, within the noise);
+  - debugger suites on aqua: debugger 78/78, proxy 68/68 (once a check of
+    `tests/proxy.test.js` was fixed: with 8 KB messages the cut of a long string falls
+    after an 'é', which the check refused), cdp 62/62.
 
 ## Limits and items not done
 
@@ -1418,7 +1485,7 @@ Measurements of 2026-11-10:
 | `quickjs.h`, `quickjs-internal.h`, `core/atoms.c`, `core/runtime.c`, `core/gc.c` (also), `core/rom-atoms.h` and `core/rom-atoms.c` (new, generated) | names in read-only memory, immortal reference count (P) |
 | `core/package-atoms.c` (new), `quickjs.h`, `quickjs-internal.h`, `core/atoms.c`, `bytecode/reader.c`, `bytecode/writer.c` (also) | names of a package, bytecode with fixed atom indexes read in place, `JSString` layout, `BC_VERSION` 0x46 (S) |
 | `compiler/fold.c` (new), `compiler/compiler.h`, `compiler/finalize.c`, `compiler/funcdef.c`, `compiler/resolve-vars.c`, `compiler/resolve-labels.c`, `compiler/debug-info.c`, `quickjs-debug.h` (also) | constant folding, constants of a module replaced by their value (R) |
-| `quickjs-internal.h`, `core/runtime.c` (also) | arenas of the allocator tuned for a small heap, arenas kept (Q); `quickjs.h`, `quickjs-internal.h`, `core/runtime.c`: measure of the block sizes (`QJSX_ALLOC_HISTOGRAM`) and map of the arenas (`QJSX_MEMORY_MAP`) |
+| `quickjs-internal.h`, `core/runtime.c` (also) | arenas of the allocator tuned for a small heap, arenas kept (Q); `quickjs.h`, `quickjs-internal.h`, `core/runtime.c`: measure of the block sizes (`QJSX_ALLOC_HISTOGRAM`) and map of the arenas (`QJSX_MEMORY_MAP`); `core/gc.c`, `core/interpreter.c`: functions called (`QJSX_MEMORY_MAP`) |
 | `core/runtime.c` (also) | `js_next_gc_threshold`, GC threshold capped by the memory limit (T) |
 | `quickjs.h`, `core/errors.c`, `quickjs-debug.h`, `core/debug.c` (also) | `JS_RequestInterrupt`, `JS_DebugSampleStack` (U) |
 | `quickjs-internal.h`, `builtins/promise.c`, `builtins/builtins.h`, `core/generators.c`, `core/core.h`, `core/gc.c`, `core/runtime.c`, `core/interpreter.c` (also) | the await kept in the state of an async function, `await f()` without promise (V) |
@@ -1434,3 +1501,4 @@ Measurements of 2026-11-10:
 | `quickjs-debug.h`, `core/debug.c` (also) | `JS_DebugStringPrefix`, the start of a string read in place (AF) |
 | `core/debug.c` (also) | the rethrow of a `finally` never reported again (AG) |
 | `core/debug.c` (also) | a hook may end the program at an exception pause (AH) |
+| `quickjs-internal.h`, `bytecode/writer.c`, `bytecode/reader.c`, `core/gc.c` (also) | tables of variables read in place, same layout on the PC and the devices, `BC_VERSION` 0x47 (AI) |

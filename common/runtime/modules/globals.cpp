@@ -600,6 +600,18 @@ void collectGarbage() {
     JS_RunGC(JS_GetRuntime(js::context()));
 }
 
+/**
+ * Measure (temporary, QJSX_MEMORY_MAP): prints one line per JS function
+ * read, whether it was called since (JS_DumpCalledFunctions), between two
+ * marker lines.
+ */
+void calledFunctions() {
+    printf("CALLED begin\n");
+    JS_DumpCalledFunctions(JS_GetRuntime(js::context()));
+    printf("CALLED end\n");
+    fflush(stdout);
+}
+
 #endif
 
 #ifdef QJSX_ALLOC_HISTOGRAM
@@ -692,6 +704,7 @@ JS_GLOBALS(runtime, globals) {
     // measure (temporary): the memory map of the board and of the JS heap
     JS_FUNCTION_AS(globals, memoryMap, "__memoryMap");
     JS_FUNCTION_AS(globals, collectGarbage, "__gc");
+    JS_FUNCTION_AS(globals, calledFunctions, "__calledFunctions");
 #endif
 
 #ifdef QJSX_ALLOC_HISTOGRAM

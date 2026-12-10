@@ -113,6 +113,11 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             sf = &s->frame;
             p = JS_VALUE_GET_OBJ(sf->cur_func);
             b = p->u.func.function_bytecode;
+#ifdef QJSX_MEMORY_MAP
+            /* qjsx: measure (temporary): a generator or an async function
+               starts here */
+            b->called = 1;
+#endif
             ctx = b->realm;
             var_refs = p->u.func.var_refs;
             local_buf = arg_buf = sf->arg_buf;
@@ -148,6 +153,10 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                          (JSValueConst *)argv, flags);
     }
     b = p->u.func.function_bytecode;
+#ifdef QJSX_MEMORY_MAP
+    /* qjsx: measure (temporary): the function was called */
+    b->called = 1;
+#endif
 
     if (unlikely(argc < b->arg_count || (flags & JS_CALL_FLAG_COPY_ARGV))) {
         arg_allocated_size = b->arg_count;

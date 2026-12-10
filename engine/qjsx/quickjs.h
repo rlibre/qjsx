@@ -774,6 +774,10 @@ uint32_t JS_GetAtomsFingerprint(void);
    size (arenas, blocks in use, blocks), the arenas kept aside and the bytes
    of the large blocks */
 void JS_DumpMallocMap(JSRuntime *rt);
+/* qjsx: measure (temporary): prints one line per function bytecode of the
+   runtime, "CALLED <0|1> <bytes of its block> <module> <name> <number>",
+   whether it was called since it was read */
+void JS_DumpCalledFunctions(JSRuntime *rt);
 #endif
 
 #ifdef QJSX_ALLOC_HISTOGRAM

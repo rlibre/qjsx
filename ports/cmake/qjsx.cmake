@@ -141,11 +141,13 @@ if(QJSX_NATIVE_PROFILER)
 endif()
 
 # measure (temporary, 2026-11-16): the memory map of the board, global
-# __memoryMap(title), and one pass of the GC, global __gc();
+# __memoryMap(title), one pass of the GC, global __gc(), and (2026-12-10) the
+# JS functions called or not since they were read, global __calledFunctions();
 # idf.py -DQJSX_MEMORY_MAP=ON (stays in the CMake cache)
 if(QJSX_MEMORY_MAP)
     list(APPEND QJSX_DEFINES "QJSX_MEMORY_MAP")
 endif()
+
 
 # as in premake5.lua (qjsx-engine-target); the engine is upstream code: its warnings
 # are not ours to fix. On Xtensa and ARM int32_t is a long (32 bits, like

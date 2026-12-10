@@ -142,12 +142,14 @@ evaluated = await session.evaluate("\"x\".repeat(9000) + \"y\"");
 equal(evaluated.value?.type, "string", "a string made by concatenation (a rope) is a string");
 check(evaluated.value?.value?.startsWith("xxxx") === true, "and its text is sent");
 // a string longer than a value carries (12000 bytes of UTF-8, made in one
-// piece by repeat()): its start, cut between two characters (the byte limit
-// falls inside an 'é'), and its length
+// piece by repeat()): its start, cut between two characters, and its length.
+// The byte limit depends on the size of the messages (10000 bytes: inside an
+// 'é'; 2048 on a board with 8 KB messages: after an 'é'), so the start may
+// end with an 'é' alone
 evaluated = await session.evaluate("\"éa\".repeat(4000)");
 equal(`${evaluated.value?.type}:${evaluated.value?.truncated}:${evaluated.value?.length}`, "string:true:8000",
     "a long string is sent cut, with its length");
-check(/^(éa)+$/.test(evaluated.value?.value ?? ""), "cut between two characters");
+check(/^(éa)*é?$/.test(evaluated.value?.value ?? ""), "cut between two characters");
 // the same for a rope, read in place by the device
 evaluated = await session.evaluate("\"x\".repeat(9000) + \"é\".repeat(2000)");
 equal(`${evaluated.value?.truncated}:${evaluated.value?.length}`, "true:11000", "a long rope is sent cut, with its length");

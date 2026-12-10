@@ -11,6 +11,10 @@ or a firmware to be flashed again; `Z` for fixes only.
 
 ### Added
 
+- `qjsx chip --port <port>`: which chip a board has and its MAC address, read through
+  the loader of the chip's ROM whatever the board runs, then the board restarted. The
+  MAC is known for the ESP32, ESP32-S3, ESP32-C6 and ESP32-P4.
+
 - `sys/crypto`: `crc32(data, value?)`, the CRC-32 of zip and PNG (as Node's
   `zlib.crc32()`), and `crc16ccitt(data, value?)`, the CRC-16/CCITT-FALSE; `value`, a
   previous result, goes on over more bytes. Computed in C, on every board.
@@ -73,6 +77,11 @@ or a firmware to be flashed again; `Z` for fixes only.
 
 ### Changed
 
+- The functions of a program take less JS heap on a board: the tables of their variables
+  are read where the package lies, in flash, instead of being copied into RAM (about half
+  of what each function takes; on an ESP32-S3 without PSRAM, 21.4 KB less for a program
+  that uses all of `stdlib/ui`, 175.5 KB -> 153.6 KB), with no slowdown measured. The bytecode format changes: build the packages again
+  and flash the firmwares again (a firmware of before refuses the new packages).
 - `qjsx.json` may hold comments (`//`, `/* */`) and trailing commas (JSONC, as
   `jsconfig.json`). In VS Code, `"files.associations": { "qjsx.json": "jsonc" }` in
   `.vscode/settings.json` keeps the editor from underlining them.

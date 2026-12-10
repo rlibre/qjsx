@@ -71,7 +71,7 @@ before working on its subject.
 - **Names of the built-in objects in read-only memory**: QJSX_ROM_ATOMS, generated rom-atoms (engine P).
 - **JS heap of a board without PSRAM**: one region of internal RAM, RegionHeap, small arenas (engine Q).
 - **Stack of the JS task**: JS_TASK_STACK in each ESP32 board_config.h.
-- **Package executed in place**: fixed atoms, names.bin, linkModules (engine S).
+- **Package executed in place**: fixed atoms, names.bin, linkModules (engine S); tables of variables in place (engine AI).
 - **Bytecode optimizer**: constant folding, module constants, dead code (engine R, AC).
 - **Temporal dead zone checks**: compiler/tdz.c (engine N).
 - **Property cache**: experiment REJECTED and removed.
@@ -136,8 +136,9 @@ where there is one). "free": the user allows flashing without asking (MAC checke
 | Wireless-Tag WT32-SC01 v3.2 (original ESP32) | esp32 `wt32-sc01` | `serial:COM29@921600` | a8:03:2a:74:ab:3c | free |
 | M5Stack Tab5 (ESP32-P4) | esp32 `m5stack-tab5` | `serial:COM30` | 30:ed:a0:e1:6b:28 | free |
 | Waveshare ESP32-P4 7" | esp32 `waveshare-p4-module-7a` | `serial:COM32` | 30:ed:a0:e1:90:2c | ask |
+| A client's ESP32-S3 board "aqua", no PSRAM (not in git) | esp32 `aqua`, excluded by `.git/info/exclude` | `serial:COM40@921600` | 10:20:ba:68:e6:ec | ask |
 | The client's ESP32-C6 board (not in git) | esp32, excluded by `.git/info/exclude` | `serial:COM8` | cc:8d:a2:f7:56:e0 | ask |
-| ITEAD Open Nextion 3.5" (ESP32-S3) | esp32 `open-nextion-35` | `serial:COM38@921600` (seen as COM39 since) | 10:51:db:73:20:d8 | ask |
+| ITEAD Open Nextion 3.5" (ESP32-S3) | esp32 `open-nextion-35` | `serial:COM38@921600` (seen as COM39, then COM43 on 2026-12-10) | 10:51:db:73:20:d8 | ask |
 | Olimex PICO2-XXL (RP2350) | rp2350 `olimex-pico2-xxl` | `serial:COM13` | | ask |
 | PJRC Teensy 4.0 (i.MX RT1062) | imxrt1062 `teensy40` | `serial:COM28` | | ask |
 | STM32MP157-DK2 (Linux) | the cross-built `qjsx` | `tcp:192.168.1.17:5555`, SSH as root by key | | — |

@@ -618,7 +618,7 @@ its details. Read the section of a subject before working on it.
   when the built-in objects change); predefined symbols stay in the heap. Empty context
   -22.5 KB on the PC. Measures of the JS heap: QuickJS 2026 has its own allocator with
   4 KB arenas per block size, 52 % empty on an empty context (-64 KB on the PC without
-  them): the next lever, not done. Old files: temp/rom-atoms-backup/.
+  them): the next lever, not done.
 
 ## JS heap of a board without PSRAM
 
@@ -680,8 +680,24 @@ its details. Read the section of a subject before working on it.
   - a package without `names.bin` is read the old way;
     the debugger's LOAD_FUNCTION too;
   - tests/link.test.js (25 checks);
-  - NOT done: step 3 (tables of variables in place), the fingerprint checked at the
-    upload, the RP2350.
+  - NOT done: the fingerprint checked at the upload, the RP2350.
+- Step 3, tables of variables read in place (user, 2026-12-10, engine change AI): of the
+  RAM of a function of a package (≈ 176 bytes each on the board, 48.4 KB for the 275
+  functions of `stdlib/ui`, 74 KB for the 400 of the thermostat demo), the table of
+  variables is 35 % and the table of closure variables 14 %. Options weighed: both
+  tables in flash (CHOSEN: same work, ≈ 11 KB more on the thermostat than the other),
+  the table of variables alone (the table of closure variables, read at every closure
+  made, kept in RAM). Measured first with a probe that read in flash what closures read:
+  no cost above the noise of the placement of the code. Kept in reserve if a slowdown
+  shows on a real program: copy into RAM the table of closure variables of the functions
+  whose closures are made often (a counter in the function, a copy past a threshold),
+  rather than a profile at build time (user's question, 2026-12-10). Also weighed and
+  left: lazy loading of the functions (only 18 % of the thermostat's function RAM is in
+  functions never called, measured with `__calledFunctions()`), a lighter header of the
+  function (≈ 6-8 KB on the thermostat, not done yet). Done and measured on 2026-12-10:
+  −21.4 KB of JS heap on aqua for all of `stdlib/ui` (175.5 -> 153.6 KB), −15.6 KB on
+  the Open Nextion's `uibench`, no slowdown seen on the boards (details: engine-changes.md
+  AI), so the reserve above is not used.
 
 ## Bytecode optimizer
 
@@ -889,8 +905,8 @@ its details. Read the section of a subject before working on it.
   when OP_await follows the call; the callee keeps its caller as `awaiter` and queues its
   job at the end; an object result still goes through a promise: thenables). Order of the
   resumptions identical to upstream: `tests/fixtures/awaitorder.js` compared with
-  `awaitorder.expected` (written by qjs-original). Async generators unchanged. Measured
-  (temp/awaitbench): Teensy depth 3 2175 -> 989 B, `await f()` 48.75 -> 16.75 us,
+  `awaitorder.expected` (written by qjs-original). Async generators unchanged. Measured:
+  Teensy depth 3 2175 -> 989 B, `await f()` 48.75 -> 16.75 us,
   hand-over 86.85 -> 37.10 us; PC `await f()` 0.60 -> 0.10 us. Next idea of the user:
   speed up the jsbind JS <-> C binding (analyzed 2026-11-17: TLS accesses cost on the
   Teensy, not done). 2026-12-04 (user: "corrige dans qjsx"): number conversions read
@@ -929,7 +945,7 @@ its details. Read the section of a subject before working on it.
   bytes of a Uint32Array of PCs (markers 0xFFFFFFF0 another task, 0xFFFFFFF1 an
   interrupt); `platform::nativeProfileStart/Stop` (platform.h);
   `ports/imxrt1062/main/native_profiler_imxrt1062.cpp` (GPT1, PC stacked on the JS
-  task's PSP when RETTOBASE). Names: `temp/awaitprofile/resolve.js` with the linker map
+  task's PSP when RETTOBASE). Names: a throw-away script with the linker map
   `build-teensy40/qjsx.map` (nothing read outside the project). FOUND with it: the ×167
   of the await on the Teensy was the 32 KB instruction cache of the flash (16.75 / 6.20 /
   3.50 us depending on the layout; `doc/known-bugs.md` "Speed of the Teensy 4.0"); an
@@ -946,7 +962,7 @@ its details. Read the section of a subject before working on it.
   engine with `CFLAGS="-DJS_ASYNC_STATE_CACHE=8 -DJS_MALLOC_ARENA_SIZE=1024
   -DJS_MALLOC_MAX_SMALL_SIZE=128 -DJS_MALLOC_ARENA_CACHE=4"` (delete the engine's obj
   folder before and after) and `QJSX_JS_HEAP_MB=64`. Client board (2026-11-17, same
-  firmware without / with X, `temp/awaitbench-small`): `await f()` 10.25 -> 7.20 us,
+  firmware without / with X): `await f()` 10.25 -> 7.20 us,
   `await g()` 19.70 -> 13.80 us, hand-over 192 -> 133 us. Its own program was replaced by
   the benchmarks (allowed, not restored).
 
@@ -1135,7 +1151,7 @@ its details. Read the section of a subject before working on it.
   nearest code; twin_dac.cpp, the DAC first in the pin's voltage, "dac 1.66 V" in the
   pins table, analog trace in the analyzer; twin board `boards/esp32-devkitc-wroom32.json`
   (values from memory); `common/device/strict_int.h` shared with device/spi; Debug suite
-  117 OK, tests/dac.test.js 45 checks; FLASHED on the WT32-SC01, demo `temp/dacdemo`
+  117 OK, tests/dac.test.js 45 checks; FLASHED on the WT32-SC01, a demo
   (GPIO25 1.00 V, GPIO26 ramp), output NOT measured yet):
   `new Dac(pin, { value = 0 })`, read-only `bits` (8 on ESP32 / S2, 12 on STM32H743),
   `fullScale` (volts, from the board description), `value` (last raw written);
@@ -1160,8 +1176,8 @@ its details. Read the section of a subject before working on it.
   project `tests/fixtures/twindac` has NO part any more (the user: the twin is not a
   place for test parts; its potentiometer and voltmeter removed), so "a part reads the
   DAC" and "the DAC wins over a part" are no longer tested. A new source of
-  `host/twin/ui/src` needs a premake run, else make does not rebuild the page. Demo
-  `temp/dacdemo`: sine 0.7-2.8 V at 2 Hz on GPIO25, ramp of 1 s on GPIO26 (twin only).
+  `host/twin/ui/src` needs a premake run, else make does not rebuild the page. Demo:
+  sine 0.7-2.8 V at 2 Hz on GPIO25, ramp of 1 s on GPIO26 (twin only).
 
 ## stdlib/display + sys/draw
 
@@ -1216,7 +1232,7 @@ its details. Read the section of a subject before working on it.
     0-3, kerning ignored, 1-8 bpp coverage blended over the band) + `draw::text`;
     tabular digits = OUR option (each digit centered in the widest digit's width);
     `sys/draw` gained `fontMetrics(font)`, `textWidth(font, text, flags)`, and `show(...,
-    fonts)`. Measured (temp/wttext, Inter 16 + 40 px, 10.6 + 4.7 KB in flash): whole
+    fonts)`. Measured (Inter 16 + 40 px, 10.6 + 4.7 KB in flash): whole
     screen with text 82 ms, a value listed in 4 ms, two areas shown in 44 ms, JS heap
     +0.9 KB. Firmware of the WT32-SC01 +14.0 KB against the one before the display work
     (was +4.6 KB with show() only: the rest is the font reader, the text and the bytes
@@ -1231,7 +1247,7 @@ its details. Read the section of a subject before working on it.
     radius, color)`, `fillRoundRect(x, y, w, h, radius, color)`, `roundRect(x, y, w, h,
     radius, thickness, color)` (same radius at the 4 corners, at most half the smaller
     side, outline inward). Commands kind 3 / 4 take 2 more items (angles in tenths of a
-    degree; radius and thickness). SPEED, measured on the WT32-SC01 with temp/wtgauge
+    degree; radius and thickness). SPEED, measured on the WT32-SC01
     (two gauges, 448 x 250): 4.3 -> 15.5 images/s, whole screen 248 -> 71 ms, by (the
     user's order) 1. an arc skips the hole of its ring, 2. square roots only on the one
     pixel wide edges, 3. the SPI hal makes the next band while the previous one goes out
@@ -1274,7 +1290,7 @@ its details. Read the section of a subject before working on it.
     source module handing the bytes in hex to qjsx:image), typings incl. `*.png`;
     tests/image.test.js 70 (fixtures made by Node: tests/fixtures/images/make-fixtures.mjs),
     fixture imageimport (sources / package / target), display.test.js 49 (step 6: an
-    image in the twin); flashed on the WT32-SC01, demo temp/wtimage (logo 96 x 96 =
+    image in the twin); flashed on the WT32-SC01, a demo (logo 96 x 96 =
     13.5 KB)):
     - icons = an icon FONT (Font Awesome Free...) converted by lv_font_conv, drawn
       with `text()` in any color (`--bpp 2` or 4); nothing in qjsx: EACH PROJECT
@@ -1294,8 +1310,6 @@ its details. Read the section of a subject before working on it.
       tool (inflate RFC 1951, chunks + CRC, the 5 row filters, grey / RGB / RGBA /
       palette, 8 and 16 bits; interlaced refused with a message); no dependency;
     - dithering ALWAYS at the conversion to RGB565 (user);
-  - trials in temp/: wtscreen (probe), spibench, wtdisplay, wtcanvas, wtdraw, wtshow, wttext,
-    wtgauge (+ wtgauge-twin), drawcheck (renderer on the PC, ASCII);
   - NEXT, to discuss with the user first: text and fonts ("pour les fontes, on
     discute"; each font its own module, data in flash if the engine can read it in
     place: to check), images, touch (`stdlib/touch`, after the screen), the twin,
@@ -1323,7 +1337,7 @@ its details. Read the section of a subject before working on it.
   manual. Font files (user, 2026-11-17): LVGL's binary font format, made WITHOUT
   compression by `lv_font_conv` 1.5.3 (MIT; an external tool run by hand, installed in
   `tools/fonts/` with the user's agreement, npm audit clean; never in qjsx nor in a
-  firmware); checked by `temp/fonts/inter/parse.js` on Inter 16 px (OFL; 191 glyphs,
+  firmware); checked by a throw-away parser on Inter 16 px (OFL; 191 glyphs,
   10.6 KB): bits most significant first, glyph offsets from the start of `glyf`, box
   x / y signed; the user wants proportional fonts, digits of one width as an option of
   OUR renderer (Inter's are not), BMFont (AngelCode) as the fallback format.
@@ -1397,7 +1411,7 @@ its details. Read the section of a subject before working on it.
 
 - `device/spi` (API agreed by the user 2026-11-17, IMPLEMENTED the same day for the ESP32
   and the twin, `doc/architecture.md` 5.4; Debug suite 116 OK, `tests/spi.test.js`, part
-  `spiecho` of twinparts, demo `temp/spidemo`; NOT tried on a board yet; same shape as
+  `spiecho` of twinparts, a demo; NOT tried on a board yet; same shape as
   device/i2c): `new Spi(port, { sclk, mosi?, miso?, maxTransfer = 4096 })`, port 2 or 3
   (SPI2 / SPI3 of the ESP32-S3 doc; the flash's SPI0 / SPI1 refused, EBUSY);
   `bus.device({ cs?, frequency = 1000000, mode = 0..3, bitOrder = "msb" | "lsb",
@@ -1477,8 +1491,8 @@ its details. Read the section of a subject before working on it.
   `close()`. Reads (user: not at full speed): the interrupt's falling edge starts them,
   then one read every 1000 / rate ms while a finger is down; polled without the pin.
   `swapXY` / `mirrorX` / `mirrorY` (user): how the touch panel is mounted, applied to the
-  controller's coordinates before the rotation. Demos temp/tab5touch, temp/wttouch, the
-  LVGL-like demo temp/tab5ui (Tab5) and temp/wt32ui (WT32 twin, BME280 + buttons). Twin
+  controller's coordinates before the rotation. Demos on both boards, an
+  LVGL-like demo (Tab5) and one with a BME280 and buttons (WT32 twin). Twin
   (user, 2026-11-18): parts `ft6336` (in boards/wt32-sc01.json, I2C 18/19, 0x38, INT 39)
   and `gt911` (a project's part, `range`, `points`), each over a screen part
   (`"screen"`), ONE finger (the mouse on the screen of the page; user: no multi-touch,
@@ -1500,7 +1514,7 @@ its details. Read the section of a subject before working on it.
   rotation; Tab5 firmware rebuilt and flashed) posts the area; the part reads only those
   pixels, 15 times a second at most (user feared the page's speed: whole image ~40 ms
   with the browser's Uint8Array.fromBase64, ~150 ms with atob). DSI, expander, radio not
-  played. Demo temp/tab5twin; tests/tab5.test.js (21 checks, fixture
+  played. A demo; tests/tab5.test.js (21 checks, fixture
   tests/fixtures/twintab5, in run-tests.sh). The same for the WT32-SC01 (user): its
   st7796 model no longer compares pixels nor marks tiles, it sends the areas written; any
   screen of the page shrinks to fit (smoothed when shrunk). Areas kept as a few
@@ -1569,7 +1583,7 @@ its details. Read the section of a subject before working on it.
     and in the twin; Windows: RTS first then DTR sent AGAIN even unchanged, because
     usbser.sys only tells the device the lines' state when DTR is set: without it a
     reset by RTS did nothing on the Waveshare P4's USB Serial/JTAG; with it the board
-    restarts, tried with `temp/signals/main.js` on COM32) and, asked by the user for his
+    restarts, tried on COM32) and, asked by the user for his
     boards, `serial.setBaudRate(baudRate)` on an open port everywhere (PC, ESP32 UARTs,
     twin; waits for what was written; EINVAL when refused; not tried on a UART of a
     board). tests/serial.test.js 30 checks, types 479;
@@ -1610,8 +1624,8 @@ its details. Read the section of a subject before working on it.
   the waiting tasks (4 at most, critical section; ESP-IDF spinlock) and notifies each by
   its task notification; a task registers while holding the lock; a notify with nobody
   waiting keeps NOTHING (rule: change the state under the lock, then notify). PC:
-  WakeAllConditionVariable / pthread_cond_broadcast. Cost measured on the P4
-  (temp/wsp4/sigbench): awaited I2C read 270 -> 267 us, awaited show() of 16 x 16
+  WakeAllConditionVariable / pthread_cond_broadcast. Cost measured on the P4:
+  awaited I2C read 270 -> 267 us, awaited show() of 16 x 16
   190 -> 258 us (NOT explained), 300 x 60 2.6 -> 2.1 ms, firmware +384 bytes. Debug suite
   133 OK; every firmware builds (5 ESP32 boards + the client's, RP2350, Teensy), only the
   Waveshare and WT32 ones were run. No suite test replays the sequence yet (TODO).
@@ -1630,13 +1644,13 @@ its details. Read the section of a subject before working on it.
 - Waveshare backlight at start (user, 2026-11-19): `board_screen.cpp` keeps the backlight
   at 0 from the power on and sets it to 255 as the LAST step of `startScreen()` (the
   panel no longer glows during its set-up); lighting it at the first `show()` in
-  `stdlib/display`: REFUSED by the user. The demo `temp/wsp4/ui` (installed in flash)
+  `stdlib/display`: REFUSED by the user. The Tab5's demo (installed in flash)
   draws its first page in the dark then fades the light in.
 
 ## stdlib/scroll
 
 - `stdlib/scroll` (design agreed by the user 2026-12-05, DONE the same day; tried on the
-  Open Nextion 3.5, demo `temp/onx35/settings`): `ScrollView(lcd, { x, y, width, height,
+  Open Nextion 3.5): `ScrollView(lcd, { x, y, width, height,
   contentWidth, contentHeight, draw(visible), grab, drag, release, tap, indicatorColor,
   momentum })`, generic (not a list box: the program draws its content in its own
   coordinates); the program passes the finger on (`view.handleTouch(touch)` -> false when

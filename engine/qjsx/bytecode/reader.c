@@ -427,6 +427,99 @@ static int BC_add_object_ref(BCReaderState *s, JSValueConst obj)
 }
 static JSValue JS_ReadObjectRec(BCReaderState *s);
 
+/* qjsx: the tables of variables of a function with fixed atom indexes, as
+   they lie in memory (bytecode/writer.c, bc_put_tables_in_place): skips the
+   alignment before them, returns where they start in the buffer and moves
+   past them; NULL after an error */
+static const uint8_t *bc_get_tables(BCReaderState *s, int local_count,
+                                    int closure_var_count)
+{
+    size_t position = s->ptr - s->buf_start;
+    size_t padding = (BC_TABLE_ALIGNMENT - position % BC_TABLE_ALIGNMENT) % BC_TABLE_ALIGNMENT;
+    size_t size;
+    const uint8_t *tables;
+
+    if (local_count < 0 || closure_var_count < 0) {
+        bc_read_error_end(s);
+        return NULL;
+    }
+    size = (size_t)local_count * sizeof(JSBytecodeVarDef) +
+        (size_t)closure_var_count * sizeof(JSClosureVar);
+    if ((size_t)(s->buf_end - s->ptr) < padding + size) {
+        bc_read_error_end(s);
+        return NULL;
+    }
+
+    tables = s->ptr + padding;
+    s->ptr = tables + size;
+    return tables;
+}
+
+/* qjsx: the names in tables read as they lie: names of the engine or of the
+   package, as bc_idx_to_atom() checks the others */
+static int bc_check_table_atoms(BCReaderState *s, JSFunctionBytecode *b,
+                                int local_count)
+{
+#if QJSX_ROM_ATOMS
+    JSAtom end = s->ctx->rt->const_atom_end;
+    int i;
+
+    for(i = 0; i < local_count; i++) {
+        if (b->vardefs[i].var_name >= end)
+            goto invalid;
+    }
+    for(i = 0; i < b->closure_var_count; i++) {
+        if (b->closure_var[i].var_name >= end)
+            goto invalid;
+    }
+    return 0;
+ invalid:
+    JS_ThrowSyntaxError(s->ctx, "invalid name index in a table of variables");
+    return s->error_state = -1;
+#else
+    return 0;
+#endif
+}
+
+/* qjsx: whether this engine lays out the two tables read in place as the
+   PC that wrote the package (GCC's bit fields, little-endian): one entry of
+   each, set field by field, against the bytes expected. The _Static_assert
+   of quickjs-internal.h check the sizes and the other fields. */
+static BOOL js_table_layout_is_expected(void)
+{
+    static const uint8_t expected_var_def[12] = {
+        0x44, 0x33, 0x22, 0x11,     /* var_name */
+        0xfe, 0xff, 0xff, 0xff,     /* scope_next -2 */
+        0x55, 0x00,                 /* is_const 1, is_captured 1, var_kind 5 */
+        0xb2, 0xa1,                 /* var_ref_idx */
+    };
+    static const uint8_t expected_closure_var[8] = {
+        0x0d, 0x0a,                 /* closure_type 5, is_lexical 1, var_kind 10 */
+        0x34, 0x12,                 /* var_idx */
+        0x88, 0x77, 0x66, 0x55,     /* var_name */
+    };
+    JSBytecodeVarDef vd;
+    JSClosureVar cv;
+
+    memset(&vd, 0, sizeof(vd));
+    vd.var_name = 0x11223344;
+    vd.scope_next = -2;
+    vd.is_const = 1;
+    vd.is_captured = 1;
+    vd.var_kind = 5;
+    vd.var_ref_idx = 0xa1b2;
+
+    memset(&cv, 0, sizeof(cv));
+    cv.closure_type = 5;
+    cv.is_lexical = 1;
+    cv.var_kind = 10;
+    cv.var_idx = 0x1234;
+    cv.var_name = 0x55667788;
+
+    return memcmp(&vd, expected_var_def, sizeof(vd)) == 0 &&
+        memcmp(&cv, expected_closure_var, sizeof(cv)) == 0;
+}
+
 static JSValue JS_ReadFunctionTag(BCReaderState *s)
 {
     JSContext *ctx = s->ctx;
@@ -438,7 +531,8 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
     int cpool_offset, byte_code_offset;
     int closure_var_offset, vardefs_offset;
     uint64_t function_size;
-    
+    const uint8_t *tables = NULL;   /* qjsx: the tables as they lie, or NULL */
+
     memset(&bc, 0, sizeof(bc));
 
     if (bc_get_u16(s, &v16))
@@ -485,6 +579,17 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
     if (bc_get_leb128_int(s, &local_count))
         goto fail;
 
+    /* qjsx: with fixed atom indexes, the tables as they lie in memory: used
+       where they are when the bytecode stays in place (a package in flash)
+       and they are aligned, else copied into the block below */
+    if (s->fixed_atoms && local_count + bc.closure_var_count != 0) {
+        tables = bc_get_tables(s, local_count, bc.closure_var_count);
+        if (!tables)
+            goto fail;
+        bc.tables_in_place = s->is_rom_data &&
+            ((uintptr_t)tables % BC_TABLE_ALIGNMENT) == 0;
+    }
+
     if (bc.has_debug) {
         function_size = sizeof(*b);
     } else {
@@ -493,9 +598,13 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
     cpool_offset = function_size;
     function_size += (uint64_t)bc.cpool_count * sizeof(*bc.cpool);
     vardefs_offset = function_size;
-    function_size += (uint64_t)local_count * sizeof(*bc.vardefs);
+    if (!bc.tables_in_place) {
+        function_size += (uint64_t)local_count * sizeof(*bc.vardefs);
+    }
     closure_var_offset = function_size;
-    function_size += (uint64_t)bc.closure_var_count * sizeof(*bc.closure_var);
+    if (!bc.tables_in_place) {
+        function_size += (uint64_t)bc.closure_var_count * sizeof(*bc.closure_var);
+    }
     byte_code_offset = function_size;
     if (!bc.read_only_bytecode) {
         function_size += bc.byte_code_len;
@@ -509,11 +618,31 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
         return JS_EXCEPTION;
 
     memcpy(b, &bc, offsetof(JSFunctionBytecode, debug));
-    if (local_count != 0) {
-        b->vardefs = (void *)((uint8_t*)b + vardefs_offset);
-    }
-    if (b->closure_var_count != 0) {
-        b->closure_var = (void *)((uint8_t*)b + closure_var_offset);
+    if (bc.tables_in_place) {
+        /* qjsx: where they lie */
+        vardefs_offset = 0;
+        closure_var_offset = local_count * sizeof(JSBytecodeVarDef);
+        if (local_count != 0) {
+            b->vardefs = (void *)(tables + vardefs_offset);
+        }
+        if (b->closure_var_count != 0) {
+            b->closure_var = (void *)(tables + closure_var_offset);
+        }
+    } else {
+        if (local_count != 0) {
+            b->vardefs = (void *)((uint8_t*)b + vardefs_offset);
+        }
+        if (b->closure_var_count != 0) {
+            b->closure_var = (void *)((uint8_t*)b + closure_var_offset);
+        }
+        /* qjsx: tables as they lie, not usable there: copied */
+        if (tables && local_count != 0) {
+            memcpy(b->vardefs, tables, local_count * sizeof(JSBytecodeVarDef));
+        }
+        if (tables && b->closure_var_count != 0) {
+            memcpy(b->closure_var, tables + local_count * sizeof(JSBytecodeVarDef),
+                   b->closure_var_count * sizeof(JSClosureVar));
+        }
     }
     if (b->cpool_count != 0) {
         b->cpool = (void *)((uint8_t*)b + cpool_offset);
@@ -533,7 +662,12 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
     bc_read_trace(s, "stack=%d bclen=%d locals=%d\n",
                   b->stack_size, b->byte_code_len, local_count);
 
-    if (local_count != 0) {
+    /* qjsx: tables as they lie: already there, their names checked */
+    if (tables) {
+        if (bc_check_table_atoms(s, b, local_count))
+            goto fail;
+    }
+    if (local_count != 0 && !tables) {
         bc_read_trace(s, "vars {\n");
         for(i = 0; i < local_count; i++) {
             JSBytecodeVarDef *vd = &b->vardefs[i];
@@ -558,7 +692,7 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
         }
         bc_read_trace(s, "}\n");
     }
-    if (b->closure_var_count != 0) {
+    if (b->closure_var_count != 0 && !tables) {
         bc_read_trace(s, "closure vars {\n");
         for(i = 0; i < b->closure_var_count; i++) {
             JSClosureVar *cv = &b->closure_var[i];
@@ -1128,6 +1262,12 @@ static int JS_ReadObjectAtoms(BCReaderState *s)
     if (v8 != (s->fixed_atoms ? BC_VERSION_FIXED_ATOMS : BC_VERSION)) {
         JS_ThrowSyntaxError(s->ctx, "invalid version (%d expected=%d)",
                             v8, s->fixed_atoms ? BC_VERSION_FIXED_ATOMS : BC_VERSION);
+        return -1;
+    }
+    /* qjsx: its tables of variables are read as they lie: this engine must
+       lay them out as the PC that wrote them */
+    if (s->fixed_atoms && !js_table_layout_is_expected()) {
+        JS_ThrowSyntaxError(s->ctx, "this engine lays out the tables of variables differently from the package");
         return -1;
     }
     if (bc_get_leb128(s, &s->idx_to_atom_count))

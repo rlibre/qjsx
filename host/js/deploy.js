@@ -15,7 +15,7 @@ import { sha256 } from "sys/crypto";
 import { readZip, writeZip } from "qjsx:zip";
 import { KIND, KEY, UPLOAD_CHUNK } from "qjsx:protocol";
 import { BYTES_PREFIX, BYTES_ALIGNMENT } from "qjsx:bytes";
-import { NAMES_ENTRY, NAMES_ALIGNMENT, packageManifest } from "qjsx:packages";
+import { NAMES_ENTRY, NAMES_ALIGNMENT, BYTECODE_ALIGNMENT, packageManifest } from "qjsx:packages";
 import { encodeText } from "qjsx:util";
 
 /**
@@ -46,9 +46,10 @@ export function reducePackage(packageBytes) {
     const kept = [{ name: "manifest.json", data: encodeText(manifestText) }];
 
     for (const [name, data] of entries) {
-        // the bytecode of the modules
+        // the bytecode of the modules, aligned as in the full package (the
+        // engine reads the tables of variables where the package lies)
         if (name.startsWith("bytecode/")) {
-            kept.push({ name, data });
+            kept.push({ name, data, align: BYTECODE_ALIGNMENT });
         }
 
         // the names the bytecode is linked to, aligned as in the full

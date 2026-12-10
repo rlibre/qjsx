@@ -232,7 +232,7 @@ written as a float. PC only. Test written first and seen failing:
 ### An exception reported twice through a 'finally' that caught another one
 
 Found by the review of the debugger (`working_on.md`, point 15). Reproduced first with a
-probe on the engine's hook (`temp/p8bench/p15probe.js`): `try { thrower(); } finally {
+probe on the engine's hook: `try { thrower(); } finally {
 try { JSON.parse("{"); } catch (e) {} }` reported "boom", the JSON error, then "boom"
 again (the one remembered value replaced by the inner exception, then forgotten by its
 catch). With "pause on all exceptions", VS Code stopped twice on the same exception.
@@ -624,7 +624,7 @@ status, then the finger still held, then stops.
 ### Defects of `stdlib/display` found while writing its typing
 
 Found by the agent that wrote `display.d.ts` (it only reported them); fixed and checked on
-the twin of the WT32-SC01 (temp/displayfix) and by `tests/display.test.js` (42/42).
+the twin of the WT32-SC01 and by `tests/display.test.js` (42/42).
 - A `show()` whose native part threw left the display "sending" for good: every later
   `show()` resolved false. It also threw instead of rejecting (rule 2 of the errors of the
   JS API), as did a `show()` after `close()`. `show()` now never throws: a failure rejects
@@ -734,12 +734,12 @@ tested afterwards with the rest of the day's work.
   `xEventGroupSetBitsFromISR`) is deferred to the timer task. Our USB callback released a
   pico_sync semaphore from the USB interrupt at each received block; the SDK's stdio also
   uses pico_sync. The exact place where the timer task blocks was not found; the path is
-  the port's. REPRODUCED outside qjsx (`temp/freertos-repro/`, about 200 lines: ISR
+  the port's. REPRODUCED outside qjsx (about 200 lines: ISR
   `sem_release` + task `sem_acquire_timeout_ms` + `stdio_get_until` on core 0, `printf`
   on core 1, `flash_safe_execute` in a loop, host sending): hangs in 2-3 s with the
   interop; no hang without the flash loop, without host traffic, or with the interop off
-  and task notifications. Draft issue for FreeRTOS-Kernel-Community-Supported-Ports:
-  `temp/freertos-port-issue.md` (not posted).
+  and task notifications. An issue for FreeRTOS-Kernel-Community-Supported-Ports was
+  drafted, not posted.
 - **Fix.** `ports/rp2350/main/board_rp2350.cpp`: the USB callback wakes the reader by a
   FreeRTOS task notification (`vTaskNotifyGiveFromISR`, `ulTaskNotifyTake` with the same
   20 ms); `FreeRTOSConfig.h`: `configSUPPORT_PICO_SYNC_INTEROP` 0 (the SDK's mutexes wait
@@ -1066,8 +1066,8 @@ and `bench.js` (outside this repository).
 
 ### Drawing on a display from JS, on the ESP32 (WT32-SC01, 2026-11-17)
 
-Measured while designing `stdlib/display` (architecture.md 5.4); the program for each is
-in `temp/` (wtscreen, spibench, wtdisplay, wtcanvas, wtdraw, wtshow, wtgauge).
+Measured while designing `stdlib/display` (architecture.md 5.4), with
+throw-away programs.
 - A call from JS to native code costs about 0.25 ms (JS heap in PSRAM): drawing at once,
   with one SPI call per primitive, gave 2.7 ms a pixel and 1 s for a line across the screen.
 - `transactionSync` of one segment of 2 bytes 1.3 ms, each segment 0.35 ms more; an array
@@ -1094,8 +1094,8 @@ in `temp/` (wtscreen, spibench, wtdisplay, wtcanvas, wtdraw, wtshow, wtgauge).
 
 ### JS region against the shared heap, measured again with the flash in QIO
 
-- **Measure.** `temp/allocfull` and `temp/allocbench` on the client board (ESP32-S3 without
-  PSRAM), flash in QIO, logs `temp/alloc*-qio.log`; times region / shared heap: compute
+- **Measure.** Two throw-away benchmarks (every kind of allocation; allocation speed) on
+  the client board (ESP32-S3 without PSRAM), flash in QIO; times region / shared heap: compute
   1263 = 1263 ms, arrays equal, closures 553 / 546 ms (the +85 % measured in DIO is gone:
   it was the flash), JSON +8 %, properties +24 %, objects +24 % (in DIO the region was 9 %
   faster: noise of the code placement), string building +64 % (the same in DIO and QIO):
@@ -1107,7 +1107,8 @@ in `temp/` (wtscreen, spibench, wtdisplay, wtcanvas, wtdraw, wtshow, wtgauge).
 
 ### Speed of the client board after the package executed in place
 
-- **Measure.** `temp/allocbench` on the client board, firmware with the package executed in
+- **Measure.** A throw-away allocation benchmark on the client board, firmware with the
+  package executed in
   place (engine change S) against the firmware just before: identical to the millisecond
   (compute loop, arrays, strings, small objects), except the creation of functions in a
   loop, twice slower (532 -> 1146 ms for 20,000). The benchmark's package was in RAM, so
@@ -1123,8 +1124,8 @@ in `temp/` (wtscreen, spibench, wtdisplay, wtcanvas, wtdraw, wtshow, wtgauge).
 
 ### Memory map of the client board
 
-- **Measure option** `-DQJSX_MEMORY_MAP=ON` (global `__memoryMap(title)`), raw output in
-  `temp/histo/map-clean.txt`. Static RAM of the firmware: 72.6 KB (code in RAM 43.5 KB,
+- **Measure option** `-DQJSX_MEMORY_MAP=ON` (global `__memoryMap(title)`). Static RAM of
+  the firmware: 72.6 KB (code in RAM 43.5 KB,
   `.data` 16.5 KB, `.bss` 12.6 KB).
 - **Three pockets of RAM found**: (1) the JS task's stack of 48 KB, 41.3 KB never used
   (the board's stack is 32 KB since, which gave 16 KB more to the JS region); (2) a 32 KB
@@ -1141,8 +1142,7 @@ in `temp/` (wtscreen, spibench, wtdisplay, wtcanvas, wtdraw, wtshow, wtgauge).
 
 ### Trial projects of the twin page
 
-- `temp/scopedemo` (`qjsx agent -p temp/scopedemo`): the analyzer; `temp/pwmdemo`: four PWM
-  outputs and a turning RGB LED, deployed on the agent of `temp/togglestress`;
-  `temp/togglestress`: an endless `toggle()` loop: the page does not saturate, but
+- Throw-away demos: the analyzer; four PWM outputs and a turning RGB LED; an endless
+  `toggle()` loop: the page does not saturate, but
   `twin.state` is sent at each turn, 127 KB/s (TODO.md); `tests/fixtures/twinparts`: the
   parts.

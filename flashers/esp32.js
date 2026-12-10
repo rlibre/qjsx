@@ -28,7 +28,14 @@
 //     baudRate   the speed of the transfer (default 921600; 115200: no change)
 //     log        log(text): what it does, a line at a time
 //
-// What it does, in order:
+//   import { chipInfo } from ".../flashers/esp32.js";
+//   const { chip, mac } = await chipInfo({ port, log });
+//     chip       its name ("ESP32-S3")
+//     mac        its base MAC ("10:20:ba:68:e6:ec") read in its eFuses, null
+//                for a chip whose eFuse registers this file does not know
+//   (for "qjsx chip": the chip is put in its loader, read, then restarted)
+//
+// What flash() does, in order:
 //   1. puts the chip in download mode with the DTR and RTS lines of the port
 //      and synchronizes with the loader (a board behind a USB-serial bridge,
 //      then the USB Serial/JTAG of the chip, tried in turn);
@@ -62,6 +69,12 @@
 //   - the header of an image (0xE9, the chip id in its extended header):
 //     https://docs.espressif.com/projects/esptool/en/latest/esp32/advanced-topics/firmware-image-format.html
 //   - MD5: RFC 1321.
+//   - the addresses of the eFuse registers that hold the MAC (MAC_EFUSE
+//     below): written from memory by Claude, with the register names of the
+//     chips' Technical Reference Manuals, and checked against esptool's
+//     "read-mac" on an original ESP32, an ESP32-S3, an ESP32-C6 and an
+//     ESP32-P4 board (2026-12-10; on the C6, esptool's "BASE MAC": it also
+//     prints an 8-byte form with ff:fe in the middle, for IEEE 802.15.4).
 //
 // WHAT THE DOCUMENTATION DOES NOT SAY, settled by trials on boards (see
 // doc/architecture.md, "Flashing from the tool"; tried 2026-11-19 on an
@@ -93,6 +106,7 @@ const HEADER_SIZE = 8;
 const FLASH_BEGIN = 0x02;
 const FLASH_DATA = 0x03;
 const SYNC = 0x08;
+const READ_REG = 0x0a;
 const SPI_SET_PARAMS = 0x0b;
 const SPI_ATTACH = 0x0d;
 const CHANGE_BAUDRATE = 0x0f;
@@ -149,6 +163,28 @@ const IMAGE_MAGIC = 0xe9;
 const IMAGE_CHIP_ID_OFFSET = 12;
 const IMAGE_HEADERS_SIZE = 24;
 const ESP32_CHIP_ID = 0;
+
+// The names of the chips, by the id GET_SECURITY_INFO gives (the original
+// ESP32 does not tell its id).
+const CHIP_NAMES = {
+    2: "ESP32-S2",
+    5: "ESP32-C3",
+    9: "ESP32-S3",
+    12: "ESP32-C2",
+    13: "ESP32-C6",
+    16: "ESP32-H2",
+    18: "ESP32-P4",
+};
+
+// Where a chip keeps its base MAC, by chip id (ESP32_CHIP_ID for the original
+// ESP32): two eFuse registers, the low 32 bits of the MAC, then its high 16
+// bits in the low half of the second (see the top of the file).
+const MAC_EFUSE = {
+    [ESP32_CHIP_ID]: [0x3ff5a004, 0x3ff5a008],   // ESP32: EFUSE_BLK0_RDATA1 / RDATA2
+    9: [0x60007044, 0x60007048],                 // ESP32-S3: EFUSE_RD_MAC_SPI_SYS_0 / _1
+    13: [0x600b0844, 0x600b0848],                // ESP32-C6: EFUSE_RD_MAC_SYS_0 / _1
+    18: [0x5012d044, 0x5012d048],                // ESP32-P4: EFUSE_RD_MAC_SYS_0 / _1
+};
 
 // ### what is not in the documentation (trials) ##############################
 
@@ -591,6 +627,14 @@ class RomLoader {
     }
 
     /**
+     * The 32-bit value of the register of the chip at 'address'.
+     */
+    async readRegister(address) {
+        const answer = await this.#command(`reading ${hex(address)}`, READ_REG, wordsToBytes([address]));
+        return answer.value;
+    }
+
+    /**
      * Attaches the flash on its default pins, and tells its size when known.
      */
     async attachFlash(flashSize) {
@@ -748,4 +792,52 @@ export async function flash({ port, firmware, baudRate = DEFAULT_BAUD_RATE, log 
     // 5. run it
     await loader.run();
     log("chip restarted");
+}
+
+/**
+ * A MAC address as text, "10:20:ba:68:e6:ec", from the two eFuse registers
+ * that hold it: 'low' its last 4 bytes, 'high' its first 2 in its low half.
+ */
+function macText(low, high) {
+    const bytes = [(high >>> 8) & 0xff, high & 0xff, low >>> 24, (low >>> 16) & 0xff, (low >>> 8) & 0xff, low & 0xff];
+    const digits = [];
+
+    for (const byte of bytes) {
+        digits.push(byte.toString(16).padStart(2, "0"));
+    }
+
+    return digits.join(":");
+}
+
+/**
+ * What the chip behind 'port' is: { chip, mac } (see the top of the file).
+ * The chip is put in its loader, read, then restarted to run its firmware.
+ * Throws an Error that says what failed.
+ */
+export async function chipInfo({ port, log = () => {} }) {
+    // 1. into the loader
+    const loader = new RomLoader(port);
+    const way = await loader.enter();
+    log(`chip in download mode (${way})`);
+
+    // 2. which chip: the original ESP32 does not tell
+    const chipId = await loader.chipId();
+    let chip = "ESP32";
+    if (chipId !== null) {
+        chip = CHIP_NAMES[chipId] ?? `chip id ${chipId}`;
+    }
+
+    // 3. its MAC, from its eFuses, when the registers are known
+    const registers = MAC_EFUSE[chipId ?? ESP32_CHIP_ID];
+    let mac = null;
+    if (registers !== undefined) {
+        const low = await loader.readRegister(registers[0]);
+        const high = await loader.readRegister(registers[1]);
+        mac = macText(low, high);
+    }
+
+    // 4. restarted, to run its firmware again
+    await loader.run();
+    log("chip restarted");
+    return { chip, mac };
 }

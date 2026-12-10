@@ -707,7 +707,11 @@ typedef enum {
     JS_CLOSURE_MODULE_IMPORT, /* definition of a module import (eval code only) */ 
 } JSClosureTypeEnum;
 
-typedef struct JSClosureVar {
+/* qjsx: JSClosureVar and JSBytecodeVarDef are read in place from a package
+   (JS_READ_OBJ_FIXED_ATOMS, bytecode/reader.c): the PC that writes it and
+   the device that reads it must lay them out the same (JS_GCC_LAYOUT, the
+   checks after JSBytecodeVarDef, js_check_table_layout()) */
+typedef struct JS_GCC_LAYOUT JSClosureVar {
     JSClosureTypeEnum closure_type : 3;
     uint8_t is_lexical : 1; /* lexical variable */
     uint8_t is_const : 1; /* const variable (is_lexical = 1 if is_const = 1 */
@@ -737,7 +741,7 @@ typedef enum {
     JS_VAR_GLOBAL_FUNCTION_DECL, /* global function definition, only in JSVarDef */
 } JSVarKindEnum;
 
-typedef struct JSBytecodeVarDef {
+typedef struct JS_GCC_LAYOUT JSBytecodeVarDef {
     JSAtom var_name;
     /* index into JSFunctionBytecode.vars of the next variable in the same or
        enclosing lexical scope
@@ -754,6 +758,15 @@ typedef struct JSBytecodeVarDef {
        more modifications in the code. */
     uint16_t var_ref_idx;
 } JSBytecodeVarDef;
+
+/* qjsx: the layout of the two tables read in place, the same on every
+   target (the bit fields are checked at run time: js_check_table_layout) */
+_Static_assert(sizeof(JSClosureVar) == 8, "JSClosureVar is 8 bytes");
+_Static_assert(offsetof(JSClosureVar, var_idx) == 2, "JSClosureVar.var_idx at 2");
+_Static_assert(offsetof(JSClosureVar, var_name) == 4, "JSClosureVar.var_name at 4");
+_Static_assert(sizeof(JSBytecodeVarDef) == 12, "JSBytecodeVarDef is 12 bytes");
+_Static_assert(offsetof(JSBytecodeVarDef, scope_next) == 4, "JSBytecodeVarDef.scope_next at 4");
+_Static_assert(offsetof(JSBytecodeVarDef, var_ref_idx) == 10, "JSBytecodeVarDef.var_ref_idx at 10");
 
 /* for the encoding of the pc2line table */
 #define PC2LINE_BASE     (-1)
@@ -784,6 +797,14 @@ typedef struct JSFunctionBytecode {
     uint8_t has_debug : 1;
     uint8_t read_only_bytecode : 1;
     uint8_t is_direct_or_indirect_eval : 1; /* used by JS_GetScriptOrModuleName() */
+    /* qjsx: 'vardefs' and 'closure_var' point into the package (read in
+       place, never freed, not counted in the block of the function) */
+    uint8_t tables_in_place : 1;
+#ifdef QJSX_MEMORY_MAP
+    /* qjsx: measure (temporary): set by JS_CallInternal at the first call of
+       the function (JS_DumpCalledFunctions) */
+    uint8_t called : 1;
+#endif
     /* XXX: 10 bits available */
     uint8_t *byte_code_buf; /* (self pointer) */
     int byte_code_len;
@@ -1494,10 +1515,17 @@ typedef enum BCTagEnum {
 
 /* qjsx: own value (QuickJS 2026-06-04 uses 5): the format differs
    (filename always written, function_number), so a bytecode of one is
-   refused by the other instead of being misread. */
-#define BC_VERSION 0x46
+   refused by the other instead of being misread. 0x47: with fixed atom
+   indexes, the tables of variables are written as they lie in memory. */
+#define BC_VERSION 0x47
 /* qjsx: first byte of a bytecode written with JS_WRITE_OBJ_FIXED_ATOMS */
 #define BC_VERSION_FIXED_ATOMS (BC_VERSION | 0x80)
+/* qjsx: bytes before the body of a bytecode with fixed atom indexes: its
+   first byte and its count of atoms (0, one byte) */
+#define BC_FIXED_ATOMS_HEADER_SIZE 2
+/* qjsx: there, the tables of variables of a function start at a multiple of
+   this many bytes from the start of the bytecode (read in place) */
+#define BC_TABLE_ALIGNMENT 4
 
 #define JS_NEW_CTOR_NO_GLOBAL   (1 << 0) /* don't create a global binding */
 #define JS_NEW_CTOR_PROTO_CLASS (1 << 1) /* the prototype class is 'class_id' instead of JS_CLASS_OBJECT */

@@ -755,7 +755,8 @@ static void compute_bytecode_size(JSFunctionBytecode *b, JSMemoryUsage_helper *h
 
     memory_used_count = 0;
     js_func_size = offsetof(JSFunctionBytecode, debug);
-    if (b->vardefs) {
+    /* qjsx: tables read in place are not in the block of the function */
+    if (b->vardefs && !b->tables_in_place) {
         js_func_size += (b->arg_count + b->var_count) * sizeof(*b->vardefs);
     }
     if (b->cpool) {
@@ -765,7 +766,7 @@ static void compute_bytecode_size(JSFunctionBytecode *b, JSMemoryUsage_helper *h
             compute_value_size(val, hp);
         }
     }
-    if (b->closure_var) {
+    if (b->closure_var && !b->tables_in_place) {
         js_func_size += b->closure_var_count * sizeof(*b->closure_var);
     }
     if (!b->read_only_bytecode && b->byte_code_buf) {
@@ -1225,6 +1226,29 @@ void JS_DumpMemoryUsage(FILE *fp, const JSMemoryUsage *s, JSRuntime *rt)
                 "binary objects", s->binary_object_count, s->binary_object_size);
     }
 }
+
+#ifdef QJSX_MEMORY_MAP
+/* qjsx: measure (temporary), see quickjs.h */
+void JS_DumpCalledFunctions(JSRuntime *rt)
+{
+    struct list_head *el;
+    char module[ATOM_GET_STR_BUF_SIZE];
+    char name[ATOM_GET_STR_BUF_SIZE];
+
+    list_for_each(el, &rt->gc_obj_list) {
+        JSGCObjectHeader *gp = list_entry(el, JSGCObjectHeader, link);
+        JSFunctionBytecode *b;
+        if (js_rc(gp)->gc_obj_type != JS_GC_OBJ_TYPE_FUNCTION_BYTECODE)
+            continue;
+        b = (JSFunctionBytecode *)gp;
+        printf("CALLED %d %u %s %s %d\n", b->called,
+               (unsigned)js_malloc_usable_size_rt(rt, b),
+               JS_AtomGetStrRT(rt, module, sizeof(module), b->filename),
+               JS_AtomGetStrRT(rt, name, sizeof(name), b->func_name),
+               b->function_number);
+    }
+}
+#endif
 
 void free_bytecode_atoms(JSRuntime *rt,
                                 const uint8_t *bc_buf, int bc_len,

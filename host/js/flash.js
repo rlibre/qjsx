@@ -13,6 +13,7 @@
 //   - flashers/<family>.js: how a family of chips is written (esp32.js: the
 //     serial loader of the ROM of the ESP32s). A module that exports
 //       async flash({ port, firmware, baudRate, log })
+//     (and, for "qjsx chip", async chipInfo({ port, log }) -> { chip, mac })
 //     and imports nothing: it gets the open port and the files;
 //   - firmware/<board>/: the files of the firmware of a board and
 //     firmware.json, which says how to write them:
@@ -23,8 +24,9 @@
 // (ports/esp32/build-<board>): its flasher_args.json, which every build
 // writes, gives the same facts.
 //
-//   import { flashFirmware, firmwareFolderOf } from "qjsx:flash";
+//   import { flashFirmware, firmwareFolderOf, readChip } from "qjsx:flash";
 //   await flashFirmware({ port: "COM32", folder, baudRate, log });
+//   const { chip, mac } = await readChip({ port: "COM32", log });
 import * as fs from "sys/fs";
 import { join } from "stdlib/path";
 import { Serial } from "device/serial";
@@ -173,19 +175,20 @@ export function readFirmware(folder) {
 
 /**
  * Loads the flasher 'name' (flashers/<name>.js next to the executable).
- * Throws when it is missing or exports no flash().
+ * Throws when it is missing or does not export the function 'entry'
+ * ("flash", "chipInfo").
  */
-async function loadFlasher(name) {
+async function loadFlasher(name, entry) {
     // its file, next to the executable
     const path = join(executableFolder(), FLASHERS_FOLDER, `${name}.js`);
     if (!fs.existsSync(path)) {
         throw new Error(`no flasher '${name}' (${path} is missing)`);
     }
 
-    // the module, which must export flash()
+    // the module, which must export the function asked for
     const flasher = await import(path);
-    if (typeof flasher.flash !== "function") {
-        throw new Error(`${path}: a flasher exports a function flash()`);
+    if (typeof flasher[entry] !== "function") {
+        throw new Error(`${path}: a flasher exports a function ${entry}()`);
     }
 
     return flasher;
@@ -217,7 +220,7 @@ async function closePort(port) {
 export async function flashFirmware({ port, folder, baudRate, log }) {
     // the firmware and its flasher
     const firmware = readFirmware(folder);
-    const flasher = await loadFlasher(firmware.flasher);
+    const flasher = await loadFlasher(firmware.flasher, "flash");
     let total = 0;
 
     for (const file of firmware.files) {
@@ -230,6 +233,25 @@ export async function flashFirmware({ port, folder, baudRate, log }) {
     const serial = new Serial(port, { baudRate: OPEN_BAUD_RATE });
     try {
         await flasher.flash({ port: serial, firmware, baudRate, log });
+    } finally {
+        await closePort(serial);
+    }
+}
+
+/**
+ * What the chip behind the serial port 'port' (its name: "COM32") is:
+ * { chip, mac }, read by the flasher of the ESP32 family (the only family
+ * for now) through the loader of its ROM; the chip is restarted after.
+ * 'log(text)' gets what happens. Throws when it fails.
+ */
+export async function readChip({ port, log }) {
+    // the flasher
+    const flasher = await loadFlasher(IDF_FLASHER, "chipInfo");
+
+    // the port, given to the flasher; closed whatever happens
+    const serial = new Serial(port, { baudRate: OPEN_BAUD_RATE });
+    try {
+        return await flasher.chipInfo({ port: serial, log });
     } finally {
         await closePort(serial);
     }

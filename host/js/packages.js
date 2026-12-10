@@ -25,6 +25,12 @@ const SHORT_ID_LENGTH = 12;
 export const NAMES_ENTRY = "names.bin";
 export const NAMES_ALIGNMENT = 8;
 
+// Alignment of the bytecode of a module in the archive: the engine reads the
+// tables of variables of its functions where the package lies, at a multiple
+// of 4 bytes from the start of the bytecode (BC_TABLE_ALIGNMENT of the
+// engine); 4 bytes in the archive keep them there.
+export const BYTECODE_ALIGNMENT = 4;
+
 // #############################################################################
 
 /**

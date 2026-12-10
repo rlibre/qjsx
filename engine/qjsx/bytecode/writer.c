@@ -426,6 +426,63 @@ static int JS_WriteBigInt(BCWriterState *s, JSValueConst obj)
 }
 static int JS_WriteObjectRec(BCWriterState *s, JSValueConst obj);
 
+/* qjsx: zero bytes up to the next multiple of BC_TABLE_ALIGNMENT from the
+   start of the bytecode (its header, BC_FIXED_ATOMS_HEADER_SIZE bytes, is
+   put before the body at the end: JS_WriteObjectAtoms) */
+static void bc_put_table_alignment(BCWriterState *s)
+{
+    size_t position = s->dbuf.size + BC_FIXED_ATOMS_HEADER_SIZE;
+
+    while (position % BC_TABLE_ALIGNMENT != 0) {
+        bc_put_u8(s, 0);
+        position++;
+    }
+}
+
+/* qjsx: with fixed atom indexes, the tables of variables of 'b' as they lie
+   in memory (JSBytecodeVarDef, then JSClosureVar, their atoms being the
+   indexes the device uses), aligned, for the device to read them in place.
+   Each entry is built from zero bytes, so that its padding is the same in
+   every package. */
+static void bc_put_tables_in_place(BCWriterState *s, JSFunctionBytecode *b,
+                                   int local_count)
+{
+    int i;
+
+    bc_put_leb128(s, local_count);
+    if (local_count + b->closure_var_count == 0)
+        return;
+    bc_put_table_alignment(s);
+
+    for(i = 0; i < local_count; i++) {
+        const JSBytecodeVarDef *from = &b->vardefs[i];
+        JSBytecodeVarDef vd;
+        memset(&vd, 0, sizeof(vd));
+        vd.var_name = from->var_name;
+        vd.scope_next = from->scope_next;
+        vd.is_const = from->is_const;
+        vd.is_lexical = from->is_lexical;
+        vd.is_captured = from->is_captured;
+        vd.has_scope = from->has_scope;
+        vd.var_kind = from->var_kind;
+        vd.var_ref_idx = from->var_ref_idx;
+        dbuf_put(&s->dbuf, (const uint8_t *)&vd, sizeof(vd));
+    }
+
+    for(i = 0; i < b->closure_var_count; i++) {
+        const JSClosureVar *from = &b->closure_var[i];
+        JSClosureVar cv;
+        memset(&cv, 0, sizeof(cv));
+        cv.closure_type = from->closure_type;
+        cv.is_lexical = from->is_lexical;
+        cv.is_const = from->is_const;
+        cv.var_kind = from->var_kind;
+        cv.var_idx = from->var_idx;
+        cv.var_name = from->var_name;
+        dbuf_put(&s->dbuf, (const uint8_t *)&cv, sizeof(cv));
+    }
+}
+
 static int JS_WriteFunctionTag(BCWriterState *s, JSValueConst obj)
 {
     JSFunctionBytecode *b = JS_VALUE_GET_PTR(obj);
@@ -461,7 +518,10 @@ static int JS_WriteFunctionTag(BCWriterState *s, JSValueConst obj)
     bc_put_leb128(s, b->closure_var_count);
     bc_put_leb128(s, b->cpool_count);
     bc_put_leb128(s, b->byte_code_len);
-    if (b->vardefs) {
+    if (s->fixed_atoms) {
+        /* qjsx: the tables as they lie in memory */
+        bc_put_tables_in_place(s, b, b->vardefs ? b->arg_count + b->var_count : 0);
+    } else if (b->vardefs) {
         bc_put_leb128(s, b->arg_count + b->var_count);
         for(i = 0; i < b->arg_count + b->var_count; i++) {
             JSBytecodeVarDef *vd = &b->vardefs[i];
@@ -481,17 +541,20 @@ static int JS_WriteFunctionTag(BCWriterState *s, JSValueConst obj)
         bc_put_leb128(s, 0);
     }
 
-    for(i = 0; i < b->closure_var_count; i++) {
-        JSClosureVar *cv = &b->closure_var[i];
-        bc_put_atom(s, cv->var_name);
-        bc_put_leb128(s, cv->var_idx);
-        flags = idx = 0;
-        bc_set_flags(&flags, &idx, cv->closure_type, 3);
-        bc_set_flags(&flags, &idx, cv->is_const, 1);
-        bc_set_flags(&flags, &idx, cv->is_lexical, 1);
-        bc_set_flags(&flags, &idx, cv->var_kind, 4);
-        assert(idx <= 16);
-        bc_put_u16(s, flags);
+    /* qjsx: with fixed atom indexes, written above */
+    if (!s->fixed_atoms) {
+        for(i = 0; i < b->closure_var_count; i++) {
+            JSClosureVar *cv = &b->closure_var[i];
+            bc_put_atom(s, cv->var_name);
+            bc_put_leb128(s, cv->var_idx);
+            flags = idx = 0;
+            bc_set_flags(&flags, &idx, cv->closure_type, 3);
+            bc_set_flags(&flags, &idx, cv->is_const, 1);
+            bc_set_flags(&flags, &idx, cv->is_lexical, 1);
+            bc_set_flags(&flags, &idx, cv->var_kind, 4);
+            assert(idx <= 16);
+            bc_put_u16(s, flags);
+        }
     }
 
     if (JS_WriteFunctionBytecode(s, b->byte_code_buf, b->byte_code_len))
@@ -895,6 +958,9 @@ static int JS_WriteObjectAtoms(BCWriterState *s)
         JSAtomStruct *p = rt->atom_array[s->idx_to_atom[i]];
         JS_WriteString(s, p);
     }
+    /* qjsx: the alignment of the tables (bc_put_table_alignment) counts on
+       this size */
+    assert(!s->fixed_atoms || s->dbuf.size == BC_FIXED_ATOMS_HEADER_SIZE);
     /* XXX: should check for OOM in above phase */
 
     /* move the atoms at the start */

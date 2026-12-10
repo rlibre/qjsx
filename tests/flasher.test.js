@@ -11,7 +11,7 @@
 // flasher uses, the DTR / RTS lines that reset the chip into the loader).
 //
 //   qjsx run -A tests/flasher.test.js
-import { flash, md5 } from "../flashers/esp32.js";
+import { chipInfo, flash, md5 } from "../flashers/esp32.js";
 import { check, equal, rejects, report } from "./assert.js";
 
 // ### a chip behind a port ###################################################
@@ -25,6 +25,7 @@ const START_BAUD_RATE = 115200;
 const FLASH_BEGIN = 0x02;
 const FLASH_DATA = 0x03;
 const SYNC = 0x08;
+const READ_REG = 0x0a;
 const SPI_SET_PARAMS = 0x0b;
 const SPI_ATTACH = 0x0d;
 const CHANGE_BAUDRATE = 0x0f;
@@ -39,11 +40,13 @@ const BAD_CHECKSUM = 0x07;
  * A chip with the loader of its ROM, behind the methods of a serial port.
  * Options: chipId (null: an original ESP32, which has no GET_SECURITY_INFO),
  * usbOnly (the reset of a USB-serial bridge does not reach the loader),
- * corrupt (a byte written wrong), dead (it never answers).
+ * corrupt (a byte written wrong), dead (it never answers), registers (the
+ * values READ_REG reads, by address; another address is refused).
  */
 class FakeRom {
-    constructor({ chipId = null, usbOnly = false, corrupt = false, dead = false } = {}) {
+    constructor({ chipId = null, usbOnly = false, corrupt = false, dead = false, registers = {} } = {}) {
         this.chipId = chipId;
+        this.registers = registers;
         this.usbOnly = usbOnly;
         this.corrupt = corrupt;
         this.dead = dead;
@@ -203,6 +206,16 @@ class FakeRom {
                 const info = new Uint8Array(20);
                 new DataView(info.buffer).setUint32(12, this.chipId, true);
                 this.answer(command, info);
+                break;
+            }
+            case READ_REG: {
+                const value = this.registers[words[0]];
+                if (value === undefined) {
+                    this.answer(command, [], BAD_FORMAT);
+                    break;
+                }
+
+                this.answer(command, [], 0, value);
                 break;
             }
             case SPI_ATTACH: {
@@ -399,6 +412,59 @@ const CHIP = 0xdbc0;
     const start = Date.now();
     await rejects(flash({ port: rom, firmware: firmwareFor(0) }), /does not answer in download mode/, "a chip that never answers is reported");
     check(Date.now() - start < 15000, "... within a few seconds");
+}
+
+// ### what a chip is: chipInfo() #############################################
+
+// an ESP32-S3: its MAC in its two eFuse registers
+{
+    const registers = { [0x60007044]: 0xba68e6ec, [0x60007048]: 0x1020 };
+    const rom = new FakeRom({ chipId: 9, registers });
+    const info = await chipInfo({ port: rom });
+
+    equal(info.chip, "ESP32-S3", "chip id 9 is an ESP32-S3");
+    equal(info.mac, "10:20:ba:68:e6:ec", "its MAC is read in its eFuses, first byte first");
+    check(rom.running && !rom.inLoader, "the chip is restarted to run its firmware");
+}
+
+// an ESP32-P4: the registers of another chip
+{
+    const registers = { [0x5012d044]: 0xa0e16b28, [0x5012d048]: 0x30ed };
+    const rom = new FakeRom({ chipId: 18, registers, usbOnly: true });
+    const info = await chipInfo({ port: rom });
+
+    equal(info.chip, "ESP32-P4", "chip id 18 is an ESP32-P4");
+    equal(info.mac, "30:ed:a0:e1:6b:28", "its MAC is read in its own eFuse registers");
+}
+
+// an ESP32-C6
+{
+    const registers = { [0x600b0844]: 0xa2f756e0, [0x600b0848]: 0xcc8d };
+    const rom = new FakeRom({ chipId: 13, registers, usbOnly: true });
+    const info = await chipInfo({ port: rom });
+
+    equal(info.chip, "ESP32-C6", "chip id 13 is an ESP32-C6");
+    equal(info.mac, "cc:8d:a2:f7:56:e0", "its MAC is read in its eFuse registers");
+}
+
+// an original ESP32: no chip id; the byte above the MAC in its second
+// register (a CRC) is not part of it
+{
+    const registers = { [0x3ff5a004]: 0x2a74ab3c, [0x3ff5a008]: 0x5ea803 };
+    const rom = new FakeRom({ chipId: null, registers });
+    const info = await chipInfo({ port: rom });
+
+    equal(info.chip, "ESP32", "a loader without GET_SECURITY_INFO is an ESP32");
+    equal(info.mac, "a8:03:2a:74:ab:3c", "its MAC is read in its eFuses, the CRC left out");
+}
+
+// a chip id the flasher does not know: named by its id, no MAC, nothing read
+{
+    const rom = new FakeRom({ chipId: CHIP });
+    const info = await chipInfo({ port: rom });
+
+    equal(info.chip, `chip id ${CHIP}`, "an unknown chip id is given as such");
+    equal(info.mac, null, "... without a MAC");
 }
 
 report("flasher");

@@ -33,11 +33,11 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
   `device/board` `description()` ; `stdlib/touch` `calibration` ; démos `demos/`
   (calculatrice de la Tab5, thermostat de l'Open Nextion). AB testé sur l'Open Nextion.
 - Derniers travaux (07/12) : **`stdlib/ui` écrit et essayé** (jumeau de l'Open Nextion
-  et la carte, démo `temp/onx35/uitest` ; `tests/ui.test.js` 82 contrôles ; guide
+  et la carte ; `tests/ui.test.js` 82 contrôles ; guide
   `guides/ui.md` du manuel ; `doc/architecture.md` 5.4). **`Display.polyline()`**
   (commande `KIND_POLYLINE` 7 de `sys/draw`, firmware de l'Open Nextion reflashé ;
   `tests/clip.test.js` 15). `Display.rect()` tient compte de l'origine. Outil d'essai
-  `temp/onx35/twinshot.js` : captures PNG de l'écran du jumeau et doigts joués, sans
+  `tools/bench/twinshot.js` : captures PNG de l'écran du jumeau et doigts joués, sans
   navigateur. Choix validés par l'utilisateur : `onChange(valeur, composant)`,
   `List.onClick(e)` avec `e.index` / `e.item`, `textAlign`, option `children`, `Canvas`
   `draw(ctx, width, height)` en coordonnées locales. Corrigé le même jour : l'élagage
@@ -61,14 +61,14 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
   armv7l). Pas de firmware : l'outil `qjsx` compilé en croisé (`premake5 ... --cross=linux-arm`,
   `bin/linux-arm/Release/qjsx`, statique) y tourne en `qjsx agent --screen /dev/dri/card0
   --touch /dev/input/event1` : écran par DRM, tactile du noyau, `Display` et `Touch` de
-  type `"builtin"` ; débogueur 72/72, proxy 33/33, cdp 53/53 par TCP ; démo `temp/dk2/ui`.
+  type `"builtin"` ; débogueur 72/72, proxy 33/33, cdp 53/53 par TCP ; une démo d'interface.
   `--screen-size` (image centrée dans un mode plus grand, tactile converti) essayé sur la
   DK2 en 400x600. Souris jouée comme un doigt, avec curseur : écrite, PAS essayée.
   Correctif du modèle gt911 du jumeau (file de rapports). Doc : `doc/architecture.md` 5.5
   « A Linux board ». Suite : Raspberry Pi 4 B (HDMI + souris), voir « Ports ».
 - Derniers travaux (18/11) : images de l'écran (PNG importé `with { type: "image" }`,
   converti par `qjsx build` : RLE par ligne, alpha sur les bords, tramage ;
-  `lcd.image()` / `drawImage()`), essayé sur la WT32-SC01 (démo `temp/wtimage`) et dans
+  `lcd.image()` / `drawImage()`), essayé sur la WT32-SC01 et dans
   le jumeau. Puis la M5Stack Tab5 (ESP32-P4 v1.0, COM30) : firmware minimal, liaison de
   l'agent sur l'USB Serial/JTAG ; débogueur 72/72, proxy 33/33, cdp 53/53. Écran intégré
   (ILI9881C, MIPI-DSI, `type: "builtin"`) fait : plein écran 116 ms, zone 300 x 60 ~4 ms
@@ -76,15 +76,15 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
   sur la Tab5 : PPA pour la rotation, double image, alléger le côté JS d'une image (~3 ms) ; radio (ESP32-C6 en SDIO) ;
   fréquence du PWM à vérifier ; jumeau.
   Puis le tactile (`stdlib/touch` : GT911 de la Tab5, démarré par son firmware, et FT6336
-  de la WT32-SC01), essayé sur les deux cartes ; démo façon LVGL `temp/tab5ui` ; dans le
+  de la WT32-SC01), essayé sur les deux cartes ; démo façon LVGL ; dans le
   jumeau, modèles `ft6336` et `gt911` touchés à la souris (un doigt),
-  `tests/touch.test.js`. Article LinkedIn : `temp/linkedin-article.md`, couverture
-  `temp/cover/cover.png`, schéma `temp/overview-fr.png`. Puis le jumeau de la Tab5
+  `tests/touch.test.js`. Article LinkedIn, sa couverture et son schéma écrits (hors git).
+  Puis le jumeau de la Tab5
   (écran intégré dessiné en mémoire, GT911 ; `tests/tab5.test.js`) et le correctif du
   lecteur de bytecode (modification Z). L'écran réel de la Tab5 vérifié avec le firmware
   reflashé (`flushScreen` par zone) ; son rétroéclairage réglable (PWM sur G22, curseur
-  de la démo `temp/tab5ui`) vérifié sur la carte ; celui de la WT32-SC01 aussi (PWM sur
-  GPIO23, démo `temp/wt32ui`, qui tourne sur la carte et dans son jumeau).
+  de la démo) vérifié sur la carte ; celui de la WT32-SC01 aussi (PWM sur
+  GPIO23, une démo, qui tourne sur la carte et dans son jumeau).
 - (17/11) : écran de la WT32-SC01 (`stdlib/display` + `sys/draw` : liste
   de commandes rendue par bandes pendant l'envoi SPI, texte avec polices LVGL lues en
   flash, arcs, rectangles arrondis ; 15,5 images/s sur deux jauges), import de fichiers en
@@ -112,7 +112,7 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
       PNG entrelacé refusé, import d'une image dans une bibliothèque non essayé ;
       vérifier le modèle `st7796-320x480` du jumeau contre la fiche du ST7796
       (known-bugs.md) ; d'autres contrôleurs (ILI9341, ST7789…) : une entrée de `TYPES`.
-- [ ] **DAC, suite** : mesurer la sortie sur la WT32-SC01 (démo `temp/dacdemo` installée :
+- [ ] **DAC, suite** : mesurer la sortie sur la WT32-SC01 (démo installée :
       GPIO25 à 1,00 V, rampe sur GPIO26 ; la démo du dossier est depuis un sinus 2 Hz
       de 0,7 à 2,8 V sur GPIO25 et une rampe d'1 s sur GPIO26, pas redéployée sur la
       carte ; vérifier que ces broches sortent sur un
@@ -144,8 +144,8 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
       plus tard » : n° 11, 20, 24-29 de la liste du 07/12 (leurs intitulés n'ont pas été
       gardés).
 - [ ] **jsbind, chemin d'un appel sans `thread_local`** (≈ 5 accès par appel, coûteux sur
-      la Teensy), valeur empruntée pour les arguments `js::Value` ; mesuré
-      (`temp/bindbench`), pas fait. Autres pistes vues sur `device/gpio` (`write` 2,6 µs
+      la Teensy), valeur empruntée pour les arguments `js::Value` ; mesuré,
+      pas fait. Autres pistes vues sur `device/gpio` (`write` 2,6 µs
       contre 1,7 µs pour `toggle`) : conversion directe de l'argument, recherche de la
       méthode.
 - [ ] **Placement du code chaud guidé par profil** : sur la Teensy, l'expérience ITCM
@@ -176,9 +176,52 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
       itérateur, lecture de propriété sans chemin lent pour les tableaux, `loc(a) += expr`
       en `add_loc`, `fill` / `includes` / `slice` / `sort` spécialisés pour les tableaux
       rapides. Mesures : `bash tools/profile/profile.sh`, `tools/profile/workload.js`.
-- [ ] **Tests du microbench plus lents que l'original** (`prop_clone` +20 %, `prop_update`
-      +14 %, `string_to_int` +14 %...) : déjà lents avec le seul découpage ; tableau et
-      pistes dans `doc/quickjs-split-perf.md`.
+- [ ] **Tests du microbench plus lents que l'original** (mesuré le 10/12, 3 passes,
+      `C:\temp\qjs-engine-test\bench-table.md` : total +1,4 % ; en novembre −4,2 %) :
+      `bigint256_arith` +58 % (≈ 97 ns des deux côtés en novembre ; l'original fait
+      maintenant 65), `array_hole_length_decr` +33 %, `bigint64_arith` +19 %,
+      `regexp_*` +16 à +18 %, `string_to_float` / `string_to_int` +14 à +17 %,
+      `empty_down_loop` +15 %, `prop_create` / `array_for_in` +12 %. Pas dû à AI (avant
+      / après AI : ±3 %). Ancien tableau et pistes dans `doc/quickjs-split-perf.md`.
+      Priorité (utilisateur, 10/12) : la lenteur des BigInt n'est pas grave, BigInt est
+      peu utilisé sur les cartes.
+      ENQUÊTE DU 10/12 (binaires et mesures dans `C:\temp\qjs-bisect`, `qjs-sub`,
+      `qjs-engine-test-lto`) :
+      - le banc est passé de gcc 13.1 (novembre) à gcc 16.2 : l'original (un seul
+        fichier) y a gagné (`bigint256` 97 -> 65 ns, `regexp_ascii` 149 -> 121-136),
+        pas nous ;
+      - cause 1, **le changement P** (noms en mémoire morte) : son test « immortel ? »
+        dans `JS_DupValue` / `JS_FreeValue`, fusionnées partout. Sans P (gcc 16, sans
+        LTO) : `bigint256` 103 -> 64, `bigint64` 30 -> 25, `string_to_float` 90 -> 75,
+        `string_to_int` 66 -> 56, total −1,3 % ; mais `string_build*` +11 à +14 %
+        (P les accélère). Le coût vient de la TAILLE du code fusionné (décisions de
+        gcc), pas du test exécuté. Essais sur des copies : D (sans le test, non
+        utilisable : écrit dans la mémoire morte) = sans P ; E (test seulement pour
+        les chaînes) : rien de gagné, binaire +180 Ko ; F (`JS_FreeValue` réduit à une
+        comparaison, cas rares hors ligne) : total −0,3 %, BigInt −16 à −27 % mais
+        `array_for_of` +46 %, `*_destruct` +12 à +15 %. **Décision (utilisateur,
+        10/12) : P gardé tel quel** ; à rouvrir seulement si un programme réel sur une
+        carte ralentit dans les BigInt ou les conversions ;
+      - cause 2, **le découpage** (pas de fusion entre fichiers) : `regexp_*` ; LTO
+        le corrige sur le PC (non essayé sur les cartes) ;
+      - `slice` d'un tableau à trous (cœur de `array_hole_length_decr`, ×2) : il faut
+        LTO ET pas de P pour retrouver l'original (mesuré avec gcc 13) ;
+      - les conversions de chaînes : la proposition n° 1 de `dtoa` (ci-dessous)
+        rattrape l'essentiel sans toucher à P.
+- [ ] **Conversion chaîne -> nombre : raccourci pour les entiers** (utilisateur, 10/12 ;
+      proposition n° 1 de la relecture de `dtoa`) : aujourd'hui `js_atod` (dtoa.c) passe
+      tout en grands entiers, même `"42"` (« XXX: add fast path for small integers » de
+      Bellard, dtoa.c:1353). Dans `js_atof` (`core/conversions.c`, après le parcours de
+      la chaîne, avant la copie dans `buf1`) : base 10, `ATOD_TYPE_FLOAT64`, pas de `_`,
+      19 chiffres au plus, ni `.` ni exposant -> lire l'entier en `uint64` ; `-0` reste
+      un double ; <= INT32_MAX -> valeur `INT` directe ; < 2^53 -> `JS_NewFloat64`
+      (exact) ; sinon le chemin actuel. Même raccourci dans `json_parse_number`
+      (`builtins/json.c`, qui appelle `js_atod` directement). Exact (entiers seulement),
+      AUCUN calcul flottant : gain sur les cartes sans FPU double (plus d'appels de
+      flottant logiciel de `JS_NewFloat64`), ≈ 100-150 octets de code. Sert à
+      `Number(s)`, `+s`, l'arithmétique avec une chaîne, `parseInt` / `parseFloat`,
+      `JSON.parse`. Gain estimé sur le PC (non mesuré) : `string_to_int` ≈ 64 ->
+      40-45 ns.
 - [ ] L'ordre des opcodes a-t-il une importance ? (numérotation de quickjs-opcode.h ;
       l'ajout de `OP_debugger` avant `nop` a décalé tous les opcodes courts).
 - [ ] **Évaluer le gain à retirer BigInt** (utilisateur : « trop pour une board ») :
@@ -191,11 +234,11 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
 
 - [ ] **Coût d'un module en RAM** (utilisateur, 09/12 : « c'est les boules pour sans
       PSRAM ») : `stdlib/ui` découpé en 7 parties coûte +8,3 Ko de tas JS sur l'Open
-      Nextion (≈ 1,2 Ko par module, paquet +18 Ko ; `temp/onx35/uibench`). Chercher
+      Nextion (≈ 1,2 Ko par module, paquet +18 Ko ; `tools/bench/uibench`). Chercher
       d'où vient ce coût (enregistrement du module, tables d'imports / exports, liaisons,
       fonction du module) et le réduire. Piste de l'utilisateur : « simuler un seul gros
       source » (fusionner au build des modules en un seul). À discuter.
-      MESURÉ le 09/12 sur l'Open Nextion (`temp/onx35/modbench`, 100 petites fonctions,
+      MESURÉ le 09/12 sur l'Open Nextion (100 petites fonctions,
       tas par paliers de ~4 Ko d'où N = 100) : dans main.js 169 408 o, dans 1 module
       173 960 o, dans 100 modules 225 672 o : **≈ 520 o par module** et **≈ 40 o par
       nom importé**. Lu dans le moteur (estimation) : JSModuleDef ≈ 200 o (dont ≈ 90 o
@@ -204,13 +247,10 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
       tableaux (entrées d'import, d'export, de modules requis), chaque petit bloc avec
       son en-tête d'allocation ; par nom importé : une entrée d'import, une d'export,
       une variable de fermeture.
-- [ ] **Paquet exécuté en place, marche 3** : tables de variables (`vardefs`,
-      `closure_var`) lues en place (≈ 12 Ko sur l'application cliente) ; aussi l'empreinte
-      des noms vérifiée dès l'upload (aujourd'hui au lancement seulement), la RP2350.
-      engine-changes.md S. Sondes : `temp/heapmap/appstatic.c`.
+- [ ] **Paquet exécuté en place, suite** : l'empreinte des noms vérifiée dès l'upload
+      (aujourd'hui au lancement seulement), la RP2350. engine-changes.md S.
 - [ ] **Chargement paresseux du bytecode des fonctions** (« delay-load », idée de
-      l'utilisateur, accordée pour plus tard) : ≈ 150 o par fonction jamais appelée ;
-      après la marche 3.
+      l'utilisateur, accordée pour plus tard) : ≈ 150 o par fonction jamais appelée.
 - [ ] **Pistes plus petites** : `length` / `name` des fonctions calculés (−5 à −7 Ko,
       risqué), lien de liste du ramasse-miettes (−12 Ko, lourd) ; noms des globales et
       modules de qjsx en mémoire morte, vérification automatique des fichiers générés par
@@ -245,6 +285,21 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
 
 ## Outil, paquets et bibliothèques
 
+- [ ] **Passe de style de `tools/bench/`** (utilisateur, 10/12 : « pas maintenant ») : les
+      programmes de mesure venus de `temp/` (`uibench`, `closure-bench`, `mem-ui`,
+      `mem-empty`, `twinshot.js`) ont l'en-tête du projet mais sont restés des
+      brouillons (fonctions fléchées sur une ligne, commentaires...).
+- [ ] **Charge CPU affichée en haut de l'écran** (utilisateur, 10/12) : une ligne en
+      haut de l'écran de la carte qui montre la charge CPU, activée par une option de
+      qjsx. Rien de conçu (quelle option, où, quelles valeurs) : à discuter.
+- [ ] **`qjsx flash` : une barre de progression** (utilisateur, 10/12) : aujourd'hui une
+      ligne tous les 10 % d'un fichier de plus de 256 Ko (`flashers/esp32.js`,
+      `PROGRESS_STEP`) ; une barre sur une seule ligne, qui avance sur place (`\r`), quand
+      la sortie est un terminal.
+- [ ] **`qjsx build` affiche le temps de compilation et la version de qjsx** (utilisateur,
+      10/12) : aujourd'hui il n'affiche que le fichier, le nombre de modules, la taille et
+      l'identifiant du build (`host/js/cli.js`, après `built ...`). Sans doute aussi pour
+      `qjsx mklib`, à voir.
 - [ ] **Modules natifs chargeables** (utilisateur, 07/12 ; discuté, rien de fait, à
       concevoir avant tout code). Idée : le firmware de base ne contient rien de l'écran ;
       quand un programme en a besoin, on ajoute le code C (pilote, `sys/draw`...).
@@ -305,30 +360,15 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
 - [ ] **Accepter TypeScript** (utilisateur) : qui retire les types (transpileur embarqué ou
       outil externe), positions du débogueur (source maps ou lignes du `.ts`), `.d.ts`,
       vérification des types ; aucun téléchargement sans accord. À concevoir.
-- [ ] **Releases** (décidé le 19/11, rien de fait ; détail dans `CLAUDE.md` « Releases and
-      flashing from the tool ») : une release = l'outil et les firmwares du même commit,
-      sous `QJSX_VERSION`, avec un tag git. Première release : pour des testeurs, sur
-      GitHub en « pre-release » (dépôt public), Windows et Linux Arm, cartes ESP32 (YD,
-      DevKitC N8R8, WT32-SC01, Tab5, Waveshare P4). Elle ATTEND le flasher ESP32. À faire,
-      dans l'ordre :
-  - [x] `serial.setSignals({ dtr, rts })` sur le PC (fait le 19/11, essayé sur COM32 : la
-        carte Waveshare redémarre par RTS) et `serial.setBaudRate()` partout (PC, ESP32,
-        jumeau ; demandé par l'utilisateur pour ses cartes ; pas essayé sur un UART) ;
-  - [x] flasher ESP32 en JS externe (`flashers/esp32.js`) et commande `qjsx flash`
-        (fait le 19/11, `doc/architecture.md` 6.8, `tests/flasher.test.js` 26 contrôles) :
-        essayé sur la Waveshare P4 (USB Serial/JTAG, 1,38 Mo écrit et vérifié en ~19 s)
-        et sur la WT32-SC01 (ESP32 d'origine, pont CP210x, 1,15 Mo en ~31 s).
-        RESTE À ESSAYER : un ESP32-S3 (YD, DevKitC), la Tab5 ;
+- [ ] **Releases, suite** (détail dans `CLAUDE.md` « Releases and flashing from the
+      tool » ; 0.3.0 et 0.3.1 publiées par la CI) :
+  - [ ] `serial.setBaudRate()` pas essayé sur un UART ;
+  - [ ] `qjsx flash` pas encore essayé sur la Tab5 ;
   - [ ] idée de l'utilisateur : une option pour appeler esptool à la place (l'outil ne
         sait pas lancer un autre programme aujourd'hui : à discuter) ;
-  - [x] `firmware/<carte>/` avec son `firmware.json` dans l'archive (fait le 19/11,
-        `tools/release/firmware.mjs`, depuis le `flasher_args.json` du build ESP-IDF) ;
-  - [x] inventaire des licences des composants tiers et `THIRD-PARTY-NOTICES.md` +
-        `licenses/` dans l'archive (fait le 19/11). Deux mentions écrites de mémoire,
-        faute de pouvoir lire les fichiers d'origine hors du projet (runtime MinGW avec
-        gdtoa, tables Unicode de QuickJS) : à relire avant la release publique ;
-  - [x] exécutable Windows lié en statique (fait le 19/11 : il ne dépendait pas que des
-        DLL de Windows, donc il n'aurait pas démarré chez un testeur) ;
+  - [ ] `THIRD-PARTY-NOTICES.md` : deux mentions écrites de mémoire, faute de pouvoir
+        lire les fichiers d'origine hors du projet (runtime MinGW avec gdtoa, tables
+        Unicode de QuickJS) : à relire avant la release publique ;
   - [ ] **UCRT64 sur la machine de développement** : la CI construit maintenant l'outil
         Windows avec `mingw-w64-ucrt-x86_64-gcc` (MSYS2 a déprécié MINGW64), donc le
         binaire livré se lie à `ucrtbase.dll` alors que celui construit ici se lie encore
@@ -337,36 +377,12 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
         MSYS2), repasser la suite complète, et surveiller ce que ces deux bibliothèques
         font différemment (affichage des nombres, locales, dates) ;
   - [ ] icônes de la page du jumeau : Font Awesome **Pro** venait de x4js. Remplacées par
-        les Material Symbols de Google (Apache-2.0) : jeu prêt dans `temp/x4-icons/
-        google-set` (17 fichiers, 13 entrées de `icons.ts`), l'utilisateur les intègre
+        les Material Symbols de Google (Apache-2.0) : jeu prêt (hors git ; 17
+        fichiers, 13 entrées de `icons.ts`), l'utilisateur les intègre
         dans x4js et republie. ENSUITE : `npm install` du nouveau x4js, page reconstruite,
         section Font Awesome du fichier des mentions remplacée, ligne du changelog ;
-  - [x] numéro de version : `version.h` à 0.3.0 (numéro de la PROCHAINE release, jamais
-        modifié à la main), `CHANGELOG.md` (version en cours en tête, sans date) et
-        `tools/release.sh` (date le journal, tag, push, puis dernier chiffre + 1 et
-        nouvelle entrée sans date ; `--dry-run`) ; écrits le 19/11, pas encore utilisés
-        pour de vrai ;
   - [ ] `ports/esp32/dependencies.lock` est réécrit par chaque build ESP32 et bloque
         `tools/release.sh` : ne plus le suivre dans git ? (à décider) ;
-  - [x] script d'assemblage des archives (fait le 19/11, `tools/release/assemble.mjs` :
-        une archive par système, zip écrit par le script lui-même ; archive Windows
-        essayée pour de vrai, décompressée dans un dossier vide, `qjsx --version`,
-        script avec `stdlib/path`, et un flash de la Waveshare depuis ce dossier) ;
-  - [x] CI (`.github/workflows/release.yml`, écrit et ESSAYÉ le 19/11 sur la branche
-        `ci-release`, tout vert au deuxième tour) : sur tag `v*`, plus un lancement
-        manuel qui construit sans publier. Outil Windows (MSYS2) + suite de tests, outil
-        Linux Arm (compilateur croisé de la distribution, `QJSX_CROSS_PREFIX` ajouté à
-        `premake5.lua`), 5 firmwares dans l'image `espressif/idf:v6.1`, archives,
-        `gh release create --prerelease` avec l'entrée du changelog comme texte.
-        Corrigés en route : `premake5` extrait sans droit d'exécution, `diff` absent de
-        MSYS2, deux tests chronométrés laissés de côté sur une machine partagée
-        (`QJSX_SKIP_TIMING`, `tests/run-tests.sh`). Archives vérifiées : bit d'exécution
-        du binaire Linux gardé, vrai fichier de licences d'ESP-IDF, exécutable Windows
-        qui tourne sans MinGW et lié à l'UCRT. L'outil Windows est construit avec
-        l'archive gcc 16.2 UCRT figée (la même que la machine de développement), pas le
-        paquet MSYS2. Le déclencheur d'essai est retiré ; RESTE à fusionner `ci-release`
-        dans `main`. La publication elle-même (étape sous `if: tag`) n'a jamais tourné :
-        on la verra au premier `tools/release.sh` ;
   - [ ] **outil Linux Arm : figer son compilateur comme celui de Windows**. La CI prend
         `g++-arm-linux-gnueabihf` d'Ubuntu (gcc 13 ou 14), la machine de développement la
         chaîne Arm GNU 15.2.Rel1 (`arm-none-linux-gnueabihf`) : le binaire livré n'est pas
@@ -435,17 +451,17 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
 - [ ] Souris en `--touch` et curseur DRM : jamais essayés (pas de souris sur la DK2) ; à
       essayer sur le Pi.
 - [ ] Raspberry Pi 4 B (Raspberry Pi OS 64 bits avec bureau, utilisateur `eco`, clé SSH
-      dans `temp/pi4/`) : vérifier que le binaire `linux-arm` (ARMv7 statique) tourne sur
+      hors git) : vérifier que le binaire `linux-arm` (ARMv7 statique) tourne sur
       son noyau 64 bits ; `ls /dev/dri` (l'affichage est sans doute `card1`) ; souris par
       `/dev/input/by-id/*-event-mouse` ; arrêter le bureau avant l'agent ; démo
-      `temp/pi4/ui` en rotation 0 ; moniteur HDMI avec `--screen-size 800x480` en attendant
+      d'interface en rotation 0 ; moniteur HDMI avec `--screen-size 800x480` en attendant
       la nappe de l'écran 7" (sa taille à confirmer par l'étiquette).
 - [ ] Production : l'agent lancé au démarrage (service systemd à la place du bureau) ; le
       port TCP de l'agent (jeton, écoute locale, ou pas d'agent : `--screen` / `--touch`
       n'existent que pour `qjsx agent`) ; confinement des fichiers ; à discuter.
 - [ ] Rétroéclairage par Linux ; adresse fixe de la carte ; GPIO / I2C / SPI de la carte
       sous Linux ; build 64 bits.
-- [ ] Mesures de vitesse de la DK2 (`temp/dk2/hello`) : pas notées dans la doc.
+- [ ] Mesures de vitesse de la DK2 : pas notées dans la doc.
 
 ### WeAct Studio STM32H743 (utilisateur, après la RP2350)
 
@@ -502,7 +518,7 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
         `LICENSE.txt` gardés ; codes : check e182, caret up / down / left / right
         e13c / e136 / e138 / e13a, x e4f6, plus e3d4, minus e32a, list (menu) e2f0,
         arrow-left (retour) e058 ; ces 10 icônes, 4 bits, sans compression :
-        744 octets en 16 px, 1412 en 24 px (essai dans temp/phosphor-dl) ; icônes en 16 et 24 px (les tailles d'Inter de
+        744 octets en 16 px, 1412 en 24 px ; icônes en 16 et 24 px (les tailles d'Inter de
         stdlib), le thème prend la plus proche de la police du rôle, un programme peut
         fournir le même jeu à une autre taille (mêmes codes ; le guide donne la
         commande `lv_font_conv`) ; version 1 : coche, chevrons (4 sens), fermer, plus,
@@ -641,6 +657,8 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
 
 ## Jumeau numérique
 
+- [ ] **Redessiner l'interface du jumeau** (utilisateur, 10/12) : la page du jumeau
+      (`host/twin/ui/`), à discuter (ce qui ne va pas, ce qu'on veut) avant tout dessin.
 - [ ] **Déclencher une panne de device depuis le jumeau** (utilisateur, 09/12) : pour voir
       comment le programme réagit. À préciser (quelles pannes : composant qui ne répond
       plus, erreur de bus I2C / SPI, capteur à une valeur folle, redémarrage, mémoire
@@ -673,8 +691,8 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
       pour le jumeau d'une carte sans PSRAM).
 - [ ] En attente de l'utilisateur : appliquer le menu réglages aux lignes TCP des
       fonctions USB.
-- [ ] `twin.state` renvoyé à chaque tour d'une boucle de `toggle()` (127 Ko/s,
-      `temp/togglestress`) : à améliorer si l'utilisateur le veut.
+- [ ] `twin.state` renvoyé à chaque tour d'une boucle de `toggle()` (127 Ko/s) :
+      à améliorer si l'utilisateur le veut.
 - [ ] UART du jumeau sur un vrai port série du PC : à essayer avec un adaptateur
       USB-série, TX relié à RX.
 - [ ] Couleur d'une LED : à affiner plus tard par une table (utilisateur).
@@ -698,6 +716,8 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
 
 ## Manuel et documentation
 
+- [ ] **Vérifier les images et les schémas de la doc** (utilisateur, 10/12) : qu'ils
+      montrent ce qui existe aujourd'hui (manuel `doc/jsmanual/`, README, `doc/`).
 - [ ] **Publier le manuel** (`doc/jsmanual/`, GitHub Pages, avec la CI).
 - [ ] **`npm audit` du site** : 4 vulnérabilités « moderate » (minimatch,
       GHSA-g3hv-75wg-m249, tirée par TypeDoc ; outil de construction seulement) ; le

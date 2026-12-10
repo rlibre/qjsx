@@ -43,6 +43,10 @@ node_modules/
 # Scratch files of the work sessions (test scripts, logs...)
 /temp/
 
+# Backups kept on disk only: original firmwares read from the boards (one is
+# a client's, never published), a copy of the machine's PATH
+/.backup/
+
 # The knowledge graph of the sources written by graphify (/graphify in
 # Claude Code): graph, report, cache, all rebuilt from the sources
 /graphify-out/

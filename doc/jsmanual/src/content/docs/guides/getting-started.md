@@ -118,6 +118,9 @@ qjsx flash --port COM11 --board yd-esp32-s3-n16r8
 - A firmware made for another chip is refused before anything is erased.
 - If the board does not answer, hold its BOOT button while it resets, then run the
   command again.
+- `qjsx chip --port COM11` tells which chip the board has and its MAC address, whatever
+  it runs, then restarts it: a way to check that the port is the board you mean before
+  flashing it. The MAC is known for the ESP32, ESP32-S3, ESP32-C6 and ESP32-P4.
 
 Then give the serial port of the board as the target:
 

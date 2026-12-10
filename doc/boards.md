@@ -137,11 +137,11 @@ in the include path (no two headers share a name; keep it so).
   its Apache-2.0 notice; one frame buffer): seen right by the user (orientation, colors);
   whole screen 116 ms, area 300 x 60 ~4 ms (232 images/s, JS 91 % when synchronous);
   then RENDERED IN A TASK (user, 2026-11-18): sys/draw class `Screen`, 185-189 images/s,
-  JS 60 % (doc/architecture.md "Display built into the board"); demo temp/tab5screen,
-  the same on the WT32-SC01 in temp/wtstats. SPI displays (user, 2026-11-18): sys/draw
+  JS 60 % (doc/architecture.md "Display built into the board"); demos on
+  the Tab5 and on the WT32-SC01. SPI displays (user, 2026-11-18): sys/draw
   show() sends the area (0x2A / 0x2B / 0x2C) and the pixels as ONE transaction (was 5
   synchronous calls from display.js): WT32-SC01 70 -> 84 images/s, JS 73 -> 71 %.
-  The ~8.5 ms of JS left per image on the WT32-SC01 were measured (temp/wttiming): the
+  The ~8.5 ms of JS left per image on the WT32-SC01 were measured: the
   synchronous call of Display.show() ~7 ms whatever the area, a jsbind call 0.1-0.7 ms
   there; not pursued (user: "la P4 est de toute façon plus rapide").
   TOUCH DONE 2026-11-18 (see "stdlib/touch" below): its GT911 (0x14, INT G23, reset pin
@@ -155,7 +155,7 @@ in the include path (no two headers share a name; keep it so).
   folder `ports/esp32/boards/waveshare-p4-module-7a/` (the firmware depends on the
   display). ESP32-P4 revision v1.0, 16 MB flash, 32 MB PSRAM, MAC 30:ed:a0:e1:90:2c, COM32
   (`serial:COM32`, the USB-C marked "USB" = USB Serial/JTAG; "USB TO UART" = CH343P on
-  UART0 GPIO37 / 38, unused). Factory firmware saved in `temp/waveshare-p4-factory.bin`
+  UART0 GPIO37 / 38, unused). Factory firmware saved (outside git)
   before the first flash; flashed several times since with the user's go-ahead on the plan
   (no explicit "flash freely" yet: MAC check first). Debugger 72/72, proxy 33/33, cdp
   53/53. Display: ILI9881C, table `WAVESHARE_7_DSI_TOUCH_A` in
@@ -167,8 +167,8 @@ in the include path (no two headers share a name; keep it so).
   rotation: 90 })` (1280 x 720), backlight by `bus.device(0x45).writeSync([0x96, v])`,
   touch GT9271 as `new Touch({ type: "gt911", bus, address: 0x5d, display: lcd })` (no
   interrupt pin: polled). I2C scan: 0x18 (ES8311), 0x45, 0x5D. Measured: whole screen
-  91 ms, area 300 x 60 2.6 ms, demo at rest 5-8 % of the JS thread. Demos `temp/wsp4/`
-  (probe, ui = the Tab5's demo, bench, gray). The user saw ONCE a faint ghost of a test image
+  91 ms, area 300 x 60 2.6 ms, demo at rest 5-8 % of the JS thread. Demos
+  (probe, the Tab5's demo, bench, gray). The user saw ONCE a faint ghost of a test image
   through the demo; NOT reproduced (demo clean after a 6 s test image, uniform gray clean
   after a 5 min one): neither the image in memory (every pixel is rewritten) nor panel
   retention shown; cause unknown. A full page is seen being drawn (~0.3 s, one frame
@@ -205,15 +205,15 @@ in the include path (no two headers share a name; keep it so).
     `pointOf`), a finger outside ignored. TRIED by the user on the DK2 in 400x600.
   - The DK2: OpenSTLinux, Linux 6.6, armv7l, 480 x 800 DSI panel, FT6236 read by the
     kernel (`/dev/input/event1`), DHCP address 192.168.1.17 (may change), SSH as root
-    without password, host key in `temp/dk2/known_hosts` (ssh with `-F none -o
-    BatchMode=yes -o UserKnownHostsFile=temp/dk2/known_hosts`); binary in
+    without password, host key kept outside git (ssh with `-F none -o BatchMode=yes
+    -o UserKnownHostsFile=<that file>`); binary in
     `/home/root/qjsx`, storage `/home/root/qjsx-storage`, started by hand with `nohup`
     (`killall qjsx` first, NEVER `pkill -f`: it kills its own ssh command); Weston stopped
     by hand (`systemctl stop weston-graphical-session`); target `tcp:192.168.1.17:5555`;
-    debugger 72/72, proxy 33/33, cdp 53/53; demo `temp/dk2/ui` (800 x 480, rotation 90).
+    debugger 72/72, proxy 33/33, cdp 53/53; a UI demo (800 x 480, rotation 90).
     Claude may not type a password: SSH by key (or no password) only.
-  - Next: Raspberry Pi 4 B (Raspberry Pi OS 64-bit with desktop, user `eco`, key pair in
-    `temp/pi4/id_ed25519`, HDMI monitor + mouse with `--screen-size 800x480`): mouse and
+  - Next: Raspberry Pi 4 B (Raspberry Pi OS 64-bit with desktop, user `eco`, key pair
+    kept outside git, HDMI monitor + mouse with `--screen-size 800x480`): mouse and
     cursor to try there; production set-up (systemd service, TCP token, files) to discuss
     (TODO.md "Cartes sous Linux").
 
@@ -228,19 +228,19 @@ in the include path (no two headers share a name; keep it so).
   is 0 when `CONFIG_FREERTOS_UNICORE` (core 1 asserted in xTaskCreatePinnedToCore).
   Firmware 1.13 MB (4MB.csv); `qjsx flash` (chip id 13) 7 s; debugger 72/72, proxy
   33/33, cdp 53/53. Measured: JS region 344 KB, firmware 34.7 KB free; JS stack 32 KB =
-  82 nested calls; `await null` 3.3 us; temp/allocfull-c6.log. Flash in QIO (user,
+  82 nested calls; `await null` 3.3 us. Flash in QIO (user,
   2026-11-20, in its sdkconfig.board; the build's sdkconfig had to be deleted for it to
-  apply): json -29 %, properties -8 %, the rest unchanged (temp/allocfull-c6-qio.log).
+  apply): json -29 %, properties -8 %, the rest unchanged.
   Flashing it: MAC check, then ask (no standing permission yet). TWIN (user, same day):
   `boards/<its name>.json`, also in `.git/info/exclude`; suites 72 / 33 / 53 against
-  it; `temp/c6twin` probe identical on twin and board. I2C buses and RMT channels of
+  it; a probe gives the same answers on twin and board. I2C buses and RMT channels of
   the twin made board settings (user: "ça dépend du C6, corrige"): `"i2c": { "buses"
   }` (1-4, default 2) and `"rmt": { "channels" }` (1-8, default 8) of the board JSON
   (twin_i2c.cpp / twin_rmt.cpp `i2cRead` / `rmtRead`, `twin::readInteger`, page
   boardview.ts); every board JSON gives its chip's (ESP32 2 / 8, S3 and P4 2 / 4, C6
   1 / 2). Schematic given by the user (module ESP32-C6-MINI-1U-H4): every pin is listed
   in the board folder's NOTES.md; the twin has BOOT (GPIO9), RESET and a WS2812 on
-  GPIO8 (demo temp/c6led: colors, BOOT changes the brightness); the rest (I2C on 1 / 7,
+  GPIO8 (colors, BOOT changes the brightness); the rest (I2C on 1 / 7,
   RS-485, rain sensor, 3.0 V reference on GPIO6, external SPI flash, sub-board UART on
   19 / 20) comes later (user). RAM (user: "trouver une idée pour libérer encore plus de
   ram"): IRAM code 57.7 KB, options listed with their measured gain in architecture.md
@@ -256,6 +256,23 @@ in the include path (no two headers share a name; keep it so).
   Not done: radio. A first board
   given as a C3 (CH343 on COM37) never answered, not even the ROM: hardware, set aside.
 
+## The client board "aqua" (ESP32-S3 without PSRAM)
+
+- A client's board, called "aqua" (user, 2026-12-10: never write the client's name), used
+  to measure a board without PSRAM. Folder `ports/esp32/boards/aqua/` and
+  `boards/aqua.json` kept out of git by `.git/info/exclude`; hardware and pins (WS2812B on
+  GPIO48, a W5500 for later) in its `NOTES.md`. ESP32-S3 (QFN56) revision v0.2, 8 MB of
+  GigaDevice flash in the chip, NO PSRAM, MAC 10:20:ba:68:e6:ec, COM40
+  (`serial:COM40@921600`, CH343 on UART0). Its own firmware saved before the first flash
+  (8 MB, outside git). Flash: ask.
+- FLASHED 2026-12-10 (settings of the other client ESP32-S3 board: 8MB.csv, QIO, JS stack
+  32 KB). Firmware 1.13 MB; static DIRAM 83.0 KB of 341.8 KB (.text 52.7 KB, .data 16.8 KB,
+  .bss 13.5 KB), IRAM 16 KB full. At boot 298.7 KB free, largest block 256 KB; JS region
+  240 KB, then the firmware has 56.8 KB free, largest block 31 KB (a package in RAM over
+  that is refused: `deploy --ram` of 72 KB failed). JS heap measured
+  (`tools/bench/mem-empty`, `mem-ui`): an empty program 64.9 KB, a program importing
+  every name of `stdlib/ui` (10 modules) 174.5 KB.
+
 ## ITEAD Open Nextion 3.5"
 
 - Ninth board (user, 2026-12-05, DONE the same day; `doc/architecture.md` 5.5): ITEAD Open
@@ -266,8 +283,8 @@ in the include path (no two headers share a name; keep it so).
   "go" on the plan, no standing permission said). Debugger 72/72, proxy 33/33, cdp 53/53.
   Display: `type: "st7796"`, SCLK 5, MOSI 1, CS 2, DC 3, backlight 6, no reset (on the
   PCF8574, pulled up): orientation and colors as the WT32-SC01 (seen by the user). Touch:
-  CST826 at 0x15 read by the `ft6336` type (same registers), polled. Probes in
-  `temp/onx35/` (ITEAD's schematic and example sources downloaded there, pins only).
+  CST826 at 0x15 read by the `ft6336` type (same registers), polled. ITEAD's schematic and
+  example sources downloaded (kept outside git; pins only).
   Not done: twin, SD, audio, RTC, battery, camera. Running idf.ps1 from the Bash tool:
   Git Bash's runtime puts MSYSTEM back in every Windows process and the IDF profile then
   refuses; `powershell.exe -Command 'Remove-Item Env:MSYSTEM, Env:MSYS; & tools\idf.ps1
@@ -349,15 +366,14 @@ in the include path (no two headers share a name; keep it so).
     platform::monotonicMs) and `ports/freertos/slot_storage.*` (the two package slots,
     from board_rp2350.cpp; the RP2350 still has its own copy until its pass). Not yet:
     device/gpio, device/board, /data.
-  - MILESTONE 2 (speed) MEASURED 2026-11-16 (temp/allocfull, temp/allocbench,
-    temp/latbench; logs temp/*-teensy.log), against the client's ESP32-S3 (240 MHz, QIO,
+  - MILESTONE 2 (speed) MEASURED 2026-11-16, against the client's ESP32-S3 (240 MHz, QIO,
     JS heap in an internal RAM region) measured the same day: 2.3 to 6.7 times faster
     (compute 1263 -> 404 ms, json 3173 -> 1306, objects 2056 -> 307, properties 600 ->
     141, closures 553 -> 123, strings 444 -> 135), i.e. 1 to 2.7 times faster per clock
     (32 KB instruction cache, hot code in ITCM); `await null` 41 us (ESP32-S3 QIO: 195),
     an awaited setTimeout(0) 102 us (ESP32-S3: ~1000, its 1 ms tick).
-  - MILESTONE 3 DONE 2026-11-16 (tried on the board, temp/teensyprobe, demo
-    temp/teensyled: Morse "QJSX" + heartbeat on the LED): `device/board` (id = the
+  - MILESTONE 3 DONE 2026-11-16 (tried on the board, demo:
+    Morse "QJSX" + heartbeat on the LED): `device/board` (id = the
     OCOTP UID fuses, 8 bytes; mac base / ethernet = the OCOTP MAC fuses, PJRC's
     04:e9:e5...; restart, memory, load) and `device/gpio`. Pins = the numbers printed
     on the Teensy (0-39, LED 13; boards/teensy40/board_pins.h, from PJRC's
@@ -369,7 +385,7 @@ in the include path (no two headers share a name; keep it so).
     Random numbers: the TRNG (milestone 1). Compatibility tables: a column
     "i.MX RT1062" in every typing and in doc/jsmanual/api-readme.md. Not yet: /data.
   - `device/pwm` DONE 2026-11-16 (design agreed: 1-4 ok), tried on the board
-    (temp/teensypwm; demo temp/teensyled = a PWM heartbeat on the LED, 6 % of the JS
+    (demo: a PWM heartbeat on the LED, 6 % of the JS
     thread): ports/imxrt1062/main/hal_pwm_imxrt1062.cpp, table boards/teensy40/board_pwm.h
     (from PJRC's pwm.c: 31 pins, FlexPWM A/B/X or QuadTimer), registers written
     directly. IPG 150 MHz / 2^0..7, 16-bit count (FlexPWM <= 65535, QuadTimer <= 65534

@@ -738,6 +738,15 @@ What the server does:
     program is never erased, and a package in RAM is kept until its run ends.
   - A package without `names.bin` is still read the former way. The `.qjslib` libraries
     are not linked: the build links their modules with the program's.
+  - **Tables of variables in place** (2026-12-10, change AI of
+    [engine-changes.md](engine-changes.md)): the table of variables and the table of
+    closure variables of each function are written as they lie in memory, aligned on 4
+    bytes from the start of the bytecode, and each `bytecode/*.qbc` is 4-byte aligned
+    in the archive (`BYTECODE_ALIGNMENT` of `qjsx:packages`, full and reduced package):
+    the device points at them in flash instead of copying them into the JS heap (tables
+    not aligned: copied, as before). Measured: −21.4 KB of JS heap on the ESP32-S3
+    without PSRAM for a program that uses all of `stdlib/ui` (175.5 -> 153.6 KB), no
+    slowdown seen on the boards.
 - **Files imported as bytes** (2026-11-17, `host/js/bytes.js`, change Y of
   [engine-changes.md](engine-changes.md)): `import font from "./fonts/inter16.bin" with
   { type: "bytes" }` gives a `Uint8Array` over the file's bytes, the only export
@@ -1248,7 +1257,7 @@ check under the lock, then notify; a notify with nobody waiting keeps nothing fo
   wake-up cannot be taken by another task. A task registers while it still holds the
   lock: a notify that follows a change made under the lock always finds it.
 - *PC*: `WakeAllConditionVariable` / `pthread_cond_broadcast` instead of waking one.
-- *Cost*, measured on the ESP32-P4 (temp/wsp4/sigbench, three runs before and after): an
+- *Cost*, measured on the ESP32-P4 (three runs before and after): an
   awaited I2C read of a byte 270 -> 267 µs; an awaited `show()` of 16 x 16 pixels 190 ->
   258 µs (about 70 µs more per frame handed to the render task; NOT explained: the I2C
   path has as many waits and pays nothing); a `show()` of 300 x 60 2.6 -> 2.1 ms, the
@@ -1789,16 +1798,16 @@ await lcd.show();                                   // or show(x, y, width, heig
   measures are written at the top of `common/draw/draw.cpp`.
 - **One transaction per image** (2026-11-18, user): `sys/draw` `show()` sends the area to the
   controller (MIPI DCS 0x2A, 0x2B, 0x2C, DC low) and the pixels as ONE queued transaction;
-  `stdlib/display` made 5 synchronous SPI calls per image before. temp/wtstats on the
+  `stdlib/display` made 5 synchronous SPI calls per image before. Measured on the
   WT32-SC01 (a counter of 200 x 50 shown in a loop that awaits each show): 70 -> 84 images
   a second, JS thread 73 % -> 71 % (about 8.5 ms of JS per image left). Measured
-  afterwards (temp/wttiming, 2026-11-18): the cost is the synchronous call of
+  afterwards (2026-11-18): the cost is the synchronous call of
   `Display.show()`, about 7 ms whatever the area (10 x 10 or 480 x 320); `sys/draw` `show()`
   called directly returns in 2 to 3 ms; on this board a jsbind call costs 0.1 to 0.2 ms, one
   that makes an object of 4 properties about 0.5 ms (Math.abs 12 us). The 4 ms between the
   two are not explained; left there (user: the P4 is faster anyway). The load meter counts
   whole milliseconds and timer wake-ups fall on ticks: "JS %" around timers is overstated.
-- **Speed on the WT32-SC01** (temp/wtgauge: two gauges of 448 x 250 with text): 4.3 images
+- **Speed on the WT32-SC01** (two gauges of 448 x 250 with text): 4.3 images
   a second at first, 15.5 after the work above; a full screen 70 ms (61 ms of wire at
   40 MHz); rendering 34 ms an image. In the twin: 21.7 images a second (its SPI takes the
   wire time, its rendering costs nothing).
@@ -1884,7 +1893,7 @@ likewise (`export { ... } from`, `export type { ... } from`). The parts' typings
 what is not public `@internal` and carry no `@compatibility` (they are not in the
 manual: TypeDoc documents the re-exported names on the page of `stdlib/ui`).
 `Component` calls the `Ui` through `this._ui` without importing `screen`: no cycle. Cost
-measured on the Open Nextion (`temp/onx35/uibench`): the same speed, the JS heap
+measured on the Open Nextion (`tools/bench/uibench`): the same speed, the JS heap
 +8.3 KB (458 536 -> 466 872 bytes, 7 modules more), the package +18 KB.
 
 - **Tree and pages**: `Component` (box, children, states as bits: active 1, checked 2,
@@ -1910,7 +1919,7 @@ measured on the Open Nextion (`temp/onx35/uibench`): the same speed, the JS heap
   cache makes no string (2026-12-09): a `Map` part -> table of 8 (states are 0 to 7, the
   table filled with null so that QuickJS keeps it a fast array), and the main part in the
   states asked last in a field of its own, returned first (most calls). Measured on the
-  Open Nextion (`temp/onx35/uibench`, a page of 77 components): `_style` 21-24 % of the
+  Open Nextion (`tools/bench/uibench`, a page of 77 components): `_style` 21-24 % of the
   JS thread -> 5-6 %; an image with a layout of the page 343-356 -> 254 ms, an image of a
   scrolling VBox 125 -> 101 ms. The
   theme describes its styles by component NAME, so importing it pulls no class (pruning
@@ -1986,7 +1995,7 @@ measured on the Open Nextion (`temp/onx35/uibench`): the same speed, the JS heap
   subtree (a font may change). `Tabs` places its content by its room
   (`_placesBySize()` false). Checked by `tests/ui.test.js` (4b: after each kind of
   change, the boxes equal those of a layout of the whole page). Measured on the Open
-  Nextion (`temp/onx35/uibench`, 77 components): an image after a text of another
+  Nextion (`tools/bench/uibench`, 77 components): an image after a text of another
   width 180-260 -> 32 ms, after a pressed button 254 -> 32 ms. Not done (user: when a
   program needs it): leaving out a limit that lies under another limit of the same
   image (today both are laid out, the lower one for nothing).
@@ -2013,7 +2022,7 @@ measured on the Open Nextion (`temp/onx35/uibench`): the same speed, the JS heap
   one after the other (its controller has its own memory).
 - **Icons**: Phosphor 2.1.2 bold (MIT), 10 icons, 4 bits, `ui-icons16.bin` (744 bytes)
   and `ui-icons24.bin` (1412 bytes) made by `tools/fonts/make-stdlib-fonts.sh`.
-- **Measured** on the Open Nextion 3.5 (ESP32-S3, PSRAM; demo `temp/onx35/uitest`): JS
+- **Measured** on the Open Nextion 3.5 (ESP32-S3, PSRAM): JS
   thread about 3 % at rest (the touch polled), JS heap 360 to 390 KB with the demo's
   three tabs (195 KB for the hand-drawn settings demo of `stdlib/scroll`): a board
   without PSRAM is still to measure. Its bytecode is 36 KB, read in place.
@@ -2221,7 +2230,7 @@ the P4's USB Serial/JTAG, the agent's link; "USB TO UART" is a CH343P on UART0 (
   drawn (rotation 90). One read of its report (81 bytes at 400 kHz): 2.1 ms.
 - *On the bus*: 0x18 (the ES8311 audio codec), 0x45, 0x5D.
 - Not done: the radio (ESP32-C6 on SDIO), audio, Ethernet, SD card, a twin. Demos:
-  `temp/wsp4/probe` (I2C scan and a test image), `temp/wsp4/ui` (the Tab5's demo).
+  an I2C scan with a test image, the Tab5's demo.
 
 **ESP32-C6** (2026-11-20, a custom board whose folder is kept out of the repository):
 ESP32-C6FH4 revision v0.2 as esptool reads it (one RISC-V core at 160 MHz, plus a
@@ -2241,17 +2250,17 @@ of the factory slot free); `qjsx flash` found the chip (id 13) and wrote it in 7
 - *JS stack* of 32 KB: 82 nested calls, 70 with locals, 470 levels of `JSON.parse`;
 - *speed*, flash in DIO then in QIO (`CONFIG_ESPTOOLPY_FLASHMODE_QIO` in the board's
   `sdkconfig.board`, same day; the bootloader switches the flash to four lines, the
-  image header stays DIO): `temp/allocfull` (ms) objects 1022 -> 1013, strings 620 ->
+  image header stays DIO): allocations (ms): objects 1022 -> 1013, strings 620 ->
   620, arrays 561 -> 561, properties 359 -> 331, json 2677 -> 1889, closures 441 -> 441,
   compute 2120 -> 2120; `await null` 3.3 us both; an awaited `setTimeout(0)` 114 -> 104
-  us (`temp/allocfull-c6*.log`, `temp/latbench-c6*.log`). QIO only helps what misses the
+  us. QIO only helps what misses the
   cache (json -29 %); the S3 gained about x1.6 with it. Debugger 72/72 again in QIO. The
   figures of the S3 board without PSRAM (2056 / 444 / 354 / 600 / 3173 / 553 / 1263)
   date from 2026-11-16, before engine changes R, V, W and X: not comparable as they are.
 - *twin* (same day): a board JSON of its own, kept out of the repository too (`"pins":
   31`, 2 UARTs and no `linkUart`: the link is the USB; ADC1 GPIO0 to 6; LEDC 6 outputs,
   4 timers, 80 MHz, 20 bits; SPI port 2 only; a RESET button). Debugger 72/72, proxy
-  33/33, cdp 53/53 against it; a probe (`temp/c6twin`) gives the same answers on the
+  33/33, cdp 53/53 against it; a probe gives the same answers on the
   twin and on the board (UARTs [0, 1], ADC on GPIO7 EINVAL, SPI port 3 ENOENT, the 7th
   PWM output EBUSY, 16 bits at 1 kHz). Its 1 I2C bus and 2 RMT channels come from the
   `"i2c"` and `"rmt"` sections of its JSON, made for it (6.6).
@@ -2666,7 +2675,7 @@ A library project (`qjsx mklib`, section 4.5) replaces `main` and `sources` with
 > `tests/serial.test.js`, `tests/twintcp.test.js`, `tests/twinwire.test.js`,
 > `tests/pwm.test.js`, and tried in the browser pane. 2026-11-17: the WT32-SC01 (an original
 > ESP32) with its screen, the part `st7796-320x480`, drawn by `stdlib/display` and `sys/draw`
-> as on the board (`tests/display.test.js`, tried in the browser pane with `temp/wt32twin`).**
+> as on the board (`tests/display.test.js`, tried in the browser pane).**
 
 ![The page of the twin](images/twin.jpg)
 
@@ -2927,7 +2936,7 @@ the PC's speed, deployed and debugged exactly as on the board (`qjsx deploy`, `q
     awake, on, inverted, brightness, turn, rects: [{ x, y, width, height, pixels }] }`;
     nothing when nothing changed. The action `"refresh"` sends the whole glass (a page that
     opens asks for it, and again once a second until a whole glass came). Measured with
-    the WT32-SC01's text demo (`temp/wt32twin`: two areas shown 10 times a second, 1.1 MB
+    the WT32-SC01's text demo (two areas shown 10 times a second, 1.1 MB
     of pixels a second; 2026-11-17): Debug, the model's JS 684 -> 178 ms a second, the
     base64 sent 1957 -> 511 KB a second, the process 78 % -> 34 % of a core; Release, the
     model 72 ms a second, the process 21 % (before the fix of the trace below) -> 10 % of a
@@ -3171,8 +3180,10 @@ disk. Model: Deno's — nothing is allowed unless granted.
 
 > **Status: written on 2026-11-19 for the ESP32 family**, tried on the Waveshare ESP32-P4
 > kit (its USB Serial/JTAG) and on the WT32-SC01 (an original ESP32 behind a CP210x
-> bridge): the firmware written and checked, the agent answers after. Not tried: an
-> ESP32-S3, the Tab5. UF2 (RP2350) and PJRC's loader (Teensy): later.
+> bridge): the firmware written and checked, the agent answers after; on an ESP32-S3
+> on 2026-12-10 (the ITEAD Open Nextion 3.5, CH340K bridge: four files, the
+> application of 1.19 MB in 30 s). Not tried: the Tab5. UF2 (RP2350) and PJRC's loader
+> (Teensy): later.
 
 **Why** (user): whoever gets a release of qjsx must have no tool to install to put its
 firmware on a board: no Python, no esptool, no ESP-IDF.
@@ -3220,16 +3231,27 @@ qjsx flash --port COM32 --firmware ports/esp32/build-waveshare-p4-module-7a [--b
 - **Tests**: `tests/flasher.test.js` (26 checks, in run-tests.sh) gives the flasher a
   port played in JS, which behaves as the loader of the ROM (frames, commands, the lines
   that reset the chip): the two ways in, an original ESP32, an image of another chip,
-  a flash that holds something else, a chip that never answers.
+  a flash that holds something else, a chip that never answers. Since 2026-12-10 also
+  `chipInfo()` (37 checks in all).
+- **`qjsx chip --port <port>`** (user, 2026-12-10): which chip a board has and its base
+  MAC, read through the same loader of the ROM, whatever the board runs (no qjsx
+  firmware needed); the chip restarted after. The flasher exports
+  `async chipInfo({ port, log })` -> `{ chip, mac }`: the name from the chip id of
+  `GET_SECURITY_INFO`, the MAC from two eFuse registers read by `READ_REG` (low 32 bits,
+  then the high 16). The addresses are known for the original ESP32, the ESP32-S3, the
+  ESP32-C6 and the ESP32-P4 (`MAC_EFUSE` of flashers/esp32.js); tried on boards against
+  `esptool read-mac`: aqua (S3), the Tab5 (P4), the WT32-SC01 (ESP32), a C6 board
+  (esptool's "BASE MAC"; it also prints an 8-byte form with ff:fe inserted, for IEEE
+  802.15.4). Another chip gives `mac` null.
 
 ## 7. Open points and points to verify
 
 ### 7.1 To verify (flagged as such in the sources)
 
 - Running the bytecode straight from flash with `JS_READ_OBJ_ROM_DATA`: done since
-  2026-11-16 (change S, 4.1 "Executed in place"); still open from that work: tables of
-  variables in place (its step 3), the fingerprint of the names checked at the upload,
-  the RP2350.
+  2026-11-16 (change S, 4.1 "Executed in place"); the tables of variables in place (its
+  step 3) since 2026-12-10 (change AI); still open from that work: the fingerprint of the
+  names checked at the upload, the RP2350.
 - js-debug target type for the "attach" configuration: settled, `node` (3.9, 6.5).
 - The explanation of the microbench differences (inlining of `static` functions by gcc) is an
   unverified hypothesis.

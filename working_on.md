@@ -175,7 +175,7 @@ code first). They change nothing of the style pass, which kept the behaviour as 
 
 ## Found by the review of lib/stdlib (2026-12-09)
 
-Checked in the code (detail and the style findings: `temp/review-stdlib.md`).
+Checked in the code.
 
 43. **`ui/theme.js` `Theme._prepare()` returns before setting `scale`** when the styles are
     not a function (`new Theme({ styles: {...} })`, or a default theme reused by a

@@ -68,7 +68,7 @@ Give the user one list sorted by severity, with for each: what it does, where, h
 shows, the size of the fix, the risk. The user decides which ones are taken. Nothing is
 changed in the engine before that (`CLAUDE.md`: engine changes are agreed first).
 
-Keep that numbered list in a file (`temp/`, or its lines in the log below): the numbers
+Keep that numbered list in the log below: the numbers
 of the fixes set aside mean nothing once the conversation is gone (lost for the review
 of 2026-12-07).
 
