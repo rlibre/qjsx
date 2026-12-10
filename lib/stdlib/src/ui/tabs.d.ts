@@ -5,15 +5,11 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-/**
+/*
  * `Tabs` of `stdlib/ui`: a bar of titles and the chosen tab's content.
  * A part of `stdlib/ui`: a program imports `stdlib/ui`.
- *
- * @module stdlib/ui/tabs
  */
-declare module "stdlib/ui/tabs" {
-    import type { Color, IconName, Style, StyleSheet, Box, ResolvedStyle } from "stdlib/ui/base";
-    import { Component, HBox, ComponentOptions, PointerEvent, DrawContext } from "stdlib/ui/component";
+declare module "stdlib/ui" {
 
     /** A tab of {@link Tabs}. */
     export interface Tab {

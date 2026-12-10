@@ -60,7 +60,7 @@ import { checkImports, pruneModules } from "qjsx:prune";
 import { readBytesFile, bytesModule, bytesEntry } from "qjsx:bytes";
 import { NAMES_ENTRY, NAMES_ALIGNMENT, BYTECODE_ALIGNMENT, shortBuildId, projectPackages } from "qjsx:packages";
 import {
-    readLibrary, libraryModule, libraryBytesFile, libraryOf, isNativeModule, bareNameError, madeByThisCompiler,
+    readLibrary, libraryModule, libraryBytesFile, libraryOf, isNativeModule, bareNameError, madeByThisCompiler, moduleOfPart,
     standardLibraryFile, STANDARD_LIBRARY, NATIVE_PREFIXES,
 } from "qjsx:library";
 
@@ -264,6 +264,12 @@ function importedModule(importer, imported, libraries, natives) {
 
     // a module of a known library
     if (library !== undefined) {
+        // a part of a glued module: the module is what a program imports
+        const owner = moduleOfPart(library, imported.name);
+        if (owner !== undefined) {
+            throw new Error(`${where}: a part of the module '${owner}', which no program imports: import '${owner}'`);
+        }
+
         if (!library.modules.has(imported.name)) {
             throw new Error(`${where}: the library '${library.name}' (${library.file}) has no such module`);
         }

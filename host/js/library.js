@@ -36,7 +36,11 @@
 //
 // manifest.modules[]: { name ("sensors/bme280"), buildId, sourceHash,
 // bytecode, debug, outline, source (entry names), imports ([{ name, bytes }]:
-// the modules it imports, 'bytes' true for a file imported as bytes) }.
+// the modules it imports, 'bytes' true for a file imported as bytes), parts
+// (the module names of the parts of a glued module, which no program may
+// import; empty for a plain module, absent before) }.
+// A module glued from parts ("ui": ["src/ui.js", "src/ui/*.js"] in qjsx.json,
+// qjsx:glue) is one module like the others: its source is the glued text.
 // A library made before the outlines has no 'outline': its modules are
 // compiled again from their sources when a program uses them. One of format
 // 1 (before the imports of bytes) lists its imports as plain names.
@@ -51,6 +55,7 @@ import { loadProject, PROJECT_FILE } from "qjsx:project";
 import { encodeText, executableFolder } from "qjsx:util";
 import { compileModule, compilerId, normalizeImport, BYTECODE_VERSION } from "qjsx:compile";
 import { readBytesFile, bytesFile, bytesEntry } from "qjsx:bytes";
+import { glueModule } from "qjsx:glue";
 
 // ### Constants ###############################################################
 
@@ -158,14 +163,26 @@ export function makeLibrary(directory, outputFile) {
     const entries = [];
     const warnings = [];
     const bytesFiles = new Map();   // module name -> file imported as bytes (qjsx:bytes bytesFile)
+    const parts = new Map();        // module name of a part of a glued module -> that module's name
 
-    for (const [key, sourcePath] of Object.entries(project.modules)) {
+    for (const [key, value] of Object.entries(project.modules)) {
+        // its source: a file, or the text glued from its parts
         const name = `${project.name}/${key}`;
-        const source = fs.readFileSync(join(directory, sourcePath), "utf8");
+        const read = readModuleSource(directory, name, value);
+        const sourcePath = read.sourcePath;
+        const source = read.source;
         const compiled = compileModule(name, source);
 
-        // its warnings, with the file they are in
-        for (const warning of compiled.warnings) {
+        // the parts of a glued module: no other module may import them
+        for (const partName of read.partNames) {
+            parts.set(partName, name);
+        }
+
+        // its warnings, with the file they are in (a glued module: those of
+        // its files, compiled alone, each with its file)
+        const moduleWarnings = read.warnings ?? compiled.warnings;
+
+        for (const warning of moduleWarnings) {
             warnings.push({ file: sourcePath, ...warning });
         }
 
@@ -193,6 +210,7 @@ export function makeLibrary(directory, outputFile) {
             outline: `outline/${key}.json`,
             source: `src/${key}.js`,
             imports,
+            parts: read.partNames,
         };
 
         modules.push(module);
@@ -227,6 +245,12 @@ export function makeLibrary(directory, outputFile) {
                 }
 
                 continue;
+            }
+
+            // a part of a glued module: only that module has it
+            const owner = parts.get(imported);
+            if (owner !== undefined) {
+                throw new Error(`${module.name} imports '${imported}', a part of the module '${owner}': import '${owner}'`);
             }
 
             // a module of this library: it must be one of its modules
@@ -287,6 +311,26 @@ export function makeLibrary(directory, outputFile) {
         size: archive.length,
         warnings,
     };
+}
+
+/**
+ * The source of the module 'name' of a library project, from its value in
+ * 'modules': a path, or a list (its source, then its parts) glued by
+ * qjsx:glue. Returns { sourcePath, source, warnings, partNames }:
+ * 'warnings' is undefined for a plain file (its compilation gives them),
+ * 'partNames' the module names of its parts (none for a plain file).
+ */
+function readModuleSource(directory, name, value) {
+    // a plain file
+    if (typeof value === "string") {
+        const source = fs.readFileSync(join(directory, value), "utf8");
+        return { sourcePath: value, source, warnings: undefined, partNames: [] };
+    }
+
+    // a glued module: its text, the warnings of its files, its parts
+    const glued = glueModule(directory, name, value);
+    const partNames = Array.from(glued.partNames.keys());
+    return { sourcePath: value[0], source: glued.source, warnings: glued.warnings, partNames };
 }
 
 /**
@@ -362,6 +406,22 @@ function entryOf(library, entryName) {
     }
 
     return bytes;
+}
+
+/**
+ * The name of the glued module of an open library that has the part
+ * 'name' ("stdlib/ui/component" -> "stdlib/ui"); undefined when none has.
+ */
+export function moduleOfPart(library, name) {
+    for (const module of library.modules.values()) {
+        // a library made before the parts lists none
+        const parts = module.parts ?? [];
+        if (parts.includes(name)) {
+            return module.name;
+        }
+    }
+
+    return undefined;
 }
 
 /**

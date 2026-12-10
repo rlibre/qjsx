@@ -6,6 +6,13 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
 
 ## Où on en est
 
+- (10/12, après-midi) : **`qjsx build` / `mklib` affichent version et temps** ;
+  **changement moteur AJ** (entiers courts lus sans `js_atod` : −33 % sur la carte) ;
+  **AK** (tables des modules libérées après le démarrage d'un paquet : −3,1 Ko) ;
+  **modules recollés par `mklib`** (`qjsx:glue`, `stdlib/ui` en un seul module :
+  −3,0 Ko de plus). Open Nextion : firmware normal avec AJ et AK, `uibench` installé.
+  Le placement du code peut faire doubler le temps d'une même opération sur la carte
+  (témoin d'AJ : décimaux 70 / 110 / 150 ms selon le firmware).
 - (09/12) : **passe de style de tout `host/js`** (règles du 09/12 de
   `doc/coding-rules.md`) ; nouveaux modules `qjsx:packages` et `qjsx:inflate` ; CRC en C
   dans `sys/crypto` (`crc32`, `crc16ccitt`) ; `qjsx.json` en JSONC ; une fonction trop
@@ -206,22 +213,9 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
         le corrige sur le PC (non essayé sur les cartes) ;
       - `slice` d'un tableau à trous (cœur de `array_hole_length_decr`, ×2) : il faut
         LTO ET pas de P pour retrouver l'original (mesuré avec gcc 13) ;
-      - les conversions de chaînes : la proposition n° 1 de `dtoa` (ci-dessous)
+      - les conversions de chaînes : la proposition n° 1 de `dtoa` (FAITE le 10/12,
+        changement moteur AJ)
         rattrape l'essentiel sans toucher à P.
-- [ ] **Conversion chaîne -> nombre : raccourci pour les entiers** (utilisateur, 10/12 ;
-      proposition n° 1 de la relecture de `dtoa`) : aujourd'hui `js_atod` (dtoa.c) passe
-      tout en grands entiers, même `"42"` (« XXX: add fast path for small integers » de
-      Bellard, dtoa.c:1353). Dans `js_atof` (`core/conversions.c`, après le parcours de
-      la chaîne, avant la copie dans `buf1`) : base 10, `ATOD_TYPE_FLOAT64`, pas de `_`,
-      19 chiffres au plus, ni `.` ni exposant -> lire l'entier en `uint64` ; `-0` reste
-      un double ; <= INT32_MAX -> valeur `INT` directe ; < 2^53 -> `JS_NewFloat64`
-      (exact) ; sinon le chemin actuel. Même raccourci dans `json_parse_number`
-      (`builtins/json.c`, qui appelle `js_atod` directement). Exact (entiers seulement),
-      AUCUN calcul flottant : gain sur les cartes sans FPU double (plus d'appels de
-      flottant logiciel de `JS_NewFloat64`), ≈ 100-150 octets de code. Sert à
-      `Number(s)`, `+s`, l'arithmétique avec une chaîne, `parseInt` / `parseFloat`,
-      `JSON.parse`. Gain estimé sur le PC (non mesuré) : `string_to_int` ≈ 64 ->
-      40-45 ns.
 - [ ] L'ordre des opcodes a-t-il une importance ? (numérotation de quickjs-opcode.h ;
       l'ajout de `OP_debugger` avant `nop` a décalé tous les opcodes courts).
 - [ ] **Évaluer le gain à retirer BigInt** (utilisateur : « trop pour une board ») :
@@ -247,6 +241,35 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
       tableaux (entrées d'import, d'export, de modules requis), chaque petit bloc avec
       son en-tête d'allocation ; par nom importé : une entrée d'import, une d'export,
       une variable de fermeture.
+      **Discussion du 10/12 (en cours, rien de codé)** : solutions comparées : attribut
+      d'import `with { inline: "true" }` (idée du 09/12), déclaration dans le
+      `qjsx.json` de la bibliothèque, alléger le moteur après le démarrage, tout le
+      programme recollé au build ; « `stdlib/ui` en un seul fichier à la main » ÉCARTÉ
+      par l'utilisateur. Choix de l'utilisateur : les parties ne sont plus importables
+      (`stdlib/ui/component` refusé : accepté) ; forme du `qjsx.json` (variante b) :
+      `"ui": ["src/ui.js", "src/ui/*.js"]` (le premier fichier est le module, l'ordre
+      vient des imports) ; typages : tout déclaré dans le seul module `stdlib/ui`, les
+      `.d.ts` des parties ne déclarent plus de module public. Non tranché : le débogueur
+      montre le texte recollé (proposé) ou les fichiers d'origine ; refus du build
+      proposés : nom en double, `import * as`, cycle entre parties.
+      **Essai jetable du 10/12** (Open Nextion, firmware de mesure, `stdlib/ui` recollé
+      à la main, 7 parties en 1 module, 16 noms, après `__gc()`) : mémoire réellement
+      utilisée 105 973 -> 101 587 o (**−4,4 Ko**, pas 8) ; `jsHeap` (blocs de
+      l'allocateur, ≈ 3 Ko chacun) 216 472 -> 216 712 o : le gain reste dans des blocs
+      déjà pris. Les +8,3 Ko du 09/12 étaient lus en `jsHeap` (par paliers). Paquet
+      735 782 -> 721 826 o.
+      **Allègement du moteur FAIT le 10/12 (changement AK)** : tables des modules et
+      promesse libérées une fois le paquet démarré : −3,1 Ko utilisés (−4 Ko de
+      `jsHeap`) pour le même programme ; avec la fusion à la main en plus : −1,8 Ko de
+      plus (−6,2 Ko en tout).
+      **Fusion FAITE le 10/12** (`qjsx:glue`, `stdlib/ui` recollé par `mklib`, décision
+      « Cost of a module ») : mesuré sur l'Open Nextion, mémoire utilisée une fois
+      démarré 102 897 -> 99 860 o (−3,0 Ko ; 106 069 avant AK : −6,2 Ko en tout) ;
+      `jsHeap` inchangé (212 608 o : la place libérée reste dans des blocs déjà pris) ;
+      paquet 737 222 -> 729 093 o ; `uibench` scroll 96,4 ms/image. Restent : les
+      champs de `JSModuleDef` qui ne servent qu'au chargement (≈ 80 o par module, ≈ 80
+      endroits de `core/modules.c`), non faits ; une table vers les fichiers d'origine
+      pour le débogueur (il montre le texte recollé), si l'utilisateur la veut.
 - [ ] **Paquet exécuté en place, suite** : l'empreinte des noms vérifiée dès l'upload
       (aujourd'hui au lancement seulement), la RP2350. engine-changes.md S.
 - [ ] **Chargement paresseux du bytecode des fonctions** (« delay-load », idée de
@@ -296,10 +319,6 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
       ligne tous les 10 % d'un fichier de plus de 256 Ko (`flashers/esp32.js`,
       `PROGRESS_STEP`) ; une barre sur une seule ligne, qui avance sur place (`\r`), quand
       la sortie est un terminal.
-- [ ] **`qjsx build` affiche le temps de compilation et la version de qjsx** (utilisateur,
-      10/12) : aujourd'hui il n'affiche que le fichier, le nombre de modules, la taille et
-      l'identifiant du build (`host/js/cli.js`, après `built ...`). Sans doute aussi pour
-      `qjsx mklib`, à voir.
 - [ ] **Modules natifs chargeables** (utilisateur, 07/12 ; discuté, rien de fait, à
       concevoir avant tout code). Idée : le firmware de base ne contient rien de l'écran ;
       quand un programme en a besoin, on ajoute le code C (pilote, `sys/draw`...).

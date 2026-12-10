@@ -84,18 +84,6 @@
  * @module stdlib/ui
  */
 declare module "stdlib/ui" {
-    export { Theme, defaultTheme } from "stdlib/ui/theme";
-    export { Ui } from "stdlib/ui/screen";
-    export { Component, VBox, HBox } from "stdlib/ui/component";
-    export { Label, Button, Switch, Checkbox, Slider, Image, Canvas, AppBar } from "stdlib/ui/controls";
-    export { List } from "stdlib/ui/list";
-    export { Tabs } from "stdlib/ui/tabs";
-
-    export type { Color, IconName, Style, StyleSheet, Box, ResolvedStyle } from "stdlib/ui/base";
-    export type { ThemeOptions } from "stdlib/ui/theme";
-    export type { UiOptions } from "stdlib/ui/screen";
-    export type { PointerEvent, DrawContext, ComponentOptions } from "stdlib/ui/component";
-    export type { LabelOptions, ButtonOptions, ToggleOptions, SliderOptions, ImageOptions, CanvasOptions, AppBarOptions } from "stdlib/ui/controls";
-    export type { ListItem, ListClickEvent, ListOptions } from "stdlib/ui/list";
-    export type { Tab, TabsOptions } from "stdlib/ui/tabs";
+    // the names of stdlib/ui are declared by the typings of its parts
+    // (src/ui/*.d.ts), in blocks of this same module
 }

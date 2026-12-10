@@ -5,15 +5,12 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-/**
+/*
  * `Theme` and `defaultTheme()` of `stdlib/ui`.
  * A part of `stdlib/ui`: a program imports `stdlib/ui`.
- *
- * @module stdlib/ui/theme
  */
-declare module "stdlib/ui/theme" {
+declare module "stdlib/ui" {
     import type { Display, DisplayFont as Font } from "stdlib/display";
-    import type { Color, IconName, Style, StyleSheet, Box, ResolvedStyle } from "stdlib/ui/base";
 
     /** What a {@link Theme} is made with. */
     export interface ThemeOptions {

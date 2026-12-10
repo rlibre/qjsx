@@ -5,16 +5,12 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-/**
+/*
  * `Component`, `VBox` and `HBox` of `stdlib/ui`.
  * A part of `stdlib/ui`: a program imports `stdlib/ui`.
- *
- * @module stdlib/ui/component
  */
-declare module "stdlib/ui/component" {
+declare module "stdlib/ui" {
     import type { Display, DisplayFont as Font } from "stdlib/display";
-    import type { Color, IconName, Style, StyleSheet, Box, ResolvedStyle } from "stdlib/ui/base";
-    import type { Ui } from "stdlib/ui/screen";
 
     /**
      * What a pointer event tells: where the finger is in the component

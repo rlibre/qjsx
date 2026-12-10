@@ -60,11 +60,13 @@ void js_mark_module_def(JSRuntime *rt, JSModuleDef *m,
     JS_MarkValue(rt, m->private_value, mark_func);
 }
 
-void js_free_module_def(JSRuntime *rt, JSModuleDef *m)
+/* qjsx: frees the tables of the module, used to load it: requested modules,
+   exports, star exports, imports, async parents; they are left empty
+   (engine change AK: also called once a package has started, see
+   JS_ReleaseModuleLoadData()) */
+static void js_free_module_tables(JSRuntime *rt, JSModuleDef *m)
 {
     int i;
-
-    JS_FreeAtomRT(rt, m->module_name);
 
     for(i = 0; i < m->req_module_entries_count; i++) {
         JSReqModuleEntry *rme = &m->req_module_entries[i];
@@ -90,6 +92,63 @@ void js_free_module_def(JSRuntime *rt, JSModuleDef *m)
     }
     js_free_rt(rt, m->import_entries);
     js_free_rt(rt, m->async_parent_modules);
+
+    /* nothing left: the loops over these tables see no entry */
+    m->req_module_entries = NULL;
+    m->req_module_entries_count = 0;
+    m->req_module_entries_size = 0;
+    m->export_entries = NULL;
+    m->export_entries_count = 0;
+    m->export_entries_size = 0;
+    m->star_export_entries = NULL;
+    m->star_export_entries_count = 0;
+    m->star_export_entries_size = 0;
+    m->import_entries = NULL;
+    m->import_entries_count = 0;
+    m->import_entries_size = 0;
+    m->async_parent_modules = NULL;
+    m->async_parent_modules_count = 0;
+    m->async_parent_modules_size = 0;
+}
+
+/* qjsx: frees, for every module evaluated to its end, what only served to
+   load it: its tables (js_free_module_tables()) and the promise of its
+   evaluation (engine change AK). For a package, once its main module is
+   evaluated: a package imports nothing later (import() is refused when it
+   is built), so nothing reads them again. A module still evaluating (top
+   level await) or that failed keeps everything. After it, a new module
+   cannot import these ones, and the namespace of one of them, if not made
+   yet (it is made when an import * as links), would come out empty. */
+void JS_ReleaseModuleLoadData(JSContext *ctx)
+{
+    JSRuntime *rt = ctx->rt;
+    struct list_head *el;
+
+    list_for_each(el, &ctx->loaded_modules) {
+        JSModuleDef *m = list_entry(el, JSModuleDef, link);
+        BOOL done = (m->status == JS_MODULE_STATUS_EVALUATED &&
+                     !m->eval_has_exception);
+        /* still evaluating, or failed: kept as it is */
+        if (!done)
+            continue;
+
+        js_free_module_tables(rt, m);
+
+        JS_FreeValueRT(rt, m->promise);
+        JS_FreeValueRT(rt, m->resolving_funcs[0]);
+        JS_FreeValueRT(rt, m->resolving_funcs[1]);
+        m->promise = JS_UNDEFINED;
+        m->resolving_funcs[0] = JS_UNDEFINED;
+        m->resolving_funcs[1] = JS_UNDEFINED;
+    }
+}
+
+void js_free_module_def(JSRuntime *rt, JSModuleDef *m)
+{
+    JS_FreeAtomRT(rt, m->module_name);
+
+    /* qjsx: the tables freed by js_free_module_tables() (engine change AK) */
+    js_free_module_tables(rt, m);
 
     JS_FreeValueRT(rt, m->module_ns);
     JS_FreeValueRT(rt, m->func_obj);

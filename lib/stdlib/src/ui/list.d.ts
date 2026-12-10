@@ -5,15 +5,11 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-/**
+/*
  * `List` of `stdlib/ui`: rows drawn from data.
  * A part of `stdlib/ui`: a program imports `stdlib/ui`.
- *
- * @module stdlib/ui/list
  */
-declare module "stdlib/ui/list" {
-    import type { Color, IconName, Style, StyleSheet, Box, ResolvedStyle } from "stdlib/ui/base";
-    import { Component, HBox, ComponentOptions, PointerEvent, DrawContext } from "stdlib/ui/component";
+declare module "stdlib/ui" {
 
     /** An item of a {@link List} drawn by the default rows. */
     export interface ListItem {

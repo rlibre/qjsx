@@ -44,7 +44,12 @@
 //     "version": "1.0.0",             as "sensors/<module>"
 //     "modules": {                    module -> source file
 //       "bme280": "src/bme280.js",    import { read } from "sensors/bme280";
-//       "filter": "src/filter.js"
+//       "filter": "src/filter.js",
+//       "ui": ["src/ui.js", "src/ui/*.js"]
+//                                     a module glued from parts: its source
+//                                     first, then its parts (patterns allowed),
+//                                     which no other module may import
+//                                     (qjsx:glue)
 //     },
 //     "output": "build/packages"      where sensors.qjslib is written
 //   }
@@ -107,6 +112,32 @@ const PERMISSION_KINDS = ["read", "write", "net", "env", "serial"];
 const TWIN_PORTS = ["agent", "ui", "usb", "uart"];
 
 // #############################################################################
+
+/**
+ * True when 'source', a value of 'modules', is the path of a source file, or
+ * a list of at least two paths: the source, then the patterns of its parts.
+ */
+function isModuleSource(source) {
+    // the path of a source file
+    if (typeof source === "string") {
+        return true;
+    }
+
+    // else a list of paths: a source and at least one part
+    const isList = Array.isArray(source) && source.length >= 2;
+    if (!isList) {
+        return false;
+    }
+
+    for (const path of source) {
+        // one element that is not a path: not a module source
+        if (typeof path !== "string") {
+            return false;
+        }
+    }
+
+    return true;
+}
 
 /**
  * True when 'name' is a valid module name: elements separated by '/', each
@@ -347,14 +378,15 @@ export function loadProject(directory) {
         }
     }
 
-    // modules of a library: valid names, each the path of its source
+    // modules of a library: valid names, each the path of its source, or a
+    // list: its source, then the patterns of its parts (qjsx:glue)
     for (const [module, source] of Object.entries(settings.modules ?? {})) {
         if (!isModuleName(module)) {
             throw new Error(`${file}: module name '${module}' may only contain letters, digits, '.', '_', '-' and '/'`);
         }
 
-        if (typeof source !== "string") {
-            throw new Error(`${file}: 'modules.${module}' must be the path of its source file`);
+        if (!isModuleSource(source)) {
+            throw new Error(`${file}: 'modules.${module}' must be the path of its source file, or a list: its source, then its parts`);
         }
     }
 

@@ -68,6 +68,7 @@ check "typings: the names of every module and global match the runtime" "$BIN/qj
 check "bytecode reader: a truncated opcode is refused" "$BIN/qjsx-tests" run tests/bytecode.test.js
 check "BigInt.asUintN / asIntN as the modular arithmetic" "$BIN/qjsx" run tests/bigint.test.js
 check "fixes of QuickJS taken from upstream and PrimJS (engine change AB)" "$BIN/qjsx" run tests/upstream.test.js
+check "strings read as numbers, short integers (engine change AJ)" "$BIN/qjsx" run tests/numbers.test.js
 check "debugger support of the engine" "$BIN/qjsx-tests" run -A tests/debug.test.js
 check "region heap (JS heap of a raw region)" "$BIN/qjsx-tests" run -A tests/region_heap.test.js
 check "path names (join, extension, folder)" "$BIN/qjsx-tests" run -A tests/paths.test.js
@@ -94,6 +95,12 @@ PRUNE_PACKAGE=$(ls tests/fixtures/prune/build/packages/*.qjspkg 2>/dev/null | he
 check "a package with declarations left out runs like its sources" diff build/prune-source.txt build/prune-package.txt
 check "the same, without compiler" diff build/prune-source.txt build/prune-target.txt
 check "files imported as bytes (package entries, manifest, errors, build id)" "$BIN/qjsx" run -A tests/bytes.test.js
+check "modules glued from parts by mklib (library, refusals)" "$BIN/qjsx" run -A tests/glue.test.js
+# the package of a program that uses the glued module (built by
+# tests/glue.test.js), with and without compiler (like a device)
+GLUED_PACKAGE=$(ls build/glue-test/usekit/build/packages/*.qjspkg 2>/dev/null | head -1)
+check "a program runs with a glued module" bash -c "[ \"\$('$BIN/qjsx' run '$GLUED_PACKAGE')\" = '1 shape/2/3 x/y /' ]"
+check "a program runs with a glued module, without compiler" bash -c "[ \"\$('$BIN/qjsx-target' run '$GLUED_PACKAGE')\" = '1 shape/2/3 x/y /' ]"
 # the program of that fixture reads the files it imports as bytes: from the
 # disk when run from its sources, where they lie in its package otherwise
 BYTES_PACKAGE=$(ls tests/fixtures/bytes/build/packages/*.qjspkg 2>/dev/null | head -1)
@@ -156,6 +163,17 @@ check "package runs like the sources" diff build/demo-source.txt build/demo-pack
 "$BIN/qjsx-target" run "$PACKAGE" > build/demo-target.txt 2>&1
 check "package runs without compiler, with its library module" diff build/demo-source.txt build/demo-target.txt
 check "excluded file not packaged" bash -c "! grep -a -q 'ignored.test.js' '$PACKAGE'"
+
+# --- package whose modules are linked in every way (import * as, export *,
+# a renamed re-export, a cycle, a top-level await): it frees their tables once
+# started (engine change AK) and must still run like the sources.
+MODULES=tests/fixtures/modules
+rm -rf "${MODULES:?}/build"
+check "build modules" "$BIN/qjsx" build "$MODULES"
+MODULES_PACKAGE=$(ls "$MODULES"/build/packages/*.qjspkg 2>/dev/null | head -1)
+"$BIN/qjsx" run "$MODULES/src/main.js" > build/modules-source.txt 2>&1
+"$BIN/qjsx" run "$MODULES_PACKAGE" > build/modules-package.txt 2>&1
+check "package with modules linked in every way runs like the sources" diff build/modules-source.txt build/modules-package.txt
 
 # The package is a regular zip: an external tool must read it.
 if command -v unzip > /dev/null; then

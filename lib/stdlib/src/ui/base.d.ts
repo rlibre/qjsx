@@ -5,13 +5,11 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-/**
+/*
  * What the parts of `stdlib/ui` share: the types of the styles and of the rectangles.
  * A part of `stdlib/ui`: a program imports `stdlib/ui`.
- *
- * @module stdlib/ui/base
  */
-declare module "stdlib/ui/base" {
+declare module "stdlib/ui" {
     import type { DisplayFont as Font } from "stdlib/display";
 
     /** A color `0xRRGGBB`, or a color role of the theme (`"primary"`...). */
@@ -137,33 +135,4 @@ declare module "stdlib/ui/base" {
         /** As [top, right, bottom, left]. */
         padding: [number, number, number, number];
     }
-
-    /** @internal Pressed by a finger. */
-    export const ACTIVE: number;
-    /** @internal On (a switch, a checkbox, the chosen tab). */
-    export const CHECKED: number;
-    /** @internal Receives no finger. */
-    export const DISABLED: number;
-    /** @internal The state bits by name, for the selectors. */
-    export const STATE_BITS: Record<string, number>;
-    /** @internal The part of a component its own style is for. */
-    export const MAIN: string;
-    /** @internal The order of a new style rule. */
-    export function nextRuleOrder(): number;
-    /** @internal */
-    export function clamp(value: number, low: number, high: number): number;
-    /** @internal */
-    export function overlaps(a: Box, b: Box): boolean;
-    /** @internal */
-    export function intersection(a: Box, b: Box): Box | null;
-    /** @internal */
-    export function union(a: Box, b: Box): Box;
-    /** @internal */
-    export function surface(rect: Box): number;
-    /** @internal */
-    export function isSameRect(a: Box, b: Box): boolean;
-    /** @internal */
-    export function contains(rect: Box, x: number, y: number): boolean;
-    /** @internal A selector and its properties read into a rule. */
-    export function parseRule(selector: string, props: Style, order: number): object;
 }

@@ -121,6 +121,7 @@ before working on its subject.
 - **stdlib/touch without an interrupt pin**: 10 reads a second at rest.
 - **Bytecode reader**: truncated opcode refused (engine Z).
 - **Fixes of QuickJS taken from elsewhere**: upstream and PrimJS, technique only (engine AA, AB).
+- **Cost of a module: engine AK and modules glued from parts**: load tables freed once a package started; mklib glues "ui": ["src/ui.js", "src/ui/*.js"].
 
 ## Boards
 
@@ -138,7 +139,7 @@ where there is one). "free": the user allows flashing without asking (MAC checke
 | Waveshare ESP32-P4 7" | esp32 `waveshare-p4-module-7a` | `serial:COM32` | 30:ed:a0:e1:90:2c | ask |
 | A client's ESP32-S3 board "aqua", no PSRAM (not in git) | esp32 `aqua`, excluded by `.git/info/exclude` | `serial:COM40@921600` | 10:20:ba:68:e6:ec | ask |
 | The client's ESP32-C6 board (not in git) | esp32, excluded by `.git/info/exclude` | `serial:COM8` | cc:8d:a2:f7:56:e0 | ask |
-| ITEAD Open Nextion 3.5" (ESP32-S3) | esp32 `open-nextion-35` | `serial:COM38@921600` (seen as COM39, then COM43 on 2026-12-10) | 10:51:db:73:20:d8 | ask |
+| ITEAD Open Nextion 3.5" (ESP32-S3) | esp32 `open-nextion-35` | `serial:COM38@921600` (seen as COM39, then COM43 on 2026-12-10) | 10:51:db:73:20:d8 | free |
 | Olimex PICO2-XXL (RP2350) | rp2350 `olimex-pico2-xxl` | `serial:COM13` | | ask |
 | PJRC Teensy 4.0 (i.MX RT1062) | imxrt1062 `teensy40` | `serial:COM28` | | ask |
 | STM32MP157-DK2 (Linux) | the cross-built `qjsx` | `tcp:192.168.1.17:5555`, SSH as root by key | | — |

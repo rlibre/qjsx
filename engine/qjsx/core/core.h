@@ -300,6 +300,9 @@ JSBigInt *js_bigint_from_string(JSContext *ctx,
                                        const char *str, int radix);
 JSValue js_bigint_to_string1(JSContext *ctx, JSValueConst val, int radix);
 JSValue JS_CompactBigInt(JSContext *ctx, JSBigInt *p);
+/* qjsx: engine change AJ */
+BOOL js_parse_short_int(JSContext *ctx, const char *digits, int count,
+                        BOOL is_neg, JSValue *pval);
 JSValue js_atof(JSContext *ctx, const char *str, const char **pp,
                        int radix, int flags);
 JSValue JS_ToNumberFree(JSContext *ctx, JSValue val);

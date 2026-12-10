@@ -1052,6 +1052,12 @@ JSAtom JS_GetModuleName(JSContext *ctx, JSModuleDef *m);
 int JS_GetModuleRequestCount(JSModuleDef *m);
 JSAtom JS_GetModuleRequestName(JSContext *ctx, JSModuleDef *m, int index);
 JSValue JS_GetModuleNamespace(JSContext *ctx, JSModuleDef *m);
+/* qjsx: frees what only served to load the modules evaluated to their end
+   (tables of imports, exports and requested modules, promise of their
+   evaluation), once a program will import nothing more (a package: no
+   import()). After it, these modules cannot be imported by a new module.
+   Engine change AK. */
+void JS_ReleaseModuleLoadData(JSContext *ctx);
 
 /* JS Job support */
 

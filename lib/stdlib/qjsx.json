@@ -11,14 +11,7 @@
         "scroll": "src/scroll.js",
         "tasks": "src/tasks.js",
         "touch": "src/touch.js",
-        "ui": "src/ui.js",
-        "ui/base": "src/ui/base.js",
-        "ui/component": "src/ui/component.js",
-        "ui/controls": "src/ui/controls.js",
-        "ui/list": "src/ui/list.js",
-        "ui/screen": "src/ui/screen.js",
-        "ui/tabs": "src/ui/tabs.js",
-        "ui/theme": "src/ui/theme.js",
+        "ui": ["src/ui.js", "src/ui/*.js"],
         "usb": "src/usb.js"
     }
 }

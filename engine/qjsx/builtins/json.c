@@ -236,8 +236,10 @@ static int json_parse_number(JSONParseState *s, const uint8_t **pp)
 {
     const uint8_t *p = *pp;
     const uint8_t *p_start = p;
+    const uint8_t *int_start, *int_end;  /* qjsx: engine change AJ */
     int radix;
     double d;
+    JSValue val;  /* qjsx: engine change AJ */
     JSATODTempMem atod_mem;
     
     if (*p == '+' || *p == '-')
@@ -290,8 +292,12 @@ static int json_parse_number(JSONParseState *s, const uint8_t **pp)
             return json_parse_error_pos(s, p, "Unexpected number");
     }
 
+    /* qjsx: the integer part is kept for js_parse_short_int() below
+       (engine change AJ) */
+    int_start = p;
     while (is_digit(*p))
         p++;
+    int_end = p;
 
     if (*p == '.') {
         p++;
@@ -309,10 +315,23 @@ static int json_parse_number(JSONParseState *s, const uint8_t **pp)
         while (is_digit(*p))
             p++;
     }
+
+    /* qjsx: an integer, without fraction nor exponent: a short one is
+       read without js_atod() (engine change AJ) */
+    if (p == int_end) {
+        BOOL is_neg = (*p_start == '-');
+        int count = int_end - int_start;
+        if (js_parse_short_int(s->ctx, (const char *)int_start, count,
+                               is_neg, &val))
+            goto done_value;
+    }
+
     d = js_atod((const char *)p_start, NULL, 10, 0, &atod_mem);
  done:
+    val = JS_NewFloat64(s->ctx, d);
+ done_value:
     s->token.val = JSON_TOK_NUMBER;
-    s->token.u.num.val = JS_NewFloat64(s->ctx, d);
+    s->token.u.num.val = val;
     *pp = p;
     return 0;
 }

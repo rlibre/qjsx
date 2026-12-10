@@ -280,7 +280,8 @@ in the include path (no two headers share a name; keep it so).
   YD's settings + `QJSX_BOARD_DRAW`). ESP32-S3 revision v0.2, 8 MB octal PSRAM, 16 MB
   Puya flash (QIO works), MAC 10:51:db:73:20:d8, COM38 (`serial:COM38@921600`, CH340K).
   Factory firmware NOT saved (user: "on s'en fout"); flashed with `qjsx flash` (user's
-  "go" on the plan, no standing permission said). Debugger 72/72, proxy 33/33, cdp 53/53.
+  "go" on the plan). Flash it freely, MAC checked first (user, 2026-12-10: "ne me
+  demande plus pour flasher"); seen as COM43 since 2026-12-10. Debugger 72/72, proxy 33/33, cdp 53/53.
   Display: `type: "st7796"`, SCLK 5, MOSI 1, CS 2, DC 3, backlight 6, no reset (on the
   PCF8574, pulled up): orientation and colors as the WT32-SC01 (seen by the user). Touch:
   CST826 at 0x15 read by the `ft6336` type (same registers), polled. ITEAD's schematic and

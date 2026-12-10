@@ -538,6 +538,13 @@ bool startPackage(JSContext *ctx, void *startOpaque) {
     // evaluate the main module
     ok = evaluateMain(ctx, module, main);
     memory::release(main);
+
+    // then free what only served to load the modules: a package imports
+    // nothing later (no import() in a package)
+    if (ok) {
+        JS_ReleaseModuleLoadData(ctx);
+    }
+
     return ok;
 }
 

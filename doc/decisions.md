@@ -1689,3 +1689,32 @@ its details. Read the section of a subject before working on it.
   for-of; now −40 % against before AB). Tested on the PC and on the Open Nextion
   (`tests/upstream.test.js` 23/23, sizes of 2^29 + 1 incl.). Microbench: when the compiler
   changed, compare against the same engine without the changes (upstream-watch.md 4.6).
+
+## Cost of a module: engine AK and modules glued from parts
+
+- Cost of a module in RAM (user, 2026-12-09: about 520 bytes a module and 40 a name
+  imported, measured on the Open Nextion; discussed and done 2026-12-10). Solutions
+  compared: an import attribute `with { inline: "true" }` (idea of 2026-12-09), a
+  declaration in the `qjsx.json` of the library, freeing in the engine what only served
+  to load the modules, the whole program glued by `qjsx build`, `stdlib/ui` written
+  again as one file (REJECTED by the user). A throw-away trial measured the gain of
+  gluing `stdlib/ui` (8 files): 4.4 KB of memory used, not the 8 KB estimated (the
+  9 December figure was read in blocks of the allocator, by steps).
+- Engine change AK (user: "vas y puis mesure"; `doc/engine-changes.md` AK): once a
+  package has started, `JS_ReleaseModuleLoadData()` frees the tables of imports, exports
+  and requested modules and the promise of the evaluation of every module evaluated to
+  its end: −3.1 KB for a program using `stdlib/ui`. The fields of `JSModuleDef` used
+  only while loading (≈ 80 bytes a module) stay: about 80 places of `core/modules.c`.
+- Modules glued from parts, by `qjsx mklib` (user, 2026-12-10, after AK: "poursuivre la
+  fusion"; `doc/architecture.md` 4.5, `host/js/glue.js`): the module declares its
+  parts in the `qjsx.json` of the library, as a list, its source first (variant b
+  chosen by the user): `"ui": ["src/ui.js", "src/ui/*.js"]`; the order comes from the
+  imports. The parts are no longer modules: a program importing
+  `stdlib/ui/component` is refused (accepted by the user). Typings: everything declared
+  in the one module `stdlib/ui` (choice b of the user), the `.d.ts` of the parts are
+  blocks of it. The debugger shows the glued text (proposed, the user did not choose:
+  "je ne sais pas"; a table back to the original files may come later). Refusals agreed
+  with the plan: a name declared twice, a renaming import, a default import or export,
+  `import * as` / `export *` of a part, a re-export in a part, a cycle, a part nothing
+  imports. Left as it is (agreed with the plan): the copy of `stdlib` embedded in the
+  tool keeps the parts as modules for `qjsx run script.js`.

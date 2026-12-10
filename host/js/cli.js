@@ -806,9 +806,21 @@ function printWarnings(warnings) {
 }
 
 /**
+ * The last line of qjsx build and qjsx mklib: the version of qjsx and the time
+ * the command took, in seconds ('start': Date.now() when it began).
+ */
+function printVersionAndTime(start) {
+    const seconds = (Date.now() - start) / 1000;
+    console.log(`  qjsx ${qjsxVersion}, ${seconds.toFixed(2)} s`);
+}
+
+/**
  * qjsx build: the package of the project.
  */
 function buildCommand(args) {
+    // the whole command is timed, the typings included
+    const start = Date.now();
+
     // at most a folder
     const { positional } = parseArguments(args, {});
     if (positional.length > 1) {
@@ -843,6 +855,7 @@ function buildCommand(args) {
 
     console.log(`built ${result.file}`);
     console.log(`  ${result.scriptCount} module(s), ${result.size} bytes, build ${shortBuildId(result.buildId)}`);
+    printVersionAndTime(start);
     return 0;
 }
 
@@ -850,6 +863,9 @@ function buildCommand(args) {
  * qjsx mklib: the .qjslib of a library project.
  */
 function mklibCommand(args) {
+    // the whole command is timed
+    const start = Date.now();
+
     // at most a folder
     const { options, positional } = parseArguments(args, { values: ["output"] });
     if (positional.length > 1) {
@@ -861,6 +877,7 @@ function mklibCommand(args) {
     printWarnings(result.warnings);
     console.log(`built ${result.file}`);
     console.log(`  library ${result.name} ${result.version}, ${result.moduleCount} module(s), ${result.size} bytes`);
+    printVersionAndTime(start);
     return 0;
 }
 

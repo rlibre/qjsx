@@ -5,18 +5,13 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-/**
+/*
  * `Ui` of `stdlib/ui`: the interface on a display.
  * A part of `stdlib/ui`: a program imports `stdlib/ui`.
- *
- * @module stdlib/ui/screen
  */
-declare module "stdlib/ui/screen" {
+declare module "stdlib/ui" {
     import type { Display, DisplayFont as Font } from "stdlib/display";
     import type { Touch } from "stdlib/touch";
-    import type { Color, IconName, Style, StyleSheet, Box, ResolvedStyle } from "stdlib/ui/base";
-    import type { Theme } from "stdlib/ui/theme";
-    import type { Component } from "stdlib/ui/component";
 
     /** What a {@link Ui} is made with. */
     export interface UiOptions {

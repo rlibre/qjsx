@@ -77,6 +77,20 @@ or a firmware to be flashed again; `Z` for fixes only.
 
 ### Changed
 
+- `qjsx build` and `qjsx mklib` end with the version of qjsx and the time the command
+  took (`qjsx 0.3.2, 0.84 s`).
+- A string holding a decimal integer of at most 15 digits becomes a number faster
+  (`Number(s)`, `+s`, `parseInt`, `parseFloat`, `JSON.parse`...), without any floating
+  point computation: a third faster on the PC, more on a board without a double FPU.
+- Once a package has started, the tables that only served to link its modules (imports,
+  exports, modules requested) are freed: about 3 KB of JS heap less for a program that
+  uses `stdlib/ui`, more with more modules.
+
+- `qjsx mklib`: a module of a library may be glued from parts, `"ui": ["src/ui.js",
+  "src/ui/*.js"]` in `modules`: the library holds one module, which costs less RAM on a
+  board than one module per file. The parts are written like modules (they import each
+  other); what cannot be glued (a name declared twice, a renaming import, a cycle...) is
+  refused with its place.
 - The functions of a program take less JS heap on a board: the tables of their variables
   are read where the package lies, in flash, instead of being copied into RAM (about half
   of what each function takes; on an ESP32-S3 without PSRAM, 21.4 KB less for a program
@@ -99,10 +113,9 @@ or a firmware to be flashed again; `Z` for fixes only.
   with a page of 77 components, an image after a new text of another width takes 32 ms
   instead of 180-260, after a pressed button 32 ms instead of 254. `_contentChanged()`
   is now the same as `_changed()`.
-- `stdlib/ui` is made of parts, modules of the standard library of their own
-  (`stdlib/ui/component`, `stdlib/ui/controls`...); a program still imports
-  `stdlib/ui`, with the same names. A program that uses it takes about 8 KB more of
-  JS heap on a board (7 modules more), and its package about 18 KB more.
+- `stdlib/ui` is written in parts, files of its own (`src/ui/component.js`,
+  `src/ui/controls.js`...), glued into the one module `stdlib/ui` by `qjsx mklib`: a
+  program imports `stdlib/ui`, with the same names; the parts cannot be imported.
 - `stdlib/touch` without an interrupt pin reads the controller 10 times a second while
   nobody touches (was `rate`, 33 by default), then `rate` times a second while a finger
   is on the screen: about 3 % of the program's thread at rest on an ESP32-S3 instead of

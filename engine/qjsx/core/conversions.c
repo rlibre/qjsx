@@ -193,6 +193,49 @@ int skip_spaces(const char *pc)
 #error unsupported
 #endif
 
+/* qjsx: the longest decimal integer read by js_parse_short_int(): 15
+   digits stay below 2^53, so the value is always exact as a double
+   (engine change AJ) */
+#define JS_SHORT_INT_MAX_DIGITS 15
+
+/* qjsx: reads a short decimal integer without js_atod(), which converts
+   every number through big integers, and without any floating point
+   computation (software calls on a board without a double FPU). 'digits'
+   holds 'count' digits only, the sign apart. Returns FALSE, leaving *pval
+   unset, when it has more than JS_SHORT_INT_MAX_DIGITS digits: the caller
+   reads it as before (engine change AJ). */
+BOOL js_parse_short_int(JSContext *ctx, const char *digits, int count,
+                        BOOL is_neg, JSValue *pval)
+{
+    int64_t value;
+    int i;
+
+    /* too long: may not be exact on 64 bits, js_atod() reads it */
+    if (count > JS_SHORT_INT_MAX_DIGITS)
+        return FALSE;
+
+    /* the digits, most significant first */
+    value = 0;
+    for (i = 0; i < count; i++)
+        value = value * 10 + (digits[i] - '0');
+
+    /* -0 is not an integer: it stays a double */
+    if (is_neg && value == 0) {
+        *pval = __JS_NewFloat64(ctx, -0.0);
+        return TRUE;
+    }
+
+    if (is_neg)
+        value = -value;
+
+    /* an int32 when it fits, else a double, exact below 2^53 */
+    if (value >= INT32_MIN && value <= INT32_MAX)
+        *pval = JS_NewInt32(ctx, (int32_t)value);
+    else
+        *pval = __JS_NewFloat64(ctx, (double)value);
+    return TRUE;
+}
+
 /* return an exception in case of memory error. Return JS_NAN if
    invalid syntax */
 /* XXX: directly use js_atod() */
@@ -337,6 +380,14 @@ JSValue js_atof(JSContext *ctx, const char *str, const char **pp,
     case ATOD_TYPE_FLOAT64:
         {
             double d;
+            /* qjsx: a short decimal integer read without js_atod();
+               'buf' holds the sign, then digits only (engine change AJ) */
+            if (!is_float && radix == 10) {
+                const char *digits = buf + is_neg;
+                int count = j - is_neg;
+                if (js_parse_short_int(ctx, digits, count, is_neg, &val))
+                    break;
+            }
             d = js_atod(buf, NULL, radix, is_float ? 0 : JS_ATOD_INT_ONLY,
                         &atod_mem);
             /* return int or float64 */

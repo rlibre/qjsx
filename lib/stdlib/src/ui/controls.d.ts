@@ -5,16 +5,12 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-/**
+/*
  * The controls of `stdlib/ui`: `Label`, `Button`, `Switch`, `Checkbox`, `Slider`, `Image`, `Canvas`, `AppBar`.
  * A part of `stdlib/ui`: a program imports `stdlib/ui`.
- *
- * @module stdlib/ui/controls
  */
-declare module "stdlib/ui/controls" {
+declare module "stdlib/ui" {
     import type { Display, DisplayFont as Font } from "stdlib/display";
-    import type { Color, IconName, Style, StyleSheet, Box, ResolvedStyle } from "stdlib/ui/base";
-    import { Component, HBox, ComponentOptions, PointerEvent, DrawContext } from "stdlib/ui/component";
 
     /**
      * The options of a {@link Label}.

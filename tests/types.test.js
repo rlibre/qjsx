@@ -152,6 +152,18 @@ function readGlobalTyping(text) {
     return declared;
 }
 
+// Adds the names of the typing 'more' to 'declared' (two blocks of the same
+// module).
+function joinTypings(declared, more) {
+    for (const name of more.exports) {
+        declared.exports.add(name);
+    }
+
+    for (const [name, members] of more.classes) {
+        declared.classes.set(name, members);
+    }
+}
+
 // ### Comparing ################################################################
 
 // Checks that 'actual' and 'declared' (iterables of names) hold the same
@@ -239,7 +251,16 @@ for (const typing of TYPINGS) {
         continue;
     }
 
-    byModule.set(typing.name, readModuleTyping(typing.text));
+    // several typings of one module (the parts of a glued module, each a
+    // block of it): their names together, as TypeScript joins the blocks
+    const declared = readModuleTyping(typing.text);
+    const earlier = byModule.get(typing.name);
+    if (earlier !== undefined) {
+        joinTypings(earlier, declared);
+        continue;
+    }
+
+    byModule.set(typing.name, declared);
 }
 check(globals !== null, "common/runtime/modules/globals.d.ts exists");
 

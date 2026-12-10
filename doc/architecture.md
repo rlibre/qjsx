@@ -1113,6 +1113,37 @@ module name to its source file. It compiles each module under its full name, che
 that an import to the library itself does name one of its modules, notes the native
 modules imported, and writes `<output>/<name>.qjslib`.
 
+**Modules glued from parts** (2026-12-10, `host/js/glue.js`, `qjsx:glue`). A module of a
+library may be written as a source and parts: `"ui": ["src/ui.js", "src/ui/*.js"]` in
+`modules` (its source first, then patterns). Each part is a file written like a module,
+importing what it uses from the other parts, so that VS Code and the typings see it as
+usual; the library holds ONE module, the parts glued before the source. On a board each
+module costs RAM once loaded (its function, its tables) and so does each name imported
+between modules: `stdlib/ui`, 8 files, takes about 3 KB less glued (measured on the
+Open Nextion, after engine change AK).
+- `mklib` compiles each file alone (a syntax error names its file; its outline gives its
+  statements, imports and exports), orders the parts as their imports run, then writes
+  the glued text: a title line per file (`// ### src/ui/controls.js ###`), each file
+  with its lines kept, the imports between the files, the word `export` of the
+  declarations of the parts and the `from "<part>"` of the re-exports of the source
+  replaced by spaces. An import from another module stays (written again from the folder
+  of the source when relative; the same import of two files kept once).
+- The glued text is compiled as the module: the `.qjslib` holds it as its source, which
+  the debugger shows (the debugger and the stack traces count its lines); the manifest
+  record lists `parts`, the module names the parts would have.
+- Refused, with the place: a name declared by two files; an import from a part that
+  renames, takes the default export or the namespace; in a part `export default`, a
+  re-export, a renaming export clause; `export * from` a part; a cycle between parts; a
+  part nothing imports; a name a part does not declare; an import of a part by another
+  module of the library or by a program (`qjsx build`: "a part of the module
+  'stdlib/ui'... import 'stdlib/ui'").
+- Typings: each part's `.d.ts` is a block `declare module "stdlib/ui"` (TypeScript joins
+  the blocks of one module); `tools/embed-types.lua` accepts several typings of one
+  module only for `<x>.d.ts` and the files of `<x>/`.
+- The copy of `stdlib` embedded in the host executable keeps the parts as modules:
+  `qjsx run script.js` without a build can import `stdlib/ui/component`, a package
+  cannot.
+
 **The standard library.** Its sources are in `lib/stdlib/src/` (today `path`, `rgbled`,
 `tasks`, `usb`, each with its `.d.ts`; `fonts/inter16`, `fonts/inter24`, `fonts/inter40`
 in `lib/stdlib/src/fonts/`, each exporting a font file of Inter as bytes, made by

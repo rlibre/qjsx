@@ -1394,6 +1394,82 @@ being the header of each function (46 %) and its constants (5 %).
     `tests/proxy.test.js` was fixed: with 8 KB messages the cut of a long string falls
     after an 'é', which the check refused), cdp 62/62.
 
+## AJ. Short decimal integers read without js_atod()
+
+2026-12-10, agreed with the user (proposal 1 of the review of `dtoa`; QuickJS's own
+"XXX: add fast path for small integers", `dtoa.c`). `js_atod()` reads every number
+through big integers, `"42"` included, and its double then goes through the checks of
+`JS_NewFloat64` (software floating point calls on a board without a double FPU).
+
+- **Conversions** (`core/conversions.c`): `js_parse_short_int(ctx, digits, count,
+  is_neg, &val)` reads at most `JS_SHORT_INT_MAX_DIGITS` (15) decimal digits into an
+  `int64_t`, with no floating point computation: an int32 when it fits, else a double,
+  exact (15 digits stay below 2^53); `-0` stays a double. More digits: FALSE, the caller
+  takes the path of before. `js_atof` calls it for a decimal number without fraction nor
+  exponent, after the copy into `buf` (sign, then digits only: the `_` separators are
+  gone). It serves `Number(s)`, `+s`, the operators with a string, `parseInt`,
+  `parseFloat` and the number literals of the compiler.
+- **JSON** (`builtins/json.c`): `json_parse_number` keeps where the integer part starts
+  and ends and calls the same function when the number has neither fraction nor exponent.
+- Nothing else changes: a number with a fraction, an exponent, a prefix (`0x`...), a
+  `BigInt` suffix or more than 15 digits is read as before. `BC_VERSION` not bumped.
+- **Measured** (PC, Bellard's microbench, 3 passes of each alternated, against the engine
+  just before AJ): `string_to_int` 65.9 -> 44.3 ns (−33 %), `string_to_float` 89.9 ->
+  90.9 ns (+1.2 %, within the noise), total 4494.4 -> 4462.9 ms (−0.7 %).
+- **Measured on the Open Nextion** (ESP32-S3, firmware of before AJ then with AJ, a
+  throw-away program, 3 passes each, 5000 conversions a test): `Number` of integers
+  55-56 -> 36-37 ms, `parseInt` 52-53 -> 35 ms, `JSON.parse` of an array of integers
+  36-37 -> 19-20 ms; controls: an empty loop 16 -> 16-17 ms, but `Number` of decimals
+  (`"1234.5"`, a path AJ does not change) 95-117 -> 146-153 ms. Told apart with a
+  control firmware, AJ compiled with a limit of 0 digits (the same code, never taken;
+  224 bytes smaller): integers back to 55-56 ms, decimals 69-71 ms; the firmware with
+  AJ built again: decimals 149-150 ms. The path of the decimals is the same in the
+  three firmwares: the placement of the code in the flash cache, not AJ (here 70 to
+  150 ms for the same code, more than the ±10-30 % seen before).
+- Tests: `tests/numbers.test.js` 46 (Node's values around the limits: int32, 15 / 16
+  digits, -0, the strings that keep the path of before, `JSON.parse`); Bellard's tests:
+  0 failure.
+
+## AK. What only served to load the modules freed once a package has started
+
+2026-12-10, agreed with the user (cost of a module in RAM, compared with gluing the
+modules of a library into one). Once linked and evaluated, a module keeps the tables that
+only served to link it, and the main module the promise of its evaluation. A package can
+import nothing later (`import()` is refused when it is built), so nothing reads them
+again.
+
+- **Modules** (`core/modules.c`): `js_free_module_tables()` frees the tables of requested
+  modules, exports (with their reference to the exported variable), star exports, imports
+  and async parents, and leaves them empty; `js_free_module_def` calls it (the same code
+  as before, moved). `JS_ReleaseModuleLoadData(ctx)` (`quickjs.h`) calls it for every
+  module evaluated to its end, and frees the promise of the evaluation and its two
+  resolving functions. A module still evaluating (top-level await) or that failed keeps
+  everything. The module function stays: the debugger finds the functions of a module
+  through it.
+- **Runtime** (`common/runtime/program.cpp`): `startPackage()` calls it once the main
+  module is evaluated. Never for a program run from its sources (`qjsx run script.js`),
+  nor in the tool, whose own modules use `import()`.
+- **Limits**: after it, a new module cannot import these modules, and the namespace of
+  one of them, if not made yet (it is made when an `import * as` is linked), would come
+  out empty. The debugger's evaluations are scripts, never modules: not concerned.
+- The fields of `JSModuleDef` used only while loading (order of linking, async state,
+  ≈ 80 bytes a module) stay: freeing them means moving them out of the structure, about
+  80 places of the code of `core/modules.c`. Not done.
+- `BC_VERSION` not bumped.
+- **Measured** (Open Nextion, firmware with the measure option `QJSX_MEMORY_MAP`, a
+  program importing every name of `stdlib/ui`, after `__gc()`, at the end of the main
+  module and once started, two runs each the same): memory used 106,069 -> 102,897
+  bytes (−3.1 KB; estimated 2.6 KB for the 8 modules of `stdlib/ui`, the rest from the
+  other modules of the program and the promise); `jsHeap` (blocks of the allocator)
+  216,600 -> 212,496 (−4.0 KB: a block is freed). With `stdlib/ui` glued into one module
+  by hand (a throw-away trial): 101,683 -> 99,863 (−1.8 KB); both together: −6.2 KB of
+  memory used against today.
+- Tests: `tests/fixtures/modules` (run-tests.sh: the package, linked by `import * as`,
+  `export *`, a renamed re-export, a cycle and a top-level await, runs like the
+  sources; also with the Debug build: no object left at the end); the Release suite
+  passes; Bellard's tests: 0 failure; microbench +0.4 % (noise: AK is never called
+  there).
+
 ## Limits and items not done
 
 - **"Uncaught" prediction**: done statically (section M), not with the planned
@@ -1502,3 +1578,5 @@ Measurements of 2026-11-10:
 | `core/debug.c` (also) | the rethrow of a `finally` never reported again (AG) |
 | `core/debug.c` (also) | a hook may end the program at an exception pause (AH) |
 | `quickjs-internal.h`, `bytecode/writer.c`, `bytecode/reader.c`, `core/gc.c` (also) | tables of variables read in place, same layout on the PC and the devices, `BC_VERSION` 0x47 (AI) |
+| `core/conversions.c`, `core/core.h`, `builtins/json.c` (also) | short decimal integers read without `js_atod()` (AJ) |
+| `core/modules.c`, `quickjs.h` (also) | the tables of the modules and the promise of their evaluation freed once a package has started (AK) |
