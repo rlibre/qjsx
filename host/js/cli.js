@@ -374,10 +374,14 @@ async function sendPackage(device, packagePath, ram) {
         status(`warning: the device runs qjsx ${device.version}, this tool is qjsx ${qjsxVersion}`);
     }
 
-    // send it, then say where it went
+    // send it, timed
     const bytes = fs.readFileSync(packagePath);
+    const start = Date.now();
     const buildId = await upload(device, bytes, { ram });
-    const sent = `${reducePackage(bytes).length} bytes sent, build ${shortBuildId(buildId)}`;
+    const seconds = ((Date.now() - start) / 1000).toFixed(1);
+
+    // say where it went
+    const sent = `${reducePackage(bytes).length} bytes sent in ${seconds} s, build ${shortBuildId(buildId)}`;
     if (ram) {
         status(`loaded ${packagePath} in RAM (${sent})`);
         status("warning: a package in RAM is lost at the next restart of the device; 'qjsx deploy' installs it in flash");

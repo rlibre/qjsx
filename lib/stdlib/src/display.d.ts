@@ -216,6 +216,28 @@ declare module "stdlib/display" {
     }
 
     /**
+     * Options of {@link Display.stroke}.
+     */
+    export interface DisplayStrokeOptions {
+        /**
+         * Its width in pixels, fractions allowed (2.5), 256 at most.
+         * Default 1.
+         */
+        width?: number;
+
+        /** The points drawn, from the first. Default: all of them. */
+        count?: number;
+
+        /**
+         * Bits of fraction of the points, 0 to 8: a point is given in
+         * 1 / 2^subpixel pixel (4: sixteenths of a pixel, x * 16). The
+         * points then reach 32767 / 2^subpixel pixels (2047 with 4).
+         * Default 0 (whole pixels).
+         */
+        subpixel?: number;
+    }
+
+    /**
      * A font made by {@link Display.font}, for {@link Display.text} and
      * {@link Display.textWidth} of THE SAME display (its index is the
      * display's). Do not change its fields. Metrics are in pixels.
@@ -398,6 +420,34 @@ declare module "stdlib/display" {
          * ```
          */
         polyline(points: Int16Array | ArrayLike<number>, color: number, count?: number): void;
+
+        /**
+         * Adds a smoothed line through the points, `width` pixels wide,
+         * with round ends and joints, blended over what is under it: a
+         * curve that looks smooth where {@link Display.polyline} shows
+         * steps. ONE command for the whole line, as `polyline()`.
+         *
+         * The points can lie between the pixels: with `subpixel: 4` they
+         * are given in sixteenths of a pixel (x * 16, y * 16), so a gentle
+         * slope is a straight line instead of a staircase. Each pixel is
+         * blended once, however many pieces of the line cover it (a curve
+         * with a point per column keeps its smoothed edges).
+         *
+         * The renderer computes more per pixel than for a polyline: keep
+         * `polyline()` where its look is enough. Needs a firmware that
+         * knows this command (flash the board again: an older one draws
+         * garbage after it).
+         *
+         * ```js
+         * const trace = new Int16Array(2 * 300);
+         * for (let i = 0; i < 300; i++) {
+         *     trace[2 * i] = i * 16;
+         *     trace[2 * i + 1] = Math.round((100 + 80 * Math.sin(i / 20)) * 16);
+         * }
+         * lcd.stroke(trace, 0x30c060, { width: 2.5, subpixel: 4 });
+         * ```
+         */
+        stroke(points: Int16Array | ArrayLike<number>, color: number, options?: DisplayStrokeOptions): void;
 
         /** Adds one pixel. */
         pixel(x: number, y: number, color: number): void;

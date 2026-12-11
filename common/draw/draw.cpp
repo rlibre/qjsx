@@ -5,7 +5,7 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-// Drawing in memory (draw.h): filled rectangles, lines, text, arcs, rounded
+// Drawing in memory (draw.h): filled rectangles, lines, strokes, text, arcs, rounded
 // rectangles, images, lists of commands.
 //
 // HOW IT IS MADE FAST (measured on the WT32-SC01, ESP32 at 240 MHz, a band of
@@ -839,6 +839,318 @@ int textWidth(const Font *font, const uint16_t *units, int count, int flags) {
     return (width + 15) >> 4;
 }
 
+// ### Strokes ##################################################################
+// A stroke is a smoothed line of some width through points given in
+// fractions of a pixel (a curve of a chart, an ECG: 2026-12-11, the patient
+// monitor demo of the M5Stack Tab5). Each piece between two points is a
+// capsule (a segment with round ends): a pixel's coverage comes from the
+// distance of its center to the piece, full within the half width, nothing
+// half a pixel past it, smoothed in between (as the edges of an arc). Round
+// ends make the joints of the pieces without any join to compute.
+//
+// The pieces overlap at every joint, and a curve with a point per column is
+// covered by several pieces at each of its pixels: blending each piece in
+// turn would blend the edges several times (harder, darker edges: the
+// smoothing lost). So the pieces write the highest coverage of each pixel
+// into the target's coverage (a byte per pixel), and the stroke blends each
+// pixel once at its end, setting the coverage back to 0.
+//
+// Fixed point as the rest of the file, 32 bits only: positions 24.8; the
+// products of a position (from the start of a piece) with its direction
+// (2.14) use positions in 24.6, which fit because a pixel is never far from
+// the piece it is measured to: a piece longer than MOST_PIECE is cut in
+// parts (in line: the highest coverage makes them one), and a stroke is at
+// most MOST_WIDTH wide. A square root only for the pixels on the edge of a
+// round end; one division per piece for its direction.
+
+namespace {
+
+// Coverage of a pixel kept in a byte: 255 stands for COVERED.
+const int STORED_COVERED = 255;
+
+// The longest piece (24.8): a longer one is cut in parts.
+const int MOST_PIECE = 1024 * ONE_PIXEL;
+
+// The widest stroke, in 1/16 pixel (256 pixels).
+const int MOST_WIDTH = 256 * 16;
+
+// A piece shorter than this across its main direction (24.8: 4 pixels) is
+// scanned in its whole rectangle; a longer steep one only near its line.
+const int STEEP_FROM = 4 * ONE_PIXEL;
+
+// A piece shorter than this (24.8: 1/16 pixel) is a point: its direction
+// would be too coarse.
+const int SHORTEST_PIECE = ONE_PIXEL / 16;
+
+// The furthest a point of a stroke goes from the target (24.8).
+const int STROKE_LIMIT = STROKE_REACH * ONE_PIXEL;
+
+// One piece of a stroke, from a to b, in the target's own pixels (24.8: the
+// pixel at column c covers c * 256 to c * 256 + 256).
+struct Piece {
+    int ax;                      // its start
+    int ay;
+    int bx;                      // its end
+    int by;
+    int length;                  // from a to b (24.8); 0: a point
+    int ux;                      // the unit vector from a to b (2.14); 0, 0 for a point
+    int uy;
+};
+
+// The pixels of the target a stroke wrote coverage into (all included;
+// empty while left > right).
+struct Touched {
+    int left;
+    int top;
+    int right;
+    int bottom;
+};
+
+/**
+ * 'value' kept between -limit and limit.
+ */
+int within(int value, int limit) {
+    return value < -limit ? -limit : value > limit ? limit : value;
+}
+
+/**
+ * The first pixel whose center is at or after 'position' (24.8).
+ */
+int firstPixelFrom(int position) {
+    return (position - HALF_PIXEL + ONE_PIXEL - 1) >> 8;
+}
+
+/**
+ * The last pixel whose center is at or before 'position' (24.8).
+ */
+int lastPixelTo(int position) {
+    return (position - HALF_PIXEL) >> 8;
+}
+
+/**
+ * The piece from (ax, ay) to (bx, by) (24.8, the target's pixels, at most
+ * MOST_PIECE apart): its length and direction.
+ */
+Piece pieceOf(int ax, int ay, int bx, int by) {
+    Piece piece = { ax, ay, bx, by, 0, 0, 0 };
+
+    // its length, from 24.4 (squares with 8 bits of fraction, which fit);
+    // too short for a direction: a point
+    int x = distance(bx - ax) >> 4;
+    int y = distance(by - ay) >> 4;
+    int length = rootTo24_8((uint32_t)(x * x) + (uint32_t)(y * y), 8);
+    if (length < SHORTEST_PIECE) {
+        return piece;
+    }
+
+    // its direction, 2.14, from 24.6 (MOST_PIECE in 24.6 times 16384 fits)
+    int length6 = length >> 2;
+    piece.length = length;
+    piece.ux = ((bx - ax) >> 2) * DIRECTION_ONE / length6;
+    piece.uy = ((by - ay) >> 2) * DIRECTION_ONE / length6;
+    return piece;
+}
+
+/**
+ * The coverage (0 to COVERED) of a pixel whose center is at (px, py) (24.6)
+ * from a point, for a stroke of half width 'half' (24.8).
+ */
+int pointCoverage(int px, int py, int half) {
+    // beyond its reach on one axis: nothing (and no square too large)
+    int reach6 = (half + HALF_PIXEL) >> 2;
+    if (distance(px) >= reach6 || distance(py) >= reach6) {
+        return 0;
+    }
+
+    // squared (12 bits of fraction): outside, fully covered, or on the edge
+    uint32_t squared = (uint32_t)(px * px) + (uint32_t)(py * py);
+    if (squared >= (uint32_t)(reach6 * reach6)) {
+        return 0;
+    }
+
+    int full6 = (half - HALF_PIXEL) >> 2;
+    if (full6 > 0 && squared <= (uint32_t)(full6 * full6)) {
+        return COVERED;
+    }
+
+    // the edge: from the distance
+    return clampCoverage(half + HALF_PIXEL - rootTo24_8(squared, 12));
+}
+
+/**
+ * The coverage (0 to COVERED) of the pixel whose center is at (centerX,
+ * centerY) (24.8) by a piece of half width 'half' (24.8): from its distance
+ * to the segment, or to the nearer end beyond them.
+ */
+int pieceCoverage(const Piece *piece, int centerX, int centerY, int half) {
+    // from its start (24.6), and how far along it (24.6 x 2.14 >> 12: 24.8)
+    int px = (centerX - piece->ax) >> 2;
+    int py = (centerY - piece->ay) >> 2;
+    int along = (px * piece->ux + py * piece->uy) >> 12;
+
+    // before its start (or a point): around the start
+    if (along <= 0 || piece->length == 0) {
+        return pointCoverage(px, py, half);
+    }
+
+    // past its end: around the end
+    if (along >= piece->length) {
+        return pointCoverage((centerX - piece->bx) >> 2, (centerY - piece->by) >> 2, half);
+    }
+
+    // beside it: from the distance across
+    int across = distance((px * piece->uy - py * piece->ux) >> 12);
+    return clampCoverage(half + HALF_PIXEL - across);
+}
+
+/**
+ * Writes the coverage of the piece from (ax, ay) to (bx, by) (24.8, the
+ * target's pixels, at most MOST_PIECE apart) into the target's coverage,
+ * keeping the highest of each pixel, and widens 'touched' to the pixels it
+ * scanned.
+ */
+void coverPiece(const Target *target, int ax, int ay, int bx, int by, int half, Touched *touched) {
+    // its rectangle, widened by its reach, in the target's pixels
+    int reach = half + HALF_PIXEL;
+    int top = highest(firstPixelFrom(lowest(ay, by) - reach), 0);
+    int bottom = lowest(lastPixelTo(highest(ay, by) + reach), target->height - 1);
+    int left = highest(firstPixelFrom(lowest(ax, bx) - reach), 0);
+    int right = lowest(lastPixelTo(highest(ax, bx) + reach), target->width - 1);
+    if (top > bottom || left > right) {
+        return;
+    }
+
+    // the piece; a steep one: each row scanned near its line only
+    Piece piece = pieceOf(ax, ay, bx, by);
+    int dx = bx - ax;
+    int dy = by - ay;
+    bool isSteep = distance(dy) >= STEEP_FROM && distance(dy) > distance(dx);
+
+    // across a row, the line is reach * length / |dy| from its middle, a
+    // pixel more for the rounding (24.4 products: they fit, then 24.8)
+    int dx4 = dx >> 4;
+    int dy4 = dy >> 4;
+    int rowReach = 0;
+    if (isSteep) {
+        rowReach = ((reach >> 4) * (piece.length >> 4)) / distance(dy4) * 16 + ONE_PIXEL;
+    }
+
+    for (int row = top; row <= bottom; row++) {
+        int centerY = row * ONE_PIXEL + HALF_PIXEL;
+
+        // its columns: the rectangle's, or those near the line of a steep piece
+        int first = left;
+        int last = right;
+        if (isSteep) {
+            int lineX = ax + (((centerY - ay) >> 4) * dx4) / dy4 * 16;
+            first = highest(left, firstPixelFrom(lineX - rowReach));
+            last = lowest(right, lastPixelTo(lineX + rowReach));
+        }
+
+        // each pixel: the highest coverage kept
+        uint8_t *coverage = target->coverage + (size_t)row * (size_t)target->stride;
+
+        for (int column = first; column <= last; column++) {
+            int covered = pieceCoverage(&piece, column * ONE_PIXEL + HALF_PIXEL, centerY, half);
+            int stored = covered >= STORED_COVERED ? STORED_COVERED : covered;
+            if (stored > coverage[column]) {
+                coverage[column] = (uint8_t)stored;
+            }
+        }
+    }
+
+    // the pixels scanned
+    touched->left = lowest(touched->left, left);
+    touched->top = lowest(touched->top, top);
+    touched->right = highest(touched->right, right);
+    touched->bottom = highest(touched->bottom, bottom);
+}
+
+/**
+ * Writes the coverage of the line from (ax, ay) to (bx, by) (24.8, the
+ * target's pixels): one piece, or parts of at most MOST_PIECE in line.
+ */
+void coverLine(const Target *target, int ax, int ay, int bx, int by, int half, Touched *touched) {
+    // how many parts: one per MOST_PIECE along its longer axis
+    int dx = bx - ax;
+    int dy = by - ay;
+    int parts = 1 + highest(distance(dx), distance(dy)) / MOST_PIECE;
+
+    // each part, from where the one before ends
+    int fromX = ax;
+    int fromY = ay;
+
+    for (int part = 1; part <= parts; part++) {
+        int toX = ax + dx * part / parts;
+        int toY = ay + dy * part / parts;
+        coverPiece(target, fromX, fromY, toX, toY, half, touched);
+        fromX = toX;
+        fromY = toY;
+    }
+}
+
+/**
+ * Blends 'pixel' over each pixel of 'touched' by its coverage, and sets the
+ * coverage back to 0.
+ */
+void blendCoverage(const Target *target, const Touched *touched, uint16_t pixel) {
+    for (int row = touched->top; row <= touched->bottom; row++) {
+        uint8_t *line = target->bytes + (size_t)row * (size_t)target->stride * 2;
+        uint8_t *coverage = target->coverage + (size_t)row * (size_t)target->stride;
+
+        for (int column = touched->left; column <= touched->right; column++) {
+            // not covered: nothing
+            int stored = coverage[column];
+            if (stored == 0) {
+                continue;
+            }
+
+            // blended, and cleared for the next stroke
+            int covered = stored == STORED_COVERED ? COVERED : stored;
+            putCoverage(line + (size_t)column * 2, pixel, covered);
+            coverage[column] = 0;
+        }
+    }
+}
+
+} // namespace
+
+void stroke(const Target *target, int offsetX, int offsetY, const int16_t *points, int count, int width, int subpixel,
+            uint16_t pixel) {
+    // a stroke at all, and somewhere to keep its coverage
+    bool isDrawn = target->coverage != nullptr && count >= 1 && width >= 1 && subpixel >= 0 && subpixel <= MAX_SUBPIXEL;
+    if (!isDrawn) {
+        return;
+    }
+
+    // its half width (1/16 pixel -> 24.8), MOST_WIDTH at most; a point in the
+    // target's own pixels (24.8): its value * scale + move, kept near the target
+    int half = lowest(width, MOST_WIDTH) * 8;
+    int scale = ONE_PIXEL >> subpixel;
+    int moveX = (offsetX - target->originX) * ONE_PIXEL;
+    int moveY = (offsetY - target->originY) * ONE_PIXEL;
+    Touched touched = { target->width, target->height, -1, -1 };
+
+    // the first point; alone: a disc
+    int ax = within(points[0] * scale + moveX, STROKE_LIMIT);
+    int ay = within(points[1] * scale + moveY, STROKE_LIMIT);
+    if (count == 1) {
+        coverPiece(target, ax, ay, ax, ay, half, &touched);
+    }
+
+    // each line, from a point to the next
+    for (int index = 1; index < count; index++) {
+        int bx = within(points[2 * index] * scale + moveX, STROKE_LIMIT);
+        int by = within(points[2 * index + 1] * scale + moveY, STROKE_LIMIT);
+        coverLine(target, ax, ay, bx, by, half, &touched);
+        ax = bx;
+        ay = by;
+    }
+
+    // each pixel covered blended once
+    blendCoverage(target, &touched, pixel);
+}
+
 namespace {
 
 /**
@@ -856,13 +1168,56 @@ bool clipTarget(const Target *whole, int x, int y, int width, int height, Target
         return false;
     }
 
-    // its first pixel in the target's memory; the rows keep their length
-    size_t offset = ((size_t)(top - whole->originY) * (size_t)whole->stride + (size_t)(left - whole->originX)) * 2;
-    *out = { whole->bytes + offset, whole->stride, right - left, bottom - top, left, top };
+    // its first pixel in the target's memory, and its coverage; the rows
+    // keep their length
+    size_t pixelIndex = (size_t)(top - whole->originY) * (size_t)whole->stride + (size_t)(left - whole->originX);
+    uint8_t *coverage = whole->coverage != nullptr ? whole->coverage + pixelIndex : nullptr;
+    *out = { whole->bytes + pixelIndex * 2, whole->stride, right - left, bottom - top, left, top, coverage };
     return true;
 }
 
+/**
+ * The items 'command' takes: its 6, and those that follow it (the
+ * characters of a text, the angles of an arc, the points of a polyline...).
+ */
+int itemsOfCommand(const Command *command) {
+    switch (command->kind) {
+        case KIND_TEXT: {
+            return COMMAND_ITEMS + highest(command->y1, 0);
+        }
+        case KIND_ARC: {
+            return COMMAND_ITEMS + ARC_EXTRA_ITEMS;
+        }
+        case KIND_ROUND_RECT: {
+            return COMMAND_ITEMS + ROUND_RECT_EXTRA_ITEMS;
+        }
+        case KIND_POLYLINE: {
+            return COMMAND_ITEMS + 2 * highest(command->x1, 0);
+        }
+        case KIND_STROKE: {
+            return COMMAND_ITEMS + STROKE_EXTRA_ITEMS + 2 * highest(command->x1, 0);
+        }
+        default: {
+            return COMMAND_ITEMS;
+        }
+    }
+}
+
 } // namespace
+
+bool hasStroke(const int16_t *items, int count) {
+    // each command, until the end of the items
+    for (int at = 0; at + COMMAND_ITEMS <= count;) {
+        const Command *command = (const Command *)(items + at);
+        if (command->kind == KIND_STROKE) {
+            return true;
+        }
+
+        at += itemsOfCommand(command);
+    }
+
+    return false;
+}
 
 void render(const int16_t *items, int count, const Font *fonts, int fontCount, const Image *images, int imageCount,
             const Target *whole) {
@@ -874,16 +1229,7 @@ void render(const int16_t *items, int count, const Font *fonts, int fontCount, c
     for (int at = 0; at + COMMAND_ITEMS <= count;) {
         // the next command, and the items it takes
         const Command *command = (const Command *)(items + at);
-        int taken = COMMAND_ITEMS;
-        if (command->kind == KIND_TEXT) {
-            taken += command->y1 > 0 ? command->y1 : 0;
-        } else if (command->kind == KIND_ARC) {
-            taken += ARC_EXTRA_ITEMS;
-        } else if (command->kind == KIND_ROUND_RECT) {
-            taken += ROUND_RECT_EXTRA_ITEMS;
-        } else if (command->kind == KIND_POLYLINE) {
-            taken += command->x1 > 0 ? 2 * command->x1 : 0;
-        }
+        int taken = itemsOfCommand(command);
 
         // cut by the end of the items: the list stops there
         if (taken > count - at) {
@@ -952,6 +1298,13 @@ void render(const int16_t *items, int count, const Font *fonts, int fontCount, c
                 // its points follow it
                 const int16_t *points = items + at + COMMAND_ITEMS;
                 polyline(target, command->x0, command->y0, points, command->x1, command->pixel);
+                break;
+            }
+            case KIND_STROKE: {
+                // the bits of fraction of its points, then its points
+                const int16_t *extra = items + at + COMMAND_ITEMS;
+                const int16_t *points = extra + STROKE_EXTRA_ITEMS;
+                stroke(target, command->x0, command->y0, points, command->x1, command->y1, extra[0], command->pixel);
                 break;
             }
             default: {

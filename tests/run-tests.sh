@@ -127,6 +127,7 @@ check "the same without compiler" \
 # package
 check "images of the displays (PNG decoder, format, renderer, import)" "$BIN/qjsx-tests" run -A tests/image.test.js
 check "the clip of the renderer (each drawing cut to a rectangle)" "$BIN/qjsx-tests" run -A tests/clip.test.js
+check "the strokes of the renderer (smoothed lines, points in fractions of a pixel)" "$BIN/qjsx-tests" run -A tests/stroke.test.js
 check "stdlib/scroll (a display and a touch played in JS)" "$BIN/qjsx" run -A tests/scroll.test.js
 check "stdlib/ui (a display and a touch played in JS)" "$BIN/qjsx" run -A tests/ui.test.js
 IMAGE_PACKAGE=$(ls tests/fixtures/imageimport/build/packages/*.qjspkg 2>/dev/null | head -1)

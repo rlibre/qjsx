@@ -29,6 +29,11 @@
 //             filled)
 //     kind 5: an image, its top left pixel at (x0, y0); x1 = image index
 //             (0..15); y1 and pixel unused
+//     kind 6: a clip, kind 7: a polyline (draw.h)
+//     kind 8: a stroke, its origin (x0, y0), x1 points, y1 its width in 1/16
+//             pixel, then 1 item: the bits of fraction of its points, then
+//             x, y of each point (draw.h); the frame then holds a band of
+//             coverage (a byte per pixel of the widest area)
 //     pixel: the 16 bits of a pixel (5 of red, 6 of green, 5 of blue)
 //
 //   import { show, fontMetrics, textWidth, imageSize } from "sys/draw";
@@ -93,8 +98,8 @@
 namespace {
 
 // One frame shown: what the maker of the pixels needs, followed in the same
-// block by its fonts, then its images, then its copy of the items
-// (memory::allocate; freed with the transaction).
+// block by its fonts, then its images, then its copy of the items, then the
+// coverage of its strokes (memory::allocate; freed with the transaction).
 struct Frame {
     int      count;              // items
     int      fontCount;          // fonts
@@ -104,6 +109,10 @@ struct Frame {
     int      width;              // ...its width, pixels...
     int      height;             // ...and its height
     uint16_t background;         // the pixel of what no command covers
+    // the coverage of the strokes (draw::Target.coverage): a byte per pixel
+    // of a band of the widest area, all 0; in the block; nullptr: no stroke
+    // in the items
+    uint8_t *coverage;
 };
 
 // The most areas of one Screen.show() (stdlib/display sends a few).
@@ -260,7 +269,7 @@ void makeRows(void *opaque, uint8_t *bytes, size_t offset, size_t size) {
     int rows = (int)(size / rowBytes);
 
     // the background, then the commands over it
-    draw::Target target = { bytes, frame->width, frame->width, rows, frame->x, frame->y + firstRow };
+    draw::Target target = { bytes, frame->width, frame->width, rows, frame->x, frame->y + firstRow, frame->coverage };
     draw::fillRect(&target, target.originX, target.originY, frame->width, rows, frame->background);
     draw::render(itemsOf(frame), frame->count, fontsOf(frame), frame->fontCount, imagesOf(frame), frame->imageCount,
                  &target);
@@ -268,13 +277,15 @@ void makeRows(void *opaque, uint8_t *bytes, size_t offset, size_t size) {
 
 /**
  * The frame of a show (memory::allocate): the area, its background, its
- * fonts and images read, a copy of its items. nullptr with the error
+ * fonts and images read, a copy of its items, and when they hold a stroke
+ * its coverage (a band of 'widest' pixels: the widest area it draws, of
+ * 'bandRows' rows; zeroed). nullptr with the error
  * recorded: a TypeError (items not a typed array, a font or an image that is
  * not one) or a RangeError (an empty area, bandRows below 1, too many fonts
  * or images).
  */
 Frame *makeFrame(js::Value items, int count, int x, int y, int width, int height, int background, int bandRows,
-                 js::Value fonts, js::Value images) {
+                 js::Value fonts, js::Value images, int widest) {
     JSContext *ctx = js::context();
 
     // an area and bands of at least one pixel
@@ -312,12 +323,17 @@ Frame *makeFrame(js::Value items, int count, int x, int y, int width, int height
     int asked = count < 0 ? 0 : count;
     int copied = asked < held ? asked : held;
 
-    // the frame block: header, fonts, images, items
+    // the coverage of the strokes: only for items that hold one
+    bool hasStroke = draw::hasStroke((const int16_t *)itemBytes, copied);
+    size_t coverageBytes = hasStroke ? (size_t)widest * (size_t)bandRows : 0;
+
+    // the frame block: header, fonts, images, items, coverage
     size_t fontBytes = sizeof(draw::Font) * (size_t)fontCount;
     size_t imageBytes = sizeof(draw::Image) * (size_t)imageCount;
-    size_t blockSize = aligned(sizeof(Frame)) + fontBytes + imageBytes + sizeof(int16_t) * (size_t)copied;
+    size_t itemBytesCopied = aligned(sizeof(int16_t) * (size_t)copied);
+    size_t blockSize = aligned(sizeof(Frame)) + fontBytes + imageBytes + itemBytesCopied + coverageBytes;
     Frame *frame = (Frame *)memory::allocate(blockSize);
-    *frame = Frame{ copied, (int)fontCount, (int)imageCount, x, y, width, height, (uint16_t)background };
+    *frame = Frame{ copied, (int)fontCount, (int)imageCount, x, y, width, height, (uint16_t)background, nullptr };
 
     // each font read (in place: only where its tables are is kept)
     for (int64_t i = 0; i < fontCount; i++) {
@@ -338,6 +354,13 @@ Frame *makeFrame(js::Value items, int count, int x, int y, int width, int height
     }
 
     memcpy(itemsOf(frame), itemBytes, sizeof(int16_t) * (size_t)copied);
+
+    // the coverage, after the items, all 0
+    if (hasStroke) {
+        frame->coverage = (uint8_t *)itemsOf(frame) + itemBytesCopied;
+        memset(frame->coverage, 0, coverageBytes);
+    }
+
     return frame;
 }
 
@@ -396,7 +419,7 @@ hal::spi::Segment rangeSegment(int first, int last) {
 js::Value show(js::Value device, js::Value items, int count, int x, int y, int width, int height, int background, int bandRows, js::Value fonts,
                js::Value images) {
     // the frame
-    Frame *frame = makeFrame(items, count, x, y, width, height, background, bandRows, fonts, images);
+    Frame *frame = makeFrame(items, count, x, y, width, height, background, bandRows, fonts, images, width);
     if (frame == nullptr) {
         return js::Value();
     }
@@ -813,9 +836,15 @@ public:
                                             MOST_SCREEN_AREAS);
         }
 
+        // the widest area (the coverage of the strokes holds a band of it)
+        int widest = 0;
+        for (int i = 0; i < areaCount; i++) {
+            widest = widest > areaValues[4 * i + 2] ? widest : areaValues[4 * i + 2];
+        }
+
         // the frame (its area: the first, replaced by each area as it is drawn)
         Frame *frame = makeFrame(items, count, areaValues[0], areaValues[1], areaValues[2], areaValues[3], background, bandRows,
-                                 fonts, images);
+                                 fonts, images, widest);
         if (frame == nullptr) {
             return js::Promise<js::Value>();
         }

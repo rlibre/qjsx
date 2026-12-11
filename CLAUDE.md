@@ -105,6 +105,7 @@ before working on its subject.
 - **device/adc**: Adc(pin, { range }), ADC1 only on the ESP32.
 - **device/dac**: Dac(pin), writeVoltage(); the DAC meters of the twin.
 - **stdlib/display + sys/draw**: command list rendered by bands; fonts, arcs, images.
+- **Smoothed strokes**: Display.stroke(), points in 1 / 2^subpixel pixel, highest coverage per pixel in a band, blended once.
 - **Files imported as bytes**: import x from "./f.bin" with { type: "bytes" }, read in place.
 - **device/wifi**: API agreed, NOT implemented.
 - **device/pwm**: Pwm(pin, { frequency, duty }), shared LEDC timers.

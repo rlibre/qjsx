@@ -5,11 +5,12 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-// A thermostat on the ITEAD Open Nextion 3.5" (320 x 480, portrait), in a
-// light style. A tab bar at the bottom chooses the page:
+// A thermostat on the ITEAD Open Nextion 3.5" (320 x 480, portrait), light or
+// dark. A tab bar at the bottom chooses the page:
 //   - Temp.: a knob turned by the finger inside a ring colored from cold to
-//     hot, the setpoint in large digits, the current reading under them, and
-//     two buttons: the mode (each tap: heat, fresh, off) and eco;
+//     hot, the setpoint in large digits, the current reading and what the
+//     unit does (heating, cooling, idle, off) under them, and two buttons:
+//     the mode (each tap: heat, fresh, off) and eco;
 //   - Schedule: four periods a day for each room (their start time, their
 //     temperature set with - and +, for one day or for every day at once),
 //     and a bar of the day colored by them;
@@ -17,7 +18,7 @@
 //   - Info: the room, what the unit does (heating, cooling, idle), the
 //     firmware, the memory and the load;
 //   - Settings: the mode, eco and how far it moves the setpoint, the units,
-//     the brightness, and the calibration of the touch panel (four targets;
+//     the dark mode, the brightness, and the calibration of the touch panel (four targets;
 //     the result is applied for the session and printed, to be copied into
 //     the board's description, boards/open-nextion-35.json, where
 //     stdlib/touch reads it).
@@ -55,24 +56,44 @@ const ICON = {
     right: 0xE13A,
 };
 
-// the colors
-const BACKGROUND = 0xeceef1;        // behind every page
-const BAR = 0xf6f7f9;               // the tab bar
-const LINE = 0xa7aeb8;              // thin lines and marks
-const GRID = 0xd3d7dd;              // the grid of the history, the lines between rows
-const TEXT = 0x252b33;              // the main text
-const MUTED = 0x535b66;             // secondary text, icons that are off
-const ACCENT = 0x2f80ed;            // what is chosen, the curve, the setpoint line
-const ACCENT_SOFT = 0xdde8f8;       // the chosen tab, the area under the curve
-const WARNING = 0xe5393b;           // the message of a failed calibration
-const CHOSEN_TEXT = 0xffffff;       // the text of the chosen day
-const HEAT_ON = 0xf06a1d;           // the flame in heat mode: orange
-const FRESH_ON = 0x1e9bd7;          // the snowflake in fresh mode: blue
+// the colors of the light theme, by role
+const LIGHT = {
+    background: 0xeceef1,           // behind every page
+    bar: 0xf6f7f9,                  // the tab bar
+    line: 0xa7aeb8,                 // thin lines and marks
+    grid: 0xd3d7dd,                 // the grid of the history, the lines between rows
+    text: 0x252b33,                 // the main text
+    muted: 0x535b66,                // secondary text, icons that are off
+    accent: 0x2f80ed,               // what is chosen, the curve, the setpoint line
+    accentSoft: 0xdde8f8,           // the chosen tab, the area under the curve
+    warning: 0xe5393b,              // the message of a failed calibration
+    knobLow: 0xbcc2ca,              // the knob's face, lit from above: its lowest edge
+    knobHigh: 0xfbfcfd,             // the knob's face: its top
+    knobOutline: 0x9aa2ad,          // the circle around the knob
+    value: 0x434a55,                // the large digits of the setpoint
+};
+
+// the colors of the dark theme, by the same roles
+const DARK = {
+    background: 0x12161c,
+    bar: 0x1a2029,
+    line: 0x4a5361,
+    grid: 0x2a313b,
+    text: 0xe6e9ed,
+    muted: 0x9aa3ae,
+    accent: 0x4a90f0,
+    accentSoft: 0x1d2b40,
+    warning: 0xf05a5c,
+    knobLow: 0x1c2129,
+    knobHigh: 0x3a424e,
+    knobOutline: 0x505a68,
+    value: 0xe8ebef,
+};
+
+// the colors of both themes
+const HEAT_ON = 0xf06a1d;           // the flame in heat mode, heating: orange
+const FRESH_ON = 0x1e9bd7;          // the snowflake in fresh mode, cooling: blue
 const ECO_ON = 0x2e9d5b;            // the leaf while eco is on
-const KNOB_LOW = 0xbcc2ca;          // the knob's face, lit from above: its lowest edge
-const KNOB_HIGH = 0xfbfcfd;         // the knob's face: its top
-const KNOB_OUTLINE = 0x9aa2ad;      // the circle around the knob
-const VALUE = 0x434a55;             // the large digits of the setpoint
 
 // the colors of the ring, from cold (position 0) to hot (position 1)
 const RING_STOPS = [
@@ -146,6 +167,7 @@ const MARK_INSET = 22;              // from the knob's edge to the dot's center
 const GRAB_MARGIN = 20;             // a finger this far outside the ring still takes the knob
 const VALUE_Y = -10;                // the setpoint's digits, from the center
 const READING_Y = 46;               // the reading under them, from the center
+const UNIT_Y = 72;                  // what the unit does, under the reading, from the center
 
 // the modes: heat / fresh / off, and eco
 const MODES_HEIGHT = 60;
@@ -192,8 +214,6 @@ const SCALE_HIGHEST = 2;
 // schedule: four periods a day for each room
 const DAY_PICKER_HEIGHT = 40;
 const DAY_PICKER_MARGIN = 12;       // on each side of the days
-const DAY_PILL_WIDTH = 38;          // the pill of the chosen day, at most
-const DAY_PILL_HEIGHT = 28;
 const DAY_BAR_HEIGHT = 50;
 const PERIOD_COLOR_LOW = 17;        // the periods' colors run from 17 °C (the ring's coldest)...
 const PERIOD_COLOR_HIGH = 22;       // ... to 22 °C (its hottest)
@@ -222,10 +242,14 @@ const state = {
     eco: false,                     // eco: the unit aims a little lower (heat) or higher (fresh)
     ecoOffset: 2,                   // how much, °C
     fahrenheit: false,              // temperatures shown in °F
-    tab: TAB_TEMP,                  // the page shown, an index in TABS
+    dark: false,                    // the dark theme, else the light one
+    tab: TAB_TEMP,                 // the page shown, an index in TABS
     day: TODAY,                     // the day chosen on the Schedule page, or ALL_DAYS
     dayShown: TODAY,                // the day whose periods are shown: the last day chosen
 };
+
+// the colors of the theme chosen: LIGHT or DARK
+let palette = LIGHT;
 
 // when the newest point of the histories began
 let lastPointAt = Date.now();
@@ -244,16 +268,33 @@ const lcd = new Display({
 // from the board's description (boards/open-nextion-35.json)
 const touch = new Touch({ type: "ft6336", address: 0x15, port: 0, sda: 8, scl: 7, display: lcd });
 
-// the theme: Inter, light
-const theme = defaultTheme({ fonts: { normal: inter16, title: inter24 }, dark: false });
+/**
+ * The theme of stdlib/ui for a palette of the demo: Inter, dark or light, the
+ * background and the texts of the palette, the round buttons of the schedule.
+ */
+function makeTheme(colors, dark) {
+    // the default theme, with the palette's background and texts
+    const made = defaultTheme({
+        fonts: { normal: inter16, title: inter24 },
+        colors: { background: colors.background, onSurface: colors.text, muted: colors.muted },
+        dark,
+    });
 
-// the round buttons of the schedule (- and +)
-theme.addStyles({
-    "Button.round": { width: 36, height: 36, borderRadius: 18, padding: 0 },
-});
+    // the round buttons of the schedule (- and +)
+    made.addStyles({
+        "Button.round": { width: 36, height: 36, borderRadius: 18, padding: 0 },
+    });
 
-// the user interface, on the screen and the touch panel
-const ui = new Ui({ display: lcd, touch, theme });
+    return made;
+}
+
+// the two themes, made once: a Ui fixes the colors of its theme when it
+// starts, so a new Ui is made when the user changes the theme (applyTheme())
+const lightTheme = makeTheme(LIGHT, false);
+const darkTheme = makeTheme(DARK, true);
+
+// the user interface, on the screen and the touch panel, light at first
+let ui = new Ui({ display: lcd, touch, theme: lightTheme });
 
 // ### Fonts, icons, colors ####################################################
 
@@ -421,6 +462,51 @@ function currentRoom() {
 }
 
 /**
+ * What the unit of a room does, in words.
+ */
+function unitText(place) {
+    // heat mode: heating, or waiting for the room to cool down
+    if (state.mode === "heat") {
+        if (place.heating) {
+            return "Heating";
+        }
+
+        return "Idle";
+    }
+
+    // fresh mode: cooling, or waiting for the room to warm up
+    if (state.mode === "fresh") {
+        if (place.cooling) {
+            return "Cooling";
+        }
+
+        return "Idle";
+    }
+
+    // off
+    return "Off";
+}
+
+/**
+ * The color of what the unit of a room does: that of the flame while it
+ * heats, of the snowflake while it cools, else muted.
+ */
+function unitColor(place) {
+    // heating
+    if (state.mode === "heat" && place.heating) {
+        return HEAT_ON;
+    }
+
+    // cooling
+    if (state.mode === "fresh" && place.cooling) {
+        return FRESH_ON;
+    }
+
+    // idle or off
+    return palette.muted;
+}
+
+/**
  * What the unit of a room aims at: its setpoint, or with eco a little lower
  * when it heats and a little higher when it cools.
  */
@@ -519,24 +605,24 @@ class Header extends Component {
 
         // another page: its title only
         if (!this.#showsRoom()) {
-            drawCentered(display, TABS[state.tab].title, FONT_TITLE, cx, box.y + PAGE_TITLE_Y, TEXT);
+            drawCentered(display, TABS[state.tab].title, FONT_TITLE, cx, box.y + PAGE_TITLE_Y, palette.text);
             return;
         }
 
         // the room's name between its arrows
         const nameY = box.y + ROOM_NAME_Y;
-        drawCentered(display, currentRoom().name, FONT_TITLE, cx, nameY, TEXT);
-        drawIcon(display, ICON.left, ICONS_SMALL, box.x + ARROW_INSET, nameY, MUTED);
-        drawIcon(display, ICON.right, ICONS_SMALL, box.x + box.width - ARROW_INSET, nameY, MUTED);
+        drawCentered(display, currentRoom().name, FONT_TITLE, cx, nameY, palette.text);
+        drawIcon(display, ICON.left, ICONS_SMALL, box.x + ARROW_INSET, nameY, palette.muted);
+        drawIcon(display, ICON.right, ICONS_SMALL, box.x + box.width - ARROW_INSET, nameY, palette.muted);
 
         // where the first dot goes, so that the dots are centered
         const firstX = cx - (rooms.length - 1) * DOT_SPACING / 2;
 
         // a dot per room, the one shown in the accent color
         for (let i = 0; i < rooms.length; i++) {
-            let color = LINE;
+            let color = palette.line;
             if (i === state.roomIndex) {
-                color = ACCENT;
+                color = palette.accent;
             }
 
             // the dot
@@ -629,11 +715,12 @@ class Dial extends Component {
     }
 
     /**
-     * A new reading: the line under the digits drawn again.
+     * A new reading, or the unit changed: the two lines under the digits
+     * (the reading, what the unit does) drawn again.
      */
     readingChanged() {
         const { cx, cy } = this.#geometry();
-        this.invalidate({ x: cx - 70, y: cy + 34, width: 140, height: 24 });
+        this.invalidate({ x: cx - 70, y: cy + 34, width: 140, height: 54 });
     }
 
     /**
@@ -696,7 +783,8 @@ class Dial extends Component {
     }
 
     /**
-     * The ring, the knob and its dot, the setpoint and the reading.
+     * The ring, the knob and its dot, the setpoint, the reading and what the
+     * unit does.
      */
     draw(ctx) {
         super.draw(ctx);
@@ -716,12 +804,12 @@ class Dial extends Component {
         for (let i = 0; i < KNOB_STEPS; i++) {
             const rise = Math.round(i * KNOB_STEP_RISE);
             const shrink = Math.round(i * KNOB_STEP_SHRINK);
-            const color = blend(KNOB_LOW, KNOB_HIGH, i / (KNOB_STEPS - 1));
+            const color = blend(palette.knobLow, palette.knobHigh, i / (KNOB_STEPS - 1));
             display.disc(cx, cy + 2 - rise, knob - shrink, color);
         }
 
         // the circle around the knob
-        display.circle(cx, cy, knob, 2, KNOB_OUTLINE);
+        display.circle(cx, cy, knob, 2, palette.knobOutline);
 
         // the setpoint: a dot of the ring's color, near the knob's edge
         const place = currentRoom();
@@ -730,8 +818,11 @@ class Dial extends Component {
 
         // the setpoint in large digits (whole degrees), the reading under
         // them (to a tenth)
-        drawCentered(display, shown(place.setpoint), FONT_VALUE, cx, cy + VALUE_Y, VALUE);
-        drawCentered(display, `Now ${shown(place.temperature, 1)}`, FONT_SMALL, cx, cy + READING_Y, MUTED);
+        drawCentered(display, shown(place.setpoint), FONT_VALUE, cx, cy + VALUE_Y, palette.value);
+        drawCentered(display, `Now ${shown(place.temperature, 1)}`, FONT_SMALL, cx, cy + READING_Y, palette.muted);
+
+        // under the reading, what the unit does, in the color of its mode
+        drawCentered(display, unitText(place), FONT_SMALL, cx, cy + UNIT_Y, unitColor(place));
     }
 
     /**
@@ -785,8 +876,8 @@ class Modes extends Component {
         const cy = box.y + box.height / 2;
 
         // a line above, one between
-        display.fillRect(box.x + LINE_INSET, box.y, box.width - 2 * LINE_INSET, 1, LINE);
-        display.fillRect(cx, box.y + DIVIDER_INSET, 1, box.height - 2 * DIVIDER_INSET, LINE);
+        display.fillRect(box.x + LINE_INSET, box.y, box.width - 2 * LINE_INSET, 1, palette.line);
+        display.fillRect(cx, box.y + DIVIDER_INSET, 1, box.height - 2 * DIVIDER_INSET, palette.line);
 
         // the mode: the flame in the heat color, the snowflake in the fresh color,
         // or a muted flame when off
@@ -796,11 +887,11 @@ class Modes extends Component {
         } else if (state.mode === "heat") {
             drawIcon(display, ICON.flame, ICONS_LARGE, modeX, cy, HEAT_ON);
         } else {
-            drawIcon(display, ICON.flame, ICONS_LARGE, modeX, cy, MUTED);
+            drawIcon(display, ICON.flame, ICONS_LARGE, modeX, cy, palette.muted);
         }
 
         // eco: the leaf in the eco color when on, else muted
-        let ecoColor = MUTED;
+        let ecoColor = palette.muted;
         if (state.eco) {
             ecoColor = ECO_ON;
         }
@@ -862,7 +953,7 @@ class History extends Component {
         const readings = place.history;
 
         // what it shows
-        drawLeft(display, "Last 24 hours", FONT_SMALL, box.x + 20, box.y + 14, MUTED);
+        drawLeft(display, "Last 24 hours", FONT_SMALL, box.x + 20, box.y + 14, palette.muted);
 
         // the plot
         const plot = {
@@ -878,8 +969,8 @@ class History extends Component {
         // the grid: a line every 10 degrees, with its label
         for (let degree = HISTORY_LOW; degree <= HISTORY_HIGH; degree += HISTORY_GRID) {
             const y = plotY(plot, degree);
-            display.fillRect(plot.x, y, plot.width, 1, GRID);
-            drawRight(display, shown(degree), FONT_TINY, plot.x - 8, y, MUTED);
+            display.fillRect(plot.x, y, plot.width, 1, palette.grid);
+            drawRight(display, shown(degree), FONT_TINY, plot.x - 8, y, palette.muted);
         }
 
         // the setpoint, dashed
@@ -887,7 +978,7 @@ class History extends Component {
 
         // a dash at a time
         for (let x = plot.x; x < plot.x + plot.width; x += SETPOINT_DASH_STEP) {
-            display.fillRect(x, setpointY - 1, SETPOINT_DASH, 2, ACCENT);
+            display.fillRect(x, setpointY - 1, SETPOINT_DASH, 2, palette.accent);
         }
 
         // the readings, the newest on the right: the area under them, then
@@ -906,19 +997,19 @@ class History extends Component {
                 // the area under the curve, from the previous point to this one
                 if (i > 0) {
                     const previousX = curvePoints[2 * (i - 1)];
-                    display.fillRect(previousX, y, x - previousX, plotBottom - y, ACCENT_SOFT);
+                    display.fillRect(previousX, y, x - previousX, plotBottom - y, palette.accentSoft);
                 }
             }
 
             // the line through the points
-            display.polyline(curvePoints, ACCENT, readings.length);
+            display.polyline(curvePoints, palette.accent, readings.length);
         }
 
         // the time: a mark every 6 hours, now on the right
         for (const mark of HOUR_MARKS) {
             const x = plot.x + Math.round(mark.where * (plot.width - 1));
-            display.fillRect(x, plotBottom, 1, 4, LINE);
-            drawCentered(display, mark.text, FONT_TINY, x, plotBottom + 14, MUTED);
+            display.fillRect(x, plotBottom, 1, 4, palette.line);
+            drawCentered(display, mark.text, FONT_TINY, x, plotBottom + 14, palette.muted);
         }
 
         // no reading yet: no figures
@@ -941,8 +1032,8 @@ class History extends Component {
         for (let i = 0; i < columns.length; i++) {
             const column = columns[i];
             const cx = box.x + Math.round(columnWidth * (i + 0.5));
-            drawCentered(display, column.label, FONT_TINY, cx, labelY, MUTED);
-            drawCentered(display, shown(column.value, 1), FONT_TITLE, cx, labelY + 26, TEXT);
+            drawCentered(display, column.label, FONT_TINY, cx, labelY, palette.muted);
+            drawCentered(display, shown(column.value, 1), FONT_TITLE, cx, labelY + 26, palette.text);
         }
     }
 }
@@ -974,32 +1065,6 @@ function duration(ms) {
  */
 function kilobytes(bytes) {
     return `${Math.round(bytes / 1024)} KB`;
-}
-
-/**
- * What the unit of a room does, in words.
- */
-function unitText(place) {
-    // heat mode: heating, or waiting for the room to cool down
-    if (state.mode === "heat") {
-        if (place.heating) {
-            return "Heating";
-        }
-
-        return "Idle";
-    }
-
-    // fresh mode: cooling, or waiting for the room to warm up
-    if (state.mode === "fresh") {
-        if (place.cooling) {
-            return "Cooling";
-        }
-
-        return "Idle";
-    }
-
-    // off
-    return "Off";
 }
 
 /**
@@ -1058,12 +1123,12 @@ class Info extends Component {
             const row = rows[i];
             const top = box.y + i * rowHeight;
             const cy = top + rowHeight / 2;
-            drawLeft(display, row.label, FONT_SMALL, box.x + 20, cy, MUTED);
-            drawRight(display, row.value, FONT_SMALL, box.x + box.width - 20, cy, TEXT);
+            drawLeft(display, row.label, FONT_SMALL, box.x + 20, cy, palette.muted);
+            drawRight(display, row.value, FONT_SMALL, box.x + box.width - 20, cy, palette.text);
 
             // a line above every row but the first
             if (i > 0) {
-                display.fillRect(box.x + 20, top, box.width - 40, 1, GRID);
+                display.fillRect(box.x + 20, top, box.width - 40, 1, palette.grid);
             }
         }
     }
@@ -1090,6 +1155,7 @@ function nextMode() {
     state.mode = MODES[next];
     modeButton.text = MODE_NAMES[state.mode];
     modes.invalidate();
+    dial.readingChanged();
 }
 
 // the mode: its name on a button, each tap the next one (as its icon on the
@@ -1120,7 +1186,7 @@ const ecoSwitch = new Switch({
 });
 
 // the text under the switch
-const ecoLabel = new Label({ text: ecoText(), style: { color: MUTED } });
+const ecoLabel = new Label({ text: ecoText(), style: { color: "muted" } });
 
 // how far eco moves the setpoint: 1 to 4 °C
 const ecoSlider = new Slider({
@@ -1142,13 +1208,31 @@ const unitsSwitch = new Switch({
     },
 });
 
-// the backlight
+// light or dark
+const darkSwitch = new Switch({
+    text: "Dark mode",
+    checked: state.dark,
+    onChange: on => {
+        state.dark = on;
+
+        // once the Ui has handled this touch: a new Ui with the other theme
+        setTimeout(() => {
+            applyTheme();
+        }, 0);
+    },
+});
+
+// the backlight, on the right of its label
 const brightnessSlider = new Slider({
     min: 10, max: 100, step: 5, value: 100,
+    style: { flex: 1 },
     onInput: value => {
         lcd.backlight(value / 100);
     },
 });
+
+// its label
+const brightnessLabel = new Label({ text: "Brightness", style: { color: "muted" } });
 
 // ### The calibration of the touch panel ######################################
 
@@ -1268,7 +1352,7 @@ class Calibration extends Component {
         super.draw(ctx);
         const display = ctx.display;
         const box = this.box;
-        display.fillRect(box.x, box.y, box.width, box.height, BACKGROUND);
+        display.fillRect(box.x, box.y, box.width, box.height, palette.background);
 
         // every target done: nothing left to draw over the background
         if (this.#index >= CALIBRATION_TARGETS.length) {
@@ -1277,18 +1361,18 @@ class Calibration extends Component {
 
         // the target: a circle, a dot and a cross
         const { x, y } = CALIBRATION_TARGETS[this.#index];
-        display.circle(x, y, 14, 2, ACCENT);
-        display.disc(x, y, 3, ACCENT);
-        display.fillRect(x - 22, y, 45, 1, ACCENT);
-        display.fillRect(x, y - 22, 1, 45, ACCENT);
+        display.circle(x, y, 14, 2, palette.accent);
+        display.disc(x, y, 3, palette.accent);
+        display.fillRect(x - 22, y, 45, 1, palette.accent);
+        display.fillRect(x, y - 22, 1, 45, palette.accent);
 
         // what to do
         const cx = box.x + box.width / 2;
         const step = `${this.#index + 1} / ${CALIBRATION_TARGETS.length}`;
-        drawCentered(display, "Touch the center of the target", FONT_SMALL, cx, 220, TEXT);
-        drawCentered(display, step, FONT_TITLE, cx, 256, MUTED);
+        drawCentered(display, "Touch the center of the target", FONT_SMALL, cx, 220, palette.text);
+        drawCentered(display, step, FONT_TITLE, cx, 256, palette.muted);
         if (this.#message !== "") {
-            drawCentered(display, this.#message, FONT_TINY, cx, 290, WARNING);
+            drawCentered(display, this.#message, FONT_TINY, cx, 290, palette.warning);
         }
     }
 }
@@ -1309,7 +1393,7 @@ function calibrationText() {
 }
 
 // in Settings: what the calibration is, and a button to do it again
-const calibrationLabel = new Label({ text: calibrationText(), style: { flex: 1, color: MUTED } });
+const calibrationLabel = new Label({ text: calibrationText(), style: { flex: 1, color: "muted" } });
 
 // the panel's own points while the calibration is done again
 const calibrateButton = new Button({
@@ -1325,15 +1409,15 @@ const calibrateButton = new Button({
 
 // the Settings page
 const settingsPage = new VBox({
-    style: { flex: 1, padding: [8, 20], gap: 4 },
+    style: { flex: 1, padding: [8, 20], gap: 2 },
     children: [
         modeRow,
         ecoSwitch,
         ecoLabel,
         ecoSlider,
         unitsSwitch,
-        new Label({ text: "Brightness", style: { color: MUTED } }),
-        brightnessSlider,
+        darkSwitch,
+        new HBox({ style: { alignItems: "center", gap: 8 }, children: [brightnessLabel, brightnessSlider] }),
         new HBox({ style: { alignItems: "center", gap: 8 }, children: [calibrationLabel, calibrateButton] }),
     ],
 });
@@ -1377,15 +1461,14 @@ class DayPicker extends Component {
     }
 
     /**
-     * The days of the week then "All": the one chosen on a pill of the accent
-     * color, today in the accent color and underlined.
+     * The days of the week then "All": the one chosen in the accent color and
+     * underlined, today in the color of the text, the others muted.
      */
     draw(ctx) {
         super.draw(ctx);
         const display = ctx.display;
         const box = this.box;
         const slot = (box.width - 2 * DAY_PICKER_MARGIN) / DAY_CHOICES.length;
-        const pillWidth = Math.min(DAY_PILL_WIDTH, Math.floor(slot) - 2);
         const cy = box.y + box.height / 2;
 
         // each day, then "All"
@@ -1394,22 +1477,18 @@ class DayPicker extends Component {
             const isChosen = i === state.day;
             const isToday = i === TODAY;
 
-            // the chosen day: on a pill of the accent color, nothing else
+            // the chosen day: in the accent color and underlined
             if (isChosen) {
-                const pillLeft = cx - pillWidth / 2;
-                const pillTop = cy - DAY_PILL_HEIGHT / 2;
-                const pillRadius = DAY_PILL_HEIGHT / 2;
-                display.fillRoundRect(pillLeft, pillTop, pillWidth, DAY_PILL_HEIGHT, pillRadius, ACCENT);
-                drawCentered(display, DAY_CHOICES[i], FONT_TINY, cx, cy, CHOSEN_TEXT);
+                drawCentered(display, DAY_CHOICES[i], FONT_TINY, cx, cy, palette.accent);
+                display.fillRect(cx - 8, cy + 11, 16, 2, palette.accent);
                 continue;
             }
 
-            // today: in the accent color and underlined; another day: muted
+            // today: in the color of the text; another day: muted
             if (isToday) {
-                drawCentered(display, DAY_CHOICES[i], FONT_TINY, cx, cy, ACCENT);
-                display.fillRect(cx - 8, cy + 11, 16, 2, ACCENT);
+                drawCentered(display, DAY_CHOICES[i], FONT_TINY, cx, cy, palette.text);
             } else {
-                drawCentered(display, DAY_CHOICES[i], FONT_TINY, cx, cy, MUTED);
+                drawCentered(display, DAY_CHOICES[i], FONT_TINY, cx, cy, palette.muted);
             }
         }
     }
@@ -1473,14 +1552,14 @@ class DayBar extends Component {
         // the hours under it
         for (let hour = 0; hour <= 24; hour += 6) {
             const x = barX(bar, minutes(hour));
-            display.fillRect(x, barBottom, 1, 4, LINE);
-            drawCentered(display, `${hour}h`, FONT_TINY, x, barBottom + 14, MUTED);
+            display.fillRect(x, barBottom, 1, 4, palette.line);
+            drawCentered(display, `${hour}h`, FONT_TINY, x, barBottom + 14, palette.muted);
         }
 
         // now, today
         if (state.day === TODAY) {
             const x = barX(bar, NOW_MINUTES);
-            display.fillRect(x - 1, bar.y - 4, 3, bar.height + 8, TEXT);
+            display.fillRect(x - 1, bar.y - 4, 3, bar.height + 8, palette.text);
         }
     }
 
@@ -1524,7 +1603,7 @@ function changePeriod(index, step) {
  */
 function makePeriodRow(index) {
     // its three labels, empty for now
-    const start = new Label({ text: "", style: { width: 52, color: MUTED } });
+    const start = new Label({ text: "", style: { width: 52, color: "muted" } });
     const name = new Label({ text: "", style: { flex: 1 } });
     const temperature = new Label({ text: "", style: { width: 56, textAlign: "center", font: "title" } });
 
@@ -1629,8 +1708,8 @@ class TabBar extends Component {
         const slot = box.width / TABS.length;
 
         // the bar and the line above it
-        display.fillRect(box.x, box.y, box.width, box.height, BAR);
-        display.fillRect(box.x, box.y, box.width, 1, LINE);
+        display.fillRect(box.x, box.y, box.width, box.height, palette.bar);
+        display.fillRect(box.x, box.y, box.width, 1, palette.line);
 
         // each tab
         for (let i = 0; i < TABS.length; i++) {
@@ -1639,10 +1718,10 @@ class TabBar extends Component {
             const isChosen = i === state.tab;
 
             // the chosen tab: its background
-            let color = MUTED;
+            let color = palette.muted;
             if (isChosen) {
-                display.fillRect(left, box.y + 1, Math.round(slot), box.height - 1, ACCENT_SOFT);
-                color = ACCENT;
+                display.fillRect(left, box.y + 1, Math.round(slot), box.height - 1, palette.accentSoft);
+                color = palette.accent;
             }
 
             // its icon over its label
@@ -1672,7 +1751,7 @@ const pageArea = new VBox({ style: { flex: 1 }, children: [pages[state.tab]] });
 
 // the whole screen
 const screen = new VBox({
-    style: { backgroundColor: BACKGROUND },
+    style: { backgroundColor: "background" },
     children: [header, pageArea, tabBar],
 });
 
@@ -1699,6 +1778,27 @@ function showRoom() {
     showSchedule();
     header.invalidate();
     pageArea.invalidate();
+}
+
+/**
+ * The theme chosen (state.dark) applied: the palette of the demo, then a new
+ * Ui with the theme of stdlib/ui (a Ui fixes the colors of its theme when it
+ * starts), the same screen shown on it, drawn whole in the new colors.
+ */
+function applyTheme() {
+    // the palette and the theme chosen
+    let theme = lightTheme;
+    palette = LIGHT;
+    if (state.dark) {
+        theme = darkTheme;
+        palette = DARK;
+    }
+
+    // the old Ui stopped (the display and the touch are free again), a new
+    // one with the theme, the same screen on it
+    ui.close();
+    ui = new Ui({ display: lcd, touch, theme });
+    ui.show(screen);
 }
 
 // ### The thermostat at work: every second ####################################

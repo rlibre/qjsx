@@ -159,6 +159,33 @@ lcd.polyline(trace, 0x30e070);
 The lines are one pixel thick, not smoothed. A firmware older than qjsx 0.3.2 does not
 know this command: flash the board again before using it.
 
+### Smooth curves
+
+`stroke(points, color, { width, subpixel, count })` draws the same kind of curve,
+smoothed and as wide as asked (`width` in pixels, fractions allowed: 2.5). Two things
+make it smooth:
+
+- its edges are blended over what is under them, as the edges of an arc;
+- its points can lie between the pixels: with `subpixel: 4` they are given in
+  sixteenths of a pixel (x * 16, y * 16). With whole pixels a gentle slope is a
+  staircase, however smooth its edges; in sixteenths it is a straight line.
+
+```js
+const trace = new Int16Array(2 * 300);
+for (let i = 0; i < 300; i++) {
+    trace[2 * i] = (10 + i) * 16;
+    trace[2 * i + 1] = Math.round((160 + 80 * Math.sin(i / 20)) * 16);
+}
+lcd.stroke(trace, 0x30e070, { width: 2.5, subpixel: 4 });
+```
+
+Its ends and joints are round. Each pixel is blended once, however many pieces of the
+curve cover it: a curve with a point per column keeps soft edges. It is ONE command of
+the list, as `polyline()`, but the renderer computes more per pixel: keep `polyline()`
+where its look is enough. A list that holds a stroke takes, while it is shown, a byte
+per pixel of a band (about 20 KB for a band of 16 rows of 1280 pixels). This command
+came after the first firmwares of qjsx 0.3.2: flash the board again before using it.
+
 ## Text
 
 ### Make a font file

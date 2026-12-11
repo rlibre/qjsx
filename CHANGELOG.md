@@ -41,6 +41,11 @@ or a firmware to be flashed again; `Z` for fixes only.
 - `Display.polyline(points, color)`: lines through many points in ONE command of the
   list (a curve, an oscilloscope trace); a new command of `sys/draw`: the firmwares of
   the boards with a display must be flashed again for it.
+- `Display.stroke(points, color, { width, subpixel, count })`: a smoothed line of any
+  width (fractions of a pixel too) through many points, round ends and joints, its
+  points in fractions of a pixel (`subpixel: 4`: sixteenths), so that a curve has soft
+  edges and no steps. One command of the list; a new command of `sys/draw`: the
+  firmwares of the boards with a display must be flashed again for it.
 - `new Display({ type: "builtin", buffers: 2 })`: a second image of the screen, so that
   the panel never shows an image being drawn (no tearing on the M5Stack Tab5 and the
   Waveshare P4); `display.show([area, ...])` shows several areas at once (one switch of
@@ -55,8 +60,8 @@ or a firmware to be flashed again; `Z` for fixes only.
 - Twin: the context menu of a screen (right click) shows it fitted to the page or at a
   zoom of 25 to 150 %, kept by the browser for each screen.
 - `demos/`: programs for the boards with a display: a scientific and programmer's
-  calculator on the M5Stack Tab5, a thermostat (schedule, history, settings) on the
-  Open Nextion 3.5".
+  calculator and a patient monitor (moving ECG and pulse waves) on the M5Stack Tab5, a
+  thermostat (schedule, history, settings, light or dark) on the Open Nextion 3.5".
 - `device/board`: `description()`, the description of the board (its file
   `boards/<board>.json`, compiled into the ESP32 firmwares; the twin's board file);
   null where there is none. The ESP32 firmwares must be flashed again for it.
@@ -77,6 +82,8 @@ or a firmware to be flashed again; `Z` for fixes only.
 
 ### Changed
 
+- `qjsx deploy` (and the package sent by `qjsx debug`) tells how long the package took to
+  send: "installed ... (170849 bytes sent in 2.3 s, build ...)".
 - Loops over arrays run faster: the test `i < list.length` of an index loop, and a
   comparison followed by a jump, are each one instruction of the bytecode (about 20 to
   30 % on such a loop). The bytecode format changes: build the programs again and

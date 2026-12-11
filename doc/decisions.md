@@ -1826,3 +1826,32 @@ its details. Read the section of a subject before working on it.
   `import * as` / `export *` of a part, a re-export in a part, a cycle, a part nothing
   imports. Left as it is (agreed with the plan): the copy of `stdlib` embedded in the
   tool keeps the parts as modules for `qjsx run script.js`.
+
+## Smoothed strokes
+
+- `Display.stroke(points, color, { width, count, subpixel })` (agreed by the user
+  2026-12-11, for the patient monitor demo of the M5Stack Tab5, whose curves drawn by
+  `polyline()` looked "pixelisées"; IMPLEMENTED the same day): a smoothed line of any
+  width through many points, ONE command of the list (`KIND_STROKE` = 8 of sys/draw:
+  origin, number of points, width in 1/16 pixel, then 1 item: the bits of fraction of
+  the points, then the points). Choices of the user: a method of its own (`polyline`
+  stays the fast one pixel line), points in fractions of a pixel by an OPTION
+  (`subpixel`, bits of fraction, 0 to 8; asked whether it really matters: yes, without
+  it a gentle slope stays a staircase, smoothed or not), the name `stroke`.
+  - Rendering (common/draw/draw.cpp, "Strokes"): each piece is a capsule; a pixel's
+    coverage from the distance of its center to the piece (as the edges of an arc);
+    round ends and joints. The pieces write the HIGHEST coverage of each pixel into a
+    coverage of the band (a byte per pixel, `draw::Target.coverage`), blended once at
+    the end of the stroke (blending each piece would harden the edges where the pieces
+    overlap: every pixel of a curve with a point per column). 32-bit fixed point: 24.8
+    positions, 24.6 for the products with the 2.14 directions; pieces longer than 1024
+    pixels cut in parts, width at most 256 pixels, points within 3000 pixels of the
+    band; square roots only on the edges of the round ends; a steep piece scans only
+    the pixels near its line.
+  - The coverage is in the block of the frame of a show (draw_module.cpp `Frame`),
+    only when its list holds a stroke: a byte per pixel of a band of the widest area
+    (about 20 KB for 1280 x 16 on the Tab5); `draw::hasStroke()`.
+  - tests/stroke.test.js (16 checks: edges, half pixels, many points = two points,
+    fractions, bands, clip, a disc, the command after it); typing, guide
+    (displays.md "Smooth curves"), CHANGELOG. The firmwares with a display must be
+    flashed again.

@@ -43,6 +43,10 @@ struct Target {
     int      height;             // rows
     int      originX;            // where its first pixel is in the drawing
     int      originY;
+    // for the strokes: one byte per pixel of the target (the coverage of its
+    // first pixel; rows 'stride' long, as the pixels), all 0 between two
+    // strokes; borrowed. nullptr: the strokes are not drawn
+    uint8_t *coverage;
 };
 
 // What a command draws (Command.kind).
@@ -64,10 +68,19 @@ const int16_t KIND_CLIP = 6;         // the commands after it draw only in the r
 const int16_t KIND_POLYLINE = 7;     // x0, y0: added to each point (the origin); x1: its number of points;
                                      // y1 unused; then 2 items per point, x and y: lines from each point to
                                      // the next, one pixel thick (one point: that pixel)
+const int16_t KIND_STROKE = 8;       // x0, y0: added to each point, pixels (the origin); x1: its number of
+                                     // points; y1: its width, in 1/16 pixel; then 1 item: the bits of
+                                     // fraction of its points (0 to MAX_SUBPIXEL), then 2 items per point,
+                                     // x and y: a smoothed line through them (see stroke())
 
-// Items an arc and a rounded rectangle take after their command.
+// Items an arc, a rounded rectangle and a stroke take after their command
+// (a stroke: before its points).
 const int ARC_EXTRA_ITEMS = 2;
 const int ROUND_RECT_EXTRA_ITEMS = 2;
+const int STROKE_EXTRA_ITEMS = 1;
+
+// The most bits of fraction of the points of a stroke (8: 1/256 pixel).
+const int MAX_SUBPIXEL = 8;
 
 // Flags of a text (bits 4 and above of its x1), and the most fonts a list
 // may use (its font index is 4 bits).
@@ -110,6 +123,22 @@ void line(const Target *target, int x0, int y0, int x1, int y1, uint16_t pixel);
  * offsetY). What is outside the target is not drawn.
  */
 void polyline(const Target *target, int offsetX, int offsetY, const int16_t *points, int count, uint16_t pixel);
+
+// How far from a target the points of a stroke may be, pixels (see stroke()).
+const int STROKE_REACH = 3000;
+
+/**
+ * Draws a smoothed line 'width' sixteenths of a pixel wide (256 pixels at
+ * most) through 'count' points (one point: a disc), with round ends and
+ * joints, blended over the target. 'points' holds x, y of each point in
+ * 1 / 2^'subpixel' pixel (0 to MAX_SUBPIXEL), moved by (offsetX, offsetY)
+ * pixels. Needs the target's coverage (nothing drawn without it); each pixel
+ * is blended once, however many pieces of the line cover it. Points farther
+ * than STROKE_REACH pixels from the target are brought back to that
+ * distance (a line through them bends; it is off the screen).
+ */
+void stroke(const Target *target, int offsetX, int offsetY, const int16_t *points, int count, int width, int subpixel,
+            uint16_t pixel);
 
 /**
  * Draws a line of text with 'font', the top left of its line at (x, y):
@@ -162,5 +191,11 @@ int textWidth(const Font *font, const uint16_t *units, int count, int flags);
  */
 void render(const int16_t *items, int count, const Font *fonts, int fontCount, const Image *images, int imageCount,
             const Target *target);
+
+/**
+ * True when the commands of 'items' (count items, as render() reads them)
+ * hold a stroke: its target then needs a coverage.
+ */
+bool hasStroke(const int16_t *items, int count);
 
 } // namespace draw

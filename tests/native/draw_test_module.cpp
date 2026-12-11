@@ -77,16 +77,21 @@ js::Value renderList(js::Value items, js::Value images, int width, int height, i
         }
     }
 
-    // the target: the background, then the commands
-    size_t pixelBytes = (size_t)width * (size_t)height * 2;
+    // the target and the coverage of its strokes (all 0): the background,
+    // then the commands
+    size_t pixelCount = (size_t)width * (size_t)height;
+    size_t pixelBytes = pixelCount * 2;
     uint8_t *pixels = (uint8_t *)memory::allocate(pixelBytes);
-    draw::Target target = { pixels, width, width, height, originX, originY };
+    uint8_t *coverage = (uint8_t *)memory::allocate(pixelCount);
+    memset(coverage, 0, pixelCount);
+    draw::Target target = { pixels, width, width, height, originX, originY, coverage };
     draw::fillRect(&target, originX, originY, width, height, (uint16_t)background);
     draw::render((const int16_t *)itemBytes, (int)(itemSize / 2), nullptr, 0, read, imageCount, &target);
 
     // as a Uint8Array over a copy (JS_NewTypedArray reads its 3 arguments)
     JSValue buffer = JS_NewArrayBufferCopy(ctx, pixels, pixelBytes);
     memory::release(pixels);
+    memory::release(coverage);
     JSValue arguments[3] = { buffer, JS_NewInt32(ctx, 0), JS_NewInt64(ctx, (int64_t)pixelBytes) };
     js::Value result(ctx, JS_NewTypedArray(ctx, 3, arguments, JS_TYPED_ARRAY_UINT8));
     JS_FreeValue(ctx, buffer);
