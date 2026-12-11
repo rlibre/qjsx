@@ -5,8 +5,8 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-// An integer argument or option of a device module, checked strictly as the
-// "Errors of the JS API" ask (user, 2026-11-17): anything but a number is a
+// An integer argument or option of a device module, checked strictly (the
+// same rule in every device module): anything but a number is a
 // TypeError; a number that is not an integer (a fraction, NaN, Infinity) or
 // is outside [Lo, Hi] is a RangeError (js::Range would give a TypeError for
 // a fraction or NaN). Used like an int:

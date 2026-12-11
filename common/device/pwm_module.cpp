@@ -22,7 +22,7 @@
 // allows (chosen by the hal). 'invert': active low, for a LED wired to the
 // supply (the pin is 1 at rest). Closed, or at the end of the program (the
 // finalizer), the output stops: the pin stays driven at its idle level, the
-// timer is freed (user, 2026-11-13: a motor must not keep running).
+// timer is freed (a motor must not keep running).
 #include <errno.h>
 #include <stdio.h>
 

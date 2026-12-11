@@ -65,7 +65,7 @@
  * @compatibility
  * | PC | ESP32 | RP2350 | i.MX RT1062 | Twin |
  * |---|---|---|---|---|
- * | — | ✓ ¹ | — | — | ✓ ² |
+ * | - | ✓ ¹ | - | - | ✓ ² |
  *
  * ¹ Where `stdlib/display` is: the boards with a display.
  *

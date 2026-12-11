@@ -30,7 +30,7 @@
 // library ("stdlib/..."). The tool's own copy of the standard library embeds
 // these files too (tools/embed-bytes.lua), for 'qjsx run script.js'.
 //
-// An image (user, 2026-11-18) is imported the same way, with { type: "image" }:
+// An image is imported the same way, with { type: "image" }:
 //
 //   import logo from "./logo.png" with { type: "image" };
 //

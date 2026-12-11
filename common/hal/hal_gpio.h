@@ -12,7 +12,7 @@
 //
 // Pins are the GPIO numbers of the chip. Nothing is checked beyond the range
 // (a pin of the flash, of the PSRAM or of the console UART can be taken): the
-// program is responsible (user's decision, 2026-11-11).
+// program is responsible.
 //
 // Threads: every function is called on the JS thread; the change handler is
 // called on the event task of the hal (never in an interrupt, never on the

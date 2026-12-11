@@ -7,7 +7,7 @@
 
 /* Linker script of the qjsx firmware on the i.MX RT1062 (Teensy 4.0), derived
  * from the MCUXpresso SDK's MIMXRT1062xxxxx_flexspi_nor.ld (BSD-3-Clause,
- * NXP). Memory map agreed 2026-11-16 (CLAUDE.md), with the factory FlexRAM
+ * NXP). The memory map below keeps the factory FlexRAM
  * split (fuses):
  *
  *   flash  0x60000000  the firmware area (1 MB): FlexSPI configuration block,

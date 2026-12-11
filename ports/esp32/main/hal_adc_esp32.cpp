@@ -7,7 +7,7 @@
 
 // Analog inputs on the ESP32 (hal_adc.h), with the oneshot driver of
 // ESP-IDF (esp_adc):
-//   - ADC1 only (user, 2026-11-12): ADC2 does not work while the WiFi is on;
+//   - ADC1 only: ADC2 does not work while the WiFi is on;
 //     a pin of ADC2, or without analog input, is refused (EINVAL);
 //   - the range asked chooses the attenuation: the smallest whose readable
 //     span covers it (0 dB ~0.95 V, 2.5 dB ~1.25 V, 6 dB ~1.75 V, 12 dB

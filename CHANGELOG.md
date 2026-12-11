@@ -77,6 +77,17 @@ or a firmware to be flashed again; `Z` for fixes only.
 
 ### Changed
 
+- Loops over arrays run faster: the test `i < list.length` of an index loop, and a
+  comparison followed by a jump, are each one instruction of the bytecode (about 20 to
+  30 % on such a loop). The bytecode format changes: build the programs again and
+  flash every firmware again.
+- Numbers with decimals turn into text faster (`String(x)`, `${x}`, `toPrecision`):
+  `String(21.5)` 28 -> 5.5 us on the Teensy 4.0, 26 -> 12.5 us on an ESP32-S3,
+  125 -> 56 ns on a PC. The text is exactly the same as before.
+- The firmwares of the ESP32-S3 boards with PSRAM (Open Nextion 3.5", YD-ESP32-S3,
+  ESP32-S3-DevKitC-1) have a 32 KB instruction cache instead of 16 KB, and their PSRAM
+  runs at 80 MHz instead of 40: JS code runs about 40 % faster; the cache takes 16 KB
+  of internal RAM. Flash the firmware again.
 - `qjsx build` and `qjsx mklib` end with the version of qjsx and the time the command
   took (`qjsx 0.3.2, 0.84 s`).
 - A string holding a decimal integer of at most 15 digits becomes a number faster

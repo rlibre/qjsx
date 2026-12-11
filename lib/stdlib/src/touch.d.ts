@@ -50,7 +50,7 @@
  * @compatibility
  * | PC | ESP32 | RP2350 | i.MX RT1062 | Twin |
  * |---|---|---|---|---|
- * | — | ✓ ¹ | — | — | ✓ ² |
+ * | - | ✓ ¹ | - | - | ✓ ² |
  *
  * ¹ Boards with a touch controller on I2C: the WT32-SC01 (FT6336), the
  * ITEAD Open Nextion 3.5" (CST826 at 0x15, read as an FT6336, polled: its

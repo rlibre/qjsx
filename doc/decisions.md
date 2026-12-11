@@ -752,6 +752,96 @@ its details. Read the section of a subject before working on it.
   last lookups of OP_get_field by (shape, name), own and prototype properties, validated at
   each use. Up to 82.6 % hits on the workload, no time gained on the PC (QuickJS's lookup is
   already one or two probes in the shape's hash table). Details: known-bugs.md "Speed".
+- Slot of a property guessed by the compiler (discussed 2026-12-10, REJECTED, user): the
+  instruction would carry the number the compiler expects for the property (from the
+  literal or the class that makes the object); the board would check that the shape's
+  property of that number has the right name, else look it up as today. No RAM, no
+  table to fill, but find_own_property only reads the hash mask and one entry of the
+  hash table besides what the guess reads too, and that table is in the shape's own
+  block, next to the entries: one to three percent expected, the same reason as above.
+
+## Fused opcodes
+
+- Done 2026-12-11 (engine change AP, asked by the user after the trials of the same
+  day): `loop_lt_length` (the test of an index loop) and `cmp_jf8` (a comparison then
+  a jump), made by a pass of the compiler on the final bytecode (`compiler/fuse.c`),
+  each the size of the sequence it replaces (no offset moves); never across a jump
+  target nor a debugger stop. `BC_VERSION` 0x48.
+- Rules found on the PC for such handlers, written as comments in the code: no
+  `switch` on a kind byte in a hot handler (a jump through a table, badly predicted),
+  and a `BREAK` in each branch of a jump (else GCC computes the next pc with `cmove`).
+- Left for later (the user): the read of a property of a variable without a copy and
+  `this.#x` in one instruction, whose measured gains were within the noise of the
+  placement of the code; to measure again once the placement is under control.
+
+## Number to text
+
+- The user, 2026-12-11: the text must stay exactly what JavaScript gives (no
+  approximate method); the use of number to text is not known (qjsx is a framework), so
+  every kind of number matters.
+- A, done 2026-12-11 (engine change AQ): `dtoa.c` without the 64-bit division routine of
+  libgcc (software on the 32-bit boards): trailing zeros removed by multiplication,
+  `mp_div1()` in 32 bits while the remainder is zero. Same text, checked against the
+  original over 446 million conversions.
+- B, agreed in principle 2026-12-11, NOT written: a shortcut for the numbers with few
+  decimals. The largest J with |d| * 10^J < 2^40 (J <= 22); m = round(d * 10^J); if
+  m / 10^J == d (one correctly rounded division, exact since m < 2^53 and 10^J <= 10^22),
+  the digits are m without its trailing zeros (the only candidate: below 2^40 the
+  interval of the numbers read back as d, times 10^J, is narrower than 1); else
+  Bellard's code. Open: the numbers that fail would pay about 2 to 3 us more on the
+  ESP32-S3.
+- Not chosen (the user, after asking its size): Ryu, another algorithm (its code and
+  its tables).
+
+## Direct paths of the built-in functions
+
+- Agreed in principle by the user 2026-12-11, NOT implemented (plan to present first).
+  Measured on aqua the night before (temp copy of the engine, native profile): `slice`,
+  `split`, `indexOf`, `push` + `shift` cost 5 to 10 times the useful work, in the general
+  machinery of the standard (`JS_ArraySpeciesCreate`: `constructor`, the
+  `Symbol.species` getter, `new Array(n)`, each element through `JS_DefineProperty`;
+  `js_strict_eq2` for each element of `indexOf`), spread over about 40 KB of code
+  (16 KB instruction cache): see TODO.md.
+- Direct path when nothing was replaced: an ordinary array (its shape is
+  `ctx->array_shape`) gets its new array allocated at once and filled directly
+  (`slice`, `map`, `filter`, `concat`, `splice`, `flat`); `split` by a string skips the
+  `Symbol.split` lookup. Same result as the general path: not a departure from the
+  standard.
+- What keeps it right: FREEZING (not the prototype epoch) `Array.prototype.constructor`,
+  `Array[Symbol.species]` and the `Symbol.split` / `Symbol.replace` / `Symbol.match` /
+  `Symbol.search` methods of `String.prototype` (replacing one throws a TypeError: a
+  small departure from the standard, to write in the manual). The check is then one
+  comparison of shape. Subclasses of `Array` stay allowed: their shape sends them to the
+  general path.
+- `indexOf` / `includes` / `lastIndexOf` of an integer, a boolean, `null`,
+  `undefined` or an object (the same reference): the values compared directly, no
+  condition (floats keep the general path: NaN, -0; strings too: their contents).
+- Rejected: forbidding subclasses of `Array` (useless, see above).
+
+## Copy-and-patch
+
+- Copy-and-patch (trial of 2026-12-10, REJECTED, user): the dispatch done once before
+  the run, a hot function turned into the machine code of its instructions glued one
+  after the other (stencils compiled ahead by the firmware's GCC, holes filled from
+  the relocations of the `.o`), meant to remove the dispatch and to keep a hot loop's
+  code together in the 16 KB instruction cache.
+- Measured on a throwaway copy of the engine and of the ESP32 port (nothing in the
+  code of qjsx): a sensor loop (1000 samples, min / max / sum in an object, 46
+  instructions, about 85 bytes of bytecode) translated by hand into its pieces, same
+  results as the interpreter. PC: whole pieces -51 %. Open Nextion (ESP32-S3, PSRAM at
+  40 MHz): interpreter 3.02 ms a call; whole pieces 2.00 ms (-34 %) for 5.2 KB of Xtensa
+  code (about 61 times the bytecode); small pieces (property access and array read as
+  calls to shared functions) 2.56 ms (-15 %) for 2.8 KB; C without barriers (the
+  ceiling, what C generated from the bytecode would give) 1.83 ms (-39 %) for 6.0 KB.
+  With other JS code run between two calls, the glued code slows by 15 % (evicted from
+  the instruction cache, being in flash too) against 5 % for the interpreter.
+- Why rejected: far from the x2 of the PC, for 30 to 60 times the size of the
+  bytecode. On the boards with PSRAM, the dispatch is about a third of the time of
+  such a function; the rest is waiting for the data (objects, arrays and shapes in
+  PSRAM).
+- Also rejected the same day (user): translating the JS into C compiled by GCC (a
+  compiler needed by the JS developer, a reflash at each change of the program, the
+  debugger to redo, async functions as state machines).
 
 ## Interpreter debug support
 
@@ -859,14 +949,20 @@ its details. Read the section of a subject before working on it.
   the Teensy 4.0": a 32 KB instruction cache makes `uibench` 37-43 % faster on the
   Open Nextion; it costs 16 KB of internal RAM):
   - the ESP32 boards WITH PSRAM get a 32 KB instruction cache
-    (`CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB` in their `sdkconfig.board`): TO DO
-    (noted, not applied yet; the user: "pour les cartes esp avec psram tu peux noter
-    de mettre le cache a 32K");
+    (`CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB` in their `sdkconfig.board`): DONE
+    2026-12-11 for the ESP32-S3 boards with PSRAM (Open Nextion, YD, DevKitC); the
+    ESP32 of the WT32-SC01 and the P4 boards not looked at yet. A build folder keeps
+    its own `sdkconfig`: delete it to take the setting;
   - the boards WITHOUT PSRAM keep 16 KB (the program would lose that RAM): the hot
     code is made to fit 16 KB instead (lead E of 2026-12-10: native profiler on the
     ESP32, then the hot code grouped). The user prefers this lead;
   - this reopens the point above "no IRAM / cache tuning for now" for these two
     items only.
+- PSRAM at 80 MHz instead of 40 on the ESP32-S3 boards with octal PSRAM (tried
+  2026-12-10 on the Open Nextion: `uibench` `text` 21.4 -> 19.8 ms an image, `scroll`
+  66.9 -> 63.1, no RAM taken; validated by the user 2026-12-11 without the night's
+  endurance run planned at first): `CONFIG_SPIRAM_SPEED_80M` in the `sdkconfig.board`
+  of the Open Nextion, the YD and the DevKitC, DONE 2026-12-11.
 
 ## Memory and load read by the program
 

@@ -15,7 +15,7 @@
  * @compatibility
  * | PC | ESP32 | RP2350 | i.MX RT1062 | Twin |
  * |---|---|---|---|---|
- * | — | ✓ ADC1 only ¹ | — | — | ✓ |
+ * | - | ✓ ADC1 only ¹ | - | - | ✓ |
  *
  * ¹ ADC2 does not work while the WiFi is on.
  *

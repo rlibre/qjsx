@@ -5,7 +5,7 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-// The permissions of a program of the PC (doc/architecture.md 6.7), on
+// The permissions of a program of the PC, on
 // Deno's model: nothing is allowed unless granted.
 //   - "qjsx run script.js": only what its options grant (readRunOption);
 //   - a package ("qjsx run app.qjspkg"): the "desktop" section of its

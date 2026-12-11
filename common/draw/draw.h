@@ -123,7 +123,7 @@ void text(const Target *target, const Font *font, int x, int y, const uint16_t *
 /**
  * Draws an arc of a ring centered on pixel (cx, cy): from 'radius' (its
  * outer edge) inward over 'thickness' pixels (radius or more: no hole, a
- * filled sector on part of a turn, a disc on a whole one: user, 2026-11-17), from
+ * filled sector on part of a turn, a disc on a whole one), from
  * angle 'start' to 'end' in tenths of a degree, 0 at the top, clockwise (an
  * end at or before the start: nothing; 360 degrees or more: the whole ring).
  * Its edges, round and straight, are smoothed: blended over the target.

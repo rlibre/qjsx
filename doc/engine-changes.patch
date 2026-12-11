@@ -1,5 +1,5 @@
 diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/array.c engine/qjsx/builtins/array.c
---- build/qjsx-baseline/builtins/array.c	2026-12-10 16:30:15.450286500 +0100
+--- build/qjsx-baseline/builtins/array.c	2026-12-11 14:23:39.988101300 +0100
 +++ engine/qjsx/builtins/array.c	2026-12-07 18:11:11.571171000 +0100
 @@ -562,6 +562,12 @@
      n = 0;
@@ -236,7 +236,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/array.c engine/qjsx/b
 +    return JS_EXCEPTION;
  }
 diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/bigint.c engine/qjsx/builtins/bigint.c
---- build/qjsx-baseline/builtins/bigint.c	2026-12-10 16:30:15.455281600 +0100
+--- build/qjsx-baseline/builtins/bigint.c	2026-12-11 14:23:39.993593400 +0100
 +++ engine/qjsx/builtins/bigint.c	2026-12-07 17:07:44.599090200 +0100
 @@ -115,13 +115,28 @@
      return js_thisBigIntValue(ctx, this_val);
@@ -369,7 +369,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/bigint.c engine/qjsx/
  
  static const JSCFunctionListEntry js_bigint_funcs[] = {
 diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/builtins.h engine/qjsx/builtins/builtins.h
---- build/qjsx-baseline/builtins/builtins.h	2026-12-10 16:30:15.459289600 +0100
+--- build/qjsx-baseline/builtins/builtins.h	2026-12-11 14:23:39.997782700 +0100
 +++ engine/qjsx/builtins/builtins.h	2026-11-17 10:01:25.271056100 +0100
 @@ -206,6 +206,10 @@
  extern const JSCFunctionListEntry js_generator_proto_funcs[4];
@@ -383,7 +383,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/builtins.h engine/qjs
                                              JSValueConst promise,
                                              JSValueConst *resolve_reject,
 diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/date.c engine/qjsx/builtins/date.c
---- build/qjsx-baseline/builtins/date.c	2026-12-10 16:30:15.452284600 +0100
+--- build/qjsx-baseline/builtins/date.c	2026-12-11 14:23:39.990895200 +0100
 +++ engine/qjsx/builtins/date.c	2026-11-11 16:04:41.500342200 +0100
 @@ -39,7 +39,9 @@
          }
@@ -397,7 +397,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/date.c engine/qjsx/bu
          struct tm *tm;
          time_t gm_ti, loc_ti;
 diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/json.c engine/qjsx/builtins/json.c
---- build/qjsx-baseline/builtins/json.c	2026-12-10 16:30:15.443272700 +0100
+--- build/qjsx-baseline/builtins/json.c	2026-12-11 14:23:39.979929400 +0100
 +++ engine/qjsx/builtins/json.c	2026-12-10 12:28:28.473063600 +0100
 @@ -236,8 +236,10 @@
  {
@@ -465,7 +465,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/json.c engine/qjsx/bu
          int n;
          if (JS_ToInt32Clamp(ctx, &n, space, 0, 10, 0))
 diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/math.c engine/qjsx/builtins/math.c
---- build/qjsx-baseline/builtins/math.c	2026-12-10 16:30:15.452284600 +0100
+--- build/qjsx-baseline/builtins/math.c	2026-12-11 14:23:39.989518800 +0100
 +++ engine/qjsx/builtins/math.c	2026-11-13 15:45:47.178657000 +0100
 @@ -469,6 +469,17 @@
          ctx->random_state = 1;
@@ -486,7 +486,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/math.c engine/qjsx/bu
                                int argc, JSValueConst *argv)
  {
 diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/promise.c engine/qjsx/builtins/promise.c
---- build/qjsx-baseline/builtins/promise.c	2026-12-10 16:30:15.455281600 +0100
+--- build/qjsx-baseline/builtins/promise.c	2026-12-11 14:23:39.992266000 +0100
 +++ engine/qjsx/builtins/promise.c	2026-12-07 17:50:04.519469500 +0100
 @@ -10,10 +10,29 @@
  
@@ -675,7 +675,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/promise.c engine/qjsx
  exception:
      JS_FreeValue(ctx, resolving_funcs[0]);
 diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/proxy.c engine/qjsx/builtins/proxy.c
---- build/qjsx-baseline/builtins/proxy.c	2026-12-10 16:30:15.453282100 +0100
+--- build/qjsx-baseline/builtins/proxy.c	2026-12-11 14:23:39.990895200 +0100
 +++ engine/qjsx/builtins/proxy.c	2026-12-07 17:48:33.501162300 +0100
 @@ -824,6 +824,7 @@
  {
@@ -708,7 +708,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/proxy.c engine/qjsx/b
              goto fail;
      }
 diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/regexp.c engine/qjsx/builtins/regexp.c
---- build/qjsx-baseline/builtins/regexp.c	2026-12-10 16:30:15.453282100 +0100
+--- build/qjsx-baseline/builtins/regexp.c	2026-12-11 14:23:39.990895200 +0100
 +++ engine/qjsx/builtins/regexp.c	2026-12-07 17:49:18.026449800 +0100
 @@ -1307,9 +1307,10 @@
      JSString *p, *sp;
@@ -734,7 +734,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/regexp.c engine/qjsx/
          JS_FreeValue(ctx, matched);
          matched = JS_ToStringFree(ctx, JS_GetPropertyInt64(ctx, result, 0));
 diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/typedarray.c engine/qjsx/builtins/typedarray.c
---- build/qjsx-baseline/builtins/typedarray.c	2026-12-10 16:30:15.457284300 +0100
+--- build/qjsx-baseline/builtins/typedarray.c	2026-12-11 14:23:39.994776900 +0100
 +++ engine/qjsx/builtins/typedarray.c	2026-12-07 17:44:21.721888300 +0100
 @@ -169,7 +169,11 @@
      if (pbyte_offset)
@@ -750,7 +750,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/builtins/typedarray.c engine/q
          *pbytes_per_element = 1 << typed_array_size_log2(p->class_id);
      }
 diff -ruN --strip-trailing-cr build/qjsx-baseline/bytecode/reader.c engine/qjsx/bytecode/reader.c
---- build/qjsx-baseline/bytecode/reader.c	2026-12-10 16:30:15.449289700 +0100
+--- build/qjsx-baseline/bytecode/reader.c	2026-12-11 14:23:39.985393300 +0100
 +++ engine/qjsx/bytecode/reader.c	2026-12-10 10:36:33.446666000 +0100
 @@ -18,6 +18,7 @@
      BOOL allow_sab : 8;
@@ -1084,7 +1084,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/bytecode/reader.c engine/qjsx/
      s->allow_reference = ((flags & JS_READ_OBJ_REFERENCE) != 0);
      if (s->allow_bytecode)
 diff -ruN --strip-trailing-cr build/qjsx-baseline/bytecode/writer.c engine/qjsx/bytecode/writer.c
---- build/qjsx-baseline/bytecode/writer.c	2026-12-10 16:30:15.448287500 +0100
+--- build/qjsx-baseline/bytecode/writer.c	2026-12-11 14:23:39.985393300 +0100
 +++ engine/qjsx/bytecode/writer.c	2026-12-10 10:35:38.205385100 +0100
 @@ -118,6 +118,7 @@
      BOOL allow_bytecode : 8;
@@ -1262,8 +1262,8 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/bytecode/writer.c engine/qjsx/
      js_object_list_init(&s->object_list);
  
 diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/compiler.h engine/qjsx/compiler/compiler.h
---- build/qjsx-baseline/compiler/compiler.h	2026-12-10 16:30:15.464282500 +0100
-+++ engine/qjsx/compiler/compiler.h	2026-12-10 16:12:41.928312200 +0100
+--- build/qjsx-baseline/compiler/compiler.h	2026-12-11 14:23:40.000785900 +0100
++++ engine/qjsx/compiler/compiler.h	2026-12-11 12:04:50.007601200 +0100
 @@ -123,6 +123,14 @@
      uint8_t is_regular_stmt : 1; /* i.e. not a loop statement */
  } BlockEnv;
@@ -1358,7 +1358,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/compiler.h engine/qjs
  } JSParseState;
  
  typedef enum {
-@@ -463,6 +512,36 @@
+@@ -463,6 +512,38 @@
  void emit_u16(JSParseState *s, uint16_t val);
  void emit_u32(JSParseState *s, uint32_t val);
  void emit_source_pos(JSParseState *s, const uint8_t *source_ptr);
@@ -1392,10 +1392,12 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/compiler.h engine/qjs
 +int js_emit_module_const(JSContext *ctx, JSFunctionDef *fd, DynBuf *bc, JSModuleConst *mc);
 +void js_free_module_consts(JSContext *ctx, JSFunctionDef *fd);
 +int remove_unused_constants(JSContext *ctx, JSFunctionDef *fd);
++/* qjsx: compiler/fuse.c (engine change AP) */
++int fuse_opcodes(JSContext *ctx, JSFunctionDef *fd);
  void emit_op(JSParseState *s, uint8_t val);
  void emit_atom(JSParseState *s, JSAtom name);
  int update_label(JSFunctionDef *s, int label, int delta);
-@@ -531,7 +610,10 @@
+@@ -531,7 +612,10 @@
                               int label_break, int label_cont,
                               int drop_count);
  void pop_break_entry(JSFunctionDef *fd);
@@ -1409,7 +1411,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/compiler.h engine/qjs
  int is_let(JSParseState *s, int decl_mask);
 diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/debug-info.c engine/qjsx/compiler/debug-info.c
 --- build/qjsx-baseline/compiler/debug-info.c	1970-01-01 01:00:00.000000000 +0100
-+++ engine/qjsx/compiler/debug-info.c	2026-11-17 10:34:22.551376300 +0100
++++ engine/qjsx/compiler/debug-info.c	2026-12-11 11:21:24.164279800 +0100
 @@ -0,0 +1,270 @@
 +/*          _
 + *  __ _   (_)  ___ __ __    qjsx - JavaScript for devices
@@ -1423,7 +1425,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/debug-info.c engine/q
 + *
 + * qjsx: debug info of the compiled functions, given to the collector set by
 + * JS_SetDebugInfoCollector() (quickjs-debug.h). Not part of upstream
-+ * QuickJS: see doc/engine-changes.md.
++ * QuickJS.
 + *
 + * Positions are recorded by resolve_labels() while it emits the final
 + * bytecode (debugger positions carried by OP_line_num, and the positions of
@@ -1682,7 +1684,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/debug-info.c engine/q
 +    js_free(ctx, constants);
 +}
 diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/emitter.c engine/qjsx/compiler/emitter.c
---- build/qjsx-baseline/compiler/emitter.c	2026-12-10 16:30:15.443272700 +0100
+--- build/qjsx-baseline/compiler/emitter.c	2026-12-11 14:23:39.980929000 +0100
 +++ engine/qjsx/compiler/emitter.c	2026-11-17 10:34:22.429916200 +0100
 @@ -57,6 +57,21 @@
      }
@@ -1736,7 +1738,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/emitter.c engine/qjsx
          fd->scope_first = get_first_lexical_var(fd, fd->scope_level);
      }
 diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/eval.c engine/qjsx/compiler/eval.c
---- build/qjsx-baseline/compiler/eval.c	2026-12-10 16:30:15.448287500 +0100
+--- build/qjsx-baseline/compiler/eval.c	2026-12-11 14:23:39.985393300 +0100
 +++ engine/qjsx/compiler/eval.c	2026-11-17 10:34:22.605908300 +0100
 @@ -86,11 +86,20 @@
      }
@@ -1772,8 +1774,8 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/eval.c engine/qjsx/co
          fun_obj = JS_NewModuleValue(ctx, m);
      }
 diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/finalize.c engine/qjsx/compiler/finalize.c
---- build/qjsx-baseline/compiler/finalize.c	2026-12-10 16:30:15.447282300 +0100
-+++ engine/qjsx/compiler/finalize.c	2026-12-08 15:08:40.619107300 +0100
+--- build/qjsx-baseline/compiler/finalize.c	2026-12-11 14:23:39.983933500 +0100
++++ engine/qjsx/compiler/finalize.c	2026-12-11 12:04:58.122014100 +0100
 @@ -290,6 +290,12 @@
          for(i = 0; i < fd->global_var_count; i++) {
              JSVarKindEnum var_kind;
@@ -1815,7 +1817,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/finalize.c engine/qjs
  #if defined(DUMP_BYTECODE) && (DUMP_BYTECODE & 2)
      if (!fd->strip_debug) {
          printf("pass 2\n");
-@@ -416,6 +436,11 @@
+@@ -416,9 +436,20 @@
      if (resolve_labels(ctx, fd))
          goto fail;
  
@@ -1827,7 +1829,16 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/finalize.c engine/qjs
      if (compute_stack_size(ctx, fd, &stack_size) < 0)
          goto fail;
  
-@@ -444,6 +469,19 @@
++    /* qjsx: fused opcodes, last, on the final bytecode (compiler/fuse.c,
++       engine change AP): compute_stack_size() above only follows the jumps
++       it knows */
++    if (fuse_opcodes(ctx, fd))
++        goto fail;
++
+     if (fd->strip_debug) {
+         function_size = offsetof(JSFunctionBytecode, debug);
+     } else {
+@@ -444,6 +475,19 @@
      js_free(ctx, fd->byte_code.buf);
      fd->byte_code.buf = NULL;
  
@@ -1847,7 +1858,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/finalize.c engine/qjs
      strip_var_debug = fd->strip_debug && !fd->has_eval_call; /* XXX: check */
      b->func_name = fd->func_name;
      if (fd->arg_count + fd->var_count > 0) {
-@@ -501,15 +539,16 @@
+@@ -501,15 +545,16 @@
  
      b->stack_size = stack_size;
  
@@ -1868,7 +1879,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/finalize.c engine/qjs
          //compute_pc2line_info(fd, &pc2line);
 diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/fold.c engine/qjsx/compiler/fold.c
 --- build/qjsx-baseline/compiler/fold.c	1970-01-01 01:00:00.000000000 +0100
-+++ engine/qjsx/compiler/fold.c	2026-12-08 15:09:11.496800600 +0100
++++ engine/qjsx/compiler/fold.c	2026-12-11 11:21:24.230669300 +0100
 @@ -0,0 +1,992 @@
 +/*          _
 + *  __ _   (_)  ___ __ __    qjsx - JavaScript for devices
@@ -1882,8 +1893,8 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/fold.c engine/qjsx/co
 + *
 + * qjsx: computes at compile time the expressions made of literal numbers,
 + * strings and booleans only ("constant folding"). Not part of upstream
-+ * QuickJS, which only folds the minus sign of a number: see
-+ * doc/engine-changes.md (R, and AC for booleans, '!' and comparisons).
++ * QuickJS, which only folds the minus sign of a number (engine change
++ * R, and AC for booleans, '!' and comparisons).
 + *
 + *     5 * 1000           push_i32 5; push_i32 1000; mul    ->  push_i32 5000
 + *     "ab" + "cd"        push_atom_value x 2; add           ->  push_atom_value "abcd"
@@ -2510,7 +2521,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/fold.c engine/qjsx/co
 + * the initialization of a removed constant.
 + *
 + * Reading such a constant before its declaration ran gives its value, where
-+ * QuickJS throws a ReferenceError: agreed (doc/engine-changes.md, R).
++ * QuickJS throws a ReferenceError (a change of behavior of engine change R).
 + */
 +
 +/* A candidate of js_find_module_constants(). */
@@ -2863,7 +2874,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/fold.c engine/qjsx/co
 +    return 0;
 +}
 diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/funcdef.c engine/qjsx/compiler/funcdef.c
---- build/qjsx-baseline/compiler/funcdef.c	2026-12-10 16:30:15.446275400 +0100
+--- build/qjsx-baseline/compiler/funcdef.c	2026-12-11 14:23:39.983933500 +0100
 +++ engine/qjsx/compiler/funcdef.c	2026-11-16 10:30:25.279520400 +0100
 @@ -59,6 +59,8 @@
      fd->scope_count = 1;
@@ -2903,9 +2914,210 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/funcdef.c engine/qjsx
          line_num = find_line_num(ctx, b, -1, &col_num);
          printf("%s:%d:%d: ", str, line_num, col_num);
      }
+diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/fuse.c engine/qjsx/compiler/fuse.c
+--- build/qjsx-baseline/compiler/fuse.c	1970-01-01 01:00:00.000000000 +0100
++++ engine/qjsx/compiler/fuse.c	2026-12-11 12:05:58.418295100 +0100
+@@ -0,0 +1,197 @@
++/*          _
++ *  __ _   (_)  ___ __ __    qjsx - JavaScript for devices
++ * / _` |  | | (_-< \ \ /    Author: Etienne Cochard + Opus 5.5
++ * \__, | _/ | /__/ /_\_\    Copyright (c) 2026 R-LIBRE INGENIERIE
++ *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
++ */
++
++/*
++ * QuickJS - compiler/fuse.c
++ *
++ * qjsx: fused opcodes (engine change AP). Two sequences of the final
++ * bytecode of a function become one instruction each:
++ *
++ *   get_locI  get_locA | get_argA  get_length  lt  if_false8 L     6 bytes
++ *       -> loop_lt_length I, A, L             the test of an index loop:
++ *                                             'i < array.length'
++ *   lt | lte | gt | gte | eq | neq | strict_eq | strict_neq  if_false8 L
++ *       -> cmp_jf8 kind, L                    3 bytes: a comparison, then a
++ *                                             jump when it is false
++ *
++ * Each fused instruction has the size of the sequence it replaces: no
++ * offset moves, so the jumps, the catch offsets and the debug positions
++ * stay right, and the interpreter skips the byte loop_lt_length leaves
++ * unused. The fused instruction does the work of the sequence in one
++ * dispatch, and reads the two variables of the loop test where they are,
++ * without copying them on the stack (no reference count changed).
++ *
++ * The pass runs last, after compute_stack_size(): the stack depth of the
++ * fused code is never larger, and compute_stack_size() follows only the
++ * jumps it knows. A sequence is left as it is when:
++ *   - a jump lands inside it (only its first instruction may be a target);
++ *   - a debugger stop (statement or return) lies inside it: the debugger
++ *     stops at the start of an instruction only;
++ *   - the function has a 'with' instruction (its jump offsets are read
++ *     here by no one: the whole function is left as it is).
++ */
++
++#include "quickjs-internal.h"
++#include "compiler/compiler.h"
++
++/* the index of a short get_locN (0 to 3), or -1 */
++static int fuse_short_loc(int op)
++{
++    if (op >= OP_get_loc0 && op <= OP_get_loc3)
++        return op - OP_get_loc0;
++    return -1;
++}
++
++/* the index of a short get_argN (0 to 3), or -1 */
++static int fuse_short_arg(int op)
++{
++    if (op >= OP_get_arg0 && op <= OP_get_arg3)
++        return op - OP_get_arg0;
++    return -1;
++}
++
++/* TRUE for the comparisons cmp_jf8 knows */
++static BOOL fuse_is_compare(int op)
++{
++    switch (op) {
++    case OP_lt:
++    case OP_lte:
++    case OP_gt:
++    case OP_gte:
++    case OP_eq:
++    case OP_neq:
++    case OP_strict_eq:
++    case OP_strict_neq:
++        return TRUE;
++    default:
++        return FALSE;
++    }
++}
++
++/* Marks in 'blocked' (one byte per byte of bytecode) the positions where a
++   jump lands and those of the debugger stops. FALSE when the function has
++   a jump whose offset this pass does not read (the 'with' instructions). */
++static BOOL fuse_mark_blocked(JSFunctionDef *fd, const uint8_t *bc, int len,
++                              uint8_t *blocked)
++{
++    int pos = 0;
++    int i;
++
++    /* the targets of the jumps (their offsets count from the byte after
++       the opcode) */
++    while (pos < len) {
++        int op = bc[pos];
++        int target = -1;
++
++        switch (short_opcode_info(op).fmt) {
++        case OP_FMT_label:
++        case OP_FMT_label_u16:
++            target = pos + 1 + (int32_t)get_u32(bc + pos + 1);
++            break;
++        case OP_FMT_label8:
++            target = pos + 1 + (int8_t)bc[pos + 1];
++            break;
++        case OP_FMT_label16:
++            target = pos + 1 + (int16_t)get_u16(bc + pos + 1);
++            break;
++        case OP_FMT_atom_label_u8:
++        case OP_FMT_atom_label_u16:
++            return FALSE;
++        default:
++            break;
++        }
++        if (target >= 0 && target < len)
++            blocked[target] = 1;
++        pos += short_opcode_info(op).size;
++    }
++
++    /* the debugger stops (an expression position is not a stop) */
++    for (i = 0; i < fd->debug_position_count; i++) {
++        const JSDebugPosition *position = &fd->debug_positions[i];
++        if (position->kind != JS_DEBUG_POSITION_EXPRESSION && position->pc < (uint32_t)len)
++            blocked[position->pc] = 1;
++    }
++    return TRUE;
++}
++
++/* TRUE when nothing is marked strictly inside [start, start + size) */
++static BOOL fuse_free_inside(const uint8_t *blocked, int start, int size)
++{
++    int i;
++
++    for (i = start + 1; i < start + size; i++) {
++        if (blocked[i])
++            return FALSE;
++    }
++    return TRUE;
++}
++
++/* Rewrites the sequences of fd->byte_code in place. -1 only when out of
++   memory. */
++int fuse_opcodes(JSContext *ctx, JSFunctionDef *fd)
++{
++    uint8_t *bc = fd->byte_code.buf;
++    int len = fd->byte_code.size;
++    uint8_t *blocked;
++    int pos;
++
++    if (len == 0)
++        return 0;
++    blocked = js_mallocz(ctx, len + 1);
++    if (!blocked)
++        return -1;
++
++    /* a function this pass cannot read: left as it is */
++    if (!fuse_mark_blocked(fd, bc, len, blocked)) {
++        js_free(ctx, blocked);
++        return 0;
++    }
++
++    pos = 0;
++    while (pos < len) {
++        int op = bc[pos];
++
++        /* the test of an index loop: get_locI get_locA|get_argA get_length
++           lt if_false8 (6 bytes, every one a 1-byte opcode but the last) */
++        if (pos + 6 <= len) {
++            int index = fuse_short_loc(bc[pos]);
++            int loc = fuse_short_loc(bc[pos + 1]);
++            int arg = fuse_short_arg(bc[pos + 1]);
++            BOOL is_loop = index >= 0 && (loc >= 0 || arg >= 0) &&
++                           bc[pos + 2] == OP_get_length && bc[pos + 3] == OP_lt &&
++                           bc[pos + 4] == OP_if_false8 &&
++                           fuse_free_inside(blocked, pos, 6);
++            if (is_loop) {
++                /* the jump counted from the end of the 6 bytes */
++                int target = pos + 5 + (int8_t)bc[pos + 5];
++                int rel = target - (pos + 6);
++                bc[pos] = OP_loop_lt_length;
++                bc[pos + 1] = index;
++                bc[pos + 2] = loc >= 0 ? loc : (0x80 | arg);
++                put_u16(bc + pos + 3, (uint16_t)(int16_t)rel);
++                bc[pos + 5] = OP_nop;   /* unused: skipped by the interpreter */
++                pos += 6;
++                continue;
++            }
++        }
++
++        /* a comparison then if_false8 (3 bytes): the offset byte stays where
++           it is, so the jump keeps its target */
++        if (pos + 3 <= len && fuse_is_compare(op) && bc[pos + 1] == OP_if_false8 &&
++            fuse_free_inside(blocked, pos, 3)) {
++            bc[pos + 1] = op;
++            bc[pos] = OP_cmp_jf8;
++            pos += 3;
++            continue;
++        }
++
++        pos += short_opcode_info(op).size;
++    }
++
++    js_free(ctx, blocked);
++    return 0;
++}
 diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/outline.c engine/qjsx/compiler/outline.c
 --- build/qjsx-baseline/compiler/outline.c	1970-01-01 01:00:00.000000000 +0100
-+++ engine/qjsx/compiler/outline.c	2026-12-07 11:01:44.930695400 +0100
++++ engine/qjsx/compiler/outline.c	2026-12-11 11:21:24.291496400 +0100
 @@ -0,0 +1,519 @@
 +/*          _
 + *  __ _   (_)  ___ __ __    qjsx - JavaScript for devices
@@ -2921,7 +3133,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/outline.c engine/qjsx
 + * JS_SetModuleOutlineCollector() (quickjs-debug.h): its top-level statements
 + * (range, names declared, names used, whether it can be left out), its
 + * imports and its exports. 'qjsx build' reads it to leave out of a package
-+ * the declarations that nothing uses (engine change W, doc/engine-changes.md).
++ * the declarations that nothing uses (engine change W).
 + * Not part of upstream QuickJS.
 + *
 + * Flow, while the parser reads a module (js_parse_program):
@@ -3427,7 +3639,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/outline.c engine/qjsx
 +    s->outline = NULL;
 +}
 diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/parser-class.c engine/qjsx/compiler/parser-class.c
---- build/qjsx-baseline/compiler/parser-class.c	2026-12-10 16:30:15.444269200 +0100
+--- build/qjsx-baseline/compiler/parser-class.c	2026-12-11 14:23:39.980929000 +0100
 +++ engine/qjsx/compiler/parser-class.c	2026-12-07 17:46:13.835148200 +0100
 @@ -52,7 +52,7 @@
  
@@ -3459,7 +3671,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/parser-class.c engine
      if (!fd->strip_source) {
          js_free(ctx, ctor_fd->source);
 diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/parser-expr.c engine/qjsx/compiler/parser-expr.c
---- build/qjsx-baseline/compiler/parser-expr.c	2026-12-10 16:30:15.444269200 +0100
+--- build/qjsx-baseline/compiler/parser-expr.c	2026-12-11 14:23:39.980929000 +0100
 +++ engine/qjsx/compiler/parser-expr.c	2026-12-07 17:46:13.835148200 +0100
 @@ -161,9 +161,12 @@
          /* if allow_private is true (for class field parsing) and
@@ -3566,7 +3778,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/parser-expr.c engine/
          }
          return 0;
 diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/parser-func.c engine/qjsx/compiler/parser-func.c
---- build/qjsx-baseline/compiler/parser-func.c	2026-12-10 16:30:15.447282300 +0100
+--- build/qjsx-baseline/compiler/parser-func.c	2026-12-11 14:23:39.985393300 +0100
 +++ engine/qjsx/compiler/parser-func.c	2026-11-17 10:34:22.475853800 +0100
 @@ -196,6 +196,7 @@
      int func_idx, lexical_func_idx = -1;
@@ -3650,7 +3862,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/parser-func.c engine/
  
      return 0;
 diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/parser-module.c engine/qjsx/compiler/parser-module.c
---- build/qjsx-baseline/compiler/parser-module.c	2026-12-10 16:30:15.446275400 +0100
+--- build/qjsx-baseline/compiler/parser-module.c	2026-12-11 14:23:39.982928600 +0100
 +++ engine/qjsx/compiler/parser-module.c	2026-12-07 11:01:45.072924600 +0100
 @@ -109,6 +109,7 @@
          js_parse_error(s, "string expected");
@@ -3786,7 +3998,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/parser-module.c engin
                      break;
                  if (next_token(s))
 diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/parser-stmt.c engine/qjsx/compiler/parser-stmt.c
---- build/qjsx-baseline/compiler/parser-stmt.c	2026-12-10 16:30:15.445268100 +0100
+--- build/qjsx-baseline/compiler/parser-stmt.c	2026-12-11 14:23:39.981928700 +0100
 +++ engine/qjsx/compiler/parser-stmt.c	2026-11-11 16:04:41.515348900 +0100
 @@ -83,7 +83,15 @@
  }
@@ -3906,7 +4118,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/parser-stmt.c engine/
              goto fail;
          if (js_parse_expect_semi(s))
 diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/resolve-labels.c engine/qjsx/compiler/resolve-labels.c
---- build/qjsx-baseline/compiler/resolve-labels.c	2026-12-10 16:30:15.447282300 +0100
+--- build/qjsx-baseline/compiler/resolve-labels.c	2026-12-11 14:23:39.983933500 +0100
 +++ engine/qjsx/compiler/resolve-labels.c	2026-12-10 16:12:42.006806600 +0100
 @@ -36,7 +36,10 @@
              if (pos_next > s->bc_len)
@@ -4107,7 +4319,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/resolve-labels.c engi
                      add_pc2line_info(s, bc_out.size, line_num);
                      put_short_code(&bc_out, op + 1, idx);
 diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/resolve-vars.c engine/qjsx/compiler/resolve-vars.c
---- build/qjsx-baseline/compiler/resolve-vars.c	2026-12-10 16:30:15.446275400 +0100
+--- build/qjsx-baseline/compiler/resolve-vars.c	2026-12-11 14:23:39.983933500 +0100
 +++ engine/qjsx/compiler/resolve-vars.c	2026-11-16 10:30:40.433558200 +0100
 @@ -498,6 +498,21 @@
          fd = s;
@@ -4133,7 +4345,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/resolve-vars.c engine
              if (var_name == cv->var_name) {
 diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/tdz.c engine/qjsx/compiler/tdz.c
 --- build/qjsx-baseline/compiler/tdz.c	1970-01-01 01:00:00.000000000 +0100
-+++ engine/qjsx/compiler/tdz.c	2026-12-10 16:13:23.493391500 +0100
++++ engine/qjsx/compiler/tdz.c	2026-12-11 11:24:02.289441700 +0100
 @@ -0,0 +1,325 @@
 +/*          _
 + *  __ _   (_)  ___ __ __    qjsx - JavaScript for devices
@@ -4146,7 +4358,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/tdz.c engine/qjsx/com
 + * QuickJS - compiler/tdz.c
 + *
 + * qjsx: removes the temporal dead zone checks the compiler can prove
-+ * useless. Not part of upstream QuickJS: see doc/engine-changes.md (N).
++ * useless. Not part of upstream QuickJS (engine change N).
 + *
 + * resolve_variables() turns every read of a local let / const / class into
 + * OP_get_loc_check and every write into OP_put_loc_check: they throw a
@@ -4190,8 +4402,8 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/tdz.c engine/qjsx/com
 + *      interpreter starts every local at undefined; in a loop's block the
 + *      value of the previous turn stays until the first write of the turn.
 + *      Only the debugger sees the difference: such a variable shows
-+ *      undefined, or its previous value, before its declaration (accepted
-+ *      by the user, 2026-12-10).
++ *      undefined, or its previous value, before its declaration (the
++ *      program never reads it there: that is what was proven).
 + *
 + * Left as they are: closure variables (another function may read them
 + * before the initialization: OP_get_var_ref_check), 'this' of a derived
@@ -4414,8 +4626,8 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/tdz.c engine/qjsx/com
 +    return 0;
 +}
 +
-+/* qjsx: called by js_create_function() between resolve_variables() and
-+   resolve_labels(). Returns -1 only when out of memory. */
++/* qjsx: runs after resolve_variables() and before resolve_labels(), on
++   the bytecode between the two. Returns -1 only when out of memory. */
 +int remove_useless_tdz_checks(JSContext *ctx, JSFunctionDef *fd)
 +{
 +    TdzState t;
@@ -4461,7 +4673,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/compiler/tdz.c engine/qjsx/com
 +    return ret;
 +}
 diff -ruN --strip-trailing-cr build/qjsx-baseline/core/atoms.c engine/qjsx/core/atoms.c
---- build/qjsx-baseline/core/atoms.c	2026-12-10 16:30:15.432692800 +0100
+--- build/qjsx-baseline/core/atoms.c	2026-12-11 14:23:39.972566800 +0100
 +++ engine/qjsx/core/atoms.c	2026-11-16 10:54:20.892857900 +0100
 @@ -18,15 +18,75 @@
  /* return the max count from the hash size */
@@ -4754,7 +4966,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/atoms.c engine/qjsx/core/
  }
  
 diff -ruN --strip-trailing-cr build/qjsx-baseline/core/bigint-arith.c engine/qjsx/core/bigint-arith.c
---- build/qjsx-baseline/core/bigint-arith.c	2026-12-10 16:30:15.439282800 +0100
+--- build/qjsx-baseline/core/bigint-arith.c	2026-12-11 14:23:39.975932200 +0100
 +++ engine/qjsx/core/bigint-arith.c	2026-12-07 17:45:49.620800000 +0100
 @@ -1101,10 +1101,13 @@
          /* compute f so that 2^f <= abs(a) < 2^(f+1) */
@@ -4773,7 +4985,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/bigint-arith.c engine/qjs
              mant = (mant | ((uint64_t)1 << 52)) << 11; /* align to a_mant */
              if (a_mant < mant)
 diff -ruN --strip-trailing-cr build/qjsx-baseline/core/closures.c engine/qjsx/core/closures.c
---- build/qjsx-baseline/core/closures.c	2026-12-10 16:30:15.440282000 +0100
+--- build/qjsx-baseline/core/closures.c	2026-12-11 14:23:39.977929800 +0100
 +++ engine/qjsx/core/closures.c	2026-12-10 10:27:01.459495400 +0100
 @@ -619,6 +619,7 @@
      rt->current_stack_frame = sf;
@@ -4784,7 +4996,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/closures.c engine/qjsx/co
      sf->arg_count = argc;
      arg_buf = argv;
 diff -ruN --strip-trailing-cr build/qjsx-baseline/core/conversions.c engine/qjsx/core/conversions.c
---- build/qjsx-baseline/core/conversions.c	2026-12-10 16:30:15.438254300 +0100
+--- build/qjsx-baseline/core/conversions.c	2026-12-11 14:23:39.975932200 +0100
 +++ engine/qjsx/core/conversions.c	2026-12-10 12:39:16.992337700 +0100
 @@ -193,6 +193,49 @@
  #error unsupported
@@ -4852,7 +5064,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/conversions.c engine/qjsx
                          &atod_mem);
              /* return int or float64 */
 diff -ruN --strip-trailing-cr build/qjsx-baseline/core/core.h engine/qjsx/core/core.h
---- build/qjsx-baseline/core/core.h	2026-12-10 16:30:15.459289600 +0100
+--- build/qjsx-baseline/core/core.h	2026-12-11 14:23:39.996782700 +0100
 +++ engine/qjsx/core/core.h	2026-12-10 15:14:40.775357200 +0100
 @@ -182,6 +182,12 @@
  JSValue __attribute__((format(printf, 3, 4))) __JS_ThrowSyntaxErrorAtom(JSContext *ctx, JSAtom atom, const char *fmt, ...);
@@ -4915,7 +5127,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/core.h engine/qjsx/core/c
  #endif /* QUICKJS_CORE_H */
 diff -ruN --strip-trailing-cr build/qjsx-baseline/core/debug.c engine/qjsx/core/debug.c
 --- build/qjsx-baseline/core/debug.c	1970-01-01 01:00:00.000000000 +0100
-+++ engine/qjsx/core/debug.c	2026-12-08 17:30:38.332063100 +0100
++++ engine/qjsx/core/debug.c	2026-12-11 11:21:24.414779400 +0100
 @@ -0,0 +1,842 @@
 +/*          _
 + *  __ _   (_)  ___ __ __    qjsx - JavaScript for devices
@@ -4929,7 +5141,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/debug.c engine/qjsx/core/
 + *
 + * qjsx: debugger support (not part of upstream QuickJS). Public API in
 + * quickjs-debug.h; the interpreter calls the js_debug_* functions below
-+ * (core/interpreter.c). See doc/engine-changes.md.
++ * (core/interpreter.c).
 + */
 +
 +#include "quickjs-internal.h"
@@ -5760,7 +5972,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/debug.c engine/qjsx/core/
 +    return 0;
 +}
 diff -ruN --strip-trailing-cr build/qjsx-baseline/core/errors.c engine/qjsx/core/errors.c
---- build/qjsx-baseline/core/errors.c	2026-12-10 16:30:15.435692500 +0100
+--- build/qjsx-baseline/core/errors.c	2026-12-11 14:23:39.974923700 +0100
 +++ engine/qjsx/core/errors.c	2026-12-07 17:44:44.444352400 +0100
 @@ -30,6 +30,9 @@
      JSRuntime *rt = ctx->rt;
@@ -5858,7 +6070,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/errors.c engine/qjsx/core
  /* Note: we no longer support '\r' as line terminator */
  int get_line_col(int *pcol_num, const uint8_t *buf, size_t len)
 diff -ruN --strip-trailing-cr build/qjsx-baseline/core/gc.c engine/qjsx/core/gc.c
---- build/qjsx-baseline/core/gc.c	2026-12-10 16:30:15.435692500 +0100
+--- build/qjsx-baseline/core/gc.c	2026-12-11 14:23:39.973567500 +0100
 +++ engine/qjsx/core/gc.c	2026-12-10 10:36:40.564703700 +0100
 @@ -528,6 +528,11 @@
              }
@@ -5946,7 +6158,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/gc.c engine/qjsx/core/gc.
          js_free_rt(rt, b->debug.source);
      }
 diff -ruN --strip-trailing-cr build/qjsx-baseline/core/generators.c engine/qjsx/core/generators.c
---- build/qjsx-baseline/core/generators.c	2026-12-10 16:30:15.441285400 +0100
+--- build/qjsx-baseline/core/generators.c	2026-12-11 14:23:39.978929000 +0100
 +++ engine/qjsx/core/generators.c	2026-11-17 11:25:08.355116400 +0100
 @@ -9,6 +9,76 @@
  #include "quickjs-internal.h"
@@ -6298,8 +6510,8 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/generators.c engine/qjsx/
      if (JS_IsException(promise)) {
          async_func_free(ctx->rt, s);
 diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx/core/interpreter.c
---- build/qjsx-baseline/core/interpreter.c	2026-12-10 16:30:15.441285400 +0100
-+++ engine/qjsx/core/interpreter.c	2026-12-10 15:14:35.396776400 +0100
+--- build/qjsx-baseline/core/interpreter.c	2026-12-11 14:23:39.977929800 +0100
++++ engine/qjsx/core/interpreter.c	2026-12-11 12:05:13.419022300 +0100
 @@ -13,6 +13,24 @@
                                            JSValueConst new_target,
                                            int argc, JSValue *argv, int flags);
@@ -6557,7 +6769,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
              }
              BREAK;
          CASE(OP_if_false):
-@@ -1144,8 +1239,7 @@
+@@ -1144,11 +1239,121 @@
                  if (!res) {
                      pc += (int32_t)get_u32(pc - 4) - 4;
                  }
@@ -6567,7 +6779,121 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
              }
              BREAK;
  #if SHORT_OPCODES
-@@ -1165,8 +1259,7 @@
++        /* qjsx: engine change AP: the test of an index loop,
++           'i < array.length' then a jump when false, in one instruction
++           (compiler/fuse.c). The two variables are read where they are,
++           without a copy on the stack. */
++        CASE(OP_loop_lt_length):
++            {
++                int res;
++                JSValue index_val, array_val, length_val;
++                int index = pc[0];
++                int source = pc[1];
++                int rel = (int16_t)get_u16(pc + 2);
++
++                pc += 5;
++                index_val = var_buf[index];
++                array_val = (source & 0x80) ? arg_buf[source & 0x7f] : var_buf[source];
++
++                /* an array: its length is its first property */
++                length_val = JS_UNDEFINED;
++                if (likely(JS_VALUE_GET_TAG(array_val) == JS_TAG_OBJECT)) {
++                    JSObject *ap = JS_VALUE_GET_OBJ(array_val);
++                    if (likely(ap->class_id == JS_CLASS_ARRAY))
++                        length_val = ap->prop[0].u.value;
++                }
++
++                if (likely(JS_VALUE_IS_BOTH_INT(index_val, length_val))) {
++                    res = JS_VALUE_GET_INT(index_val) < JS_VALUE_GET_INT(length_val);
++                } else {
++                    /* anything else: what the 5 instructions did */
++                    sf->cur_pc = pc;
++                    sp[0] = JS_DupValue(ctx, index_val);
++                    sp[1] = JS_GetPropertyInternal(ctx, array_val, JS_ATOM_length, array_val, 0);
++                    if (unlikely(JS_IsException(sp[1]))) {
++                        sp++;
++                        goto exception;
++                    }
++                    sp += 2;
++                    REFRESH_AFTER_CALLOUT();
++                    if (js_relational_slow(ctx, sp, OP_lt))
++                        goto exception;
++                    sp--;
++                    res = JS_VALUE_GET_INT(sp[-1]);
++                    sp--;
++                }
++                POLL_INTERRUPTS();
++                if (!res) {
++                    pc += rel;
++                    // a BREAK in each branch: the compiler keeps a real "if" here,
++                    // instead of computing the next pc (much slower on a PC)
++                    BREAK;
++                }
++            }
++            BREAK;
++        /* qjsx: engine change AP: a comparison then a jump when it is false
++           (as if_false8), in one instruction (compiler/fuse.c) */
++        CASE(OP_cmp_jf8):
++            {
++                int res;
++                int kind = pc[0];
++                int off = (int8_t)pc[1];
++                JSValue op1 = sp[-2];
++                JSValue op2 = sp[-1];
++
++                pc += 2;
++                if (likely(JS_VALUE_IS_BOTH_INT(op1, op2))) {
++                    // no switch on the kind (slow on a PC): a mask per kind instead,
++                    // bit 0 = less, bit 1 = equal, bit 2 = greater; e.g. '<=' is 011
++                    static const uint8_t CMP_MASKS[256] = {
++                        [OP_lt] = 1, [OP_lte] = 3, [OP_gt] = 4, [OP_gte] = 6,
++                        [OP_eq] = 2, [OP_strict_eq] = 2, [OP_neq] = 5, [OP_strict_neq] = 5,
++                    };
++                    int v1 = JS_VALUE_GET_INT(op1);
++                    int v2 = JS_VALUE_GET_INT(op2);
++                    int order = (v1 > v2) - (v1 < v2);
++                    res = (CMP_MASKS[kind] >> (order + 1)) & 1;
++                    sp -= 2;
++                } else {
++                    /* anything else: the comparison's own slow path */
++                    int failed;
++                    sf->cur_pc = pc;
++                    switch (kind) {
++                    case OP_eq:
++                        failed = js_eq_slow(ctx, sp, 0);
++                        break;
++                    case OP_neq:
++                        failed = js_eq_slow(ctx, sp, 1);
++                        break;
++                    case OP_strict_eq:
++                        failed = js_strict_eq_slow(ctx, sp, 0);
++                        break;
++                    case OP_strict_neq:
++                        failed = js_strict_eq_slow(ctx, sp, 1);
++                        break;
++                    default:
++                        failed = js_relational_slow(ctx, sp, kind);
++                        break;
++                    }
++                    if (failed)
++                        goto exception;
++                    sp--;
++                    res = JS_VALUE_GET_INT(sp[-1]);
++                    sp--;
++                }
++                POLL_INTERRUPTS();
++                if (!res) {
++                    pc += off - 1;
++                    // a BREAK in each branch: the compiler keeps a real "if" here,
++                    // instead of computing the next pc (much slower on a PC)
++                    BREAK;
++                }
++            }
++            BREAK;
+         CASE(OP_if_true8):
+             {
+                 int res;
+@@ -1165,8 +1370,7 @@
                  if (res) {
                      pc += (int8_t)pc[-1] - 1;
                  }
@@ -6577,7 +6903,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
              }
              BREAK;
          CASE(OP_if_false8):
-@@ -1185,8 +1278,7 @@
+@@ -1185,8 +1389,7 @@
                  if (!res) {
                      pc += (int8_t)pc[-1] - 1;
                  }
@@ -6587,7 +6913,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
              }
              BREAK;
  #endif
-@@ -1237,6 +1329,7 @@
+@@ -1237,6 +1440,7 @@
              if (js_for_in_next(ctx, sp))
                  goto exception;
              sp += 2;
@@ -6595,7 +6921,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
              BREAK;
          CASE(OP_for_of_start):
              sf->cur_pc = pc;
-@@ -1253,6 +1346,7 @@
+@@ -1253,6 +1457,7 @@
                  if (js_for_of_next(ctx, sp, offset))
                      goto exception;
                  sp += 2;
@@ -6603,7 +6929,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
              }
              BREAK;
          CASE(OP_for_await_of_next):
-@@ -1260,6 +1354,7 @@
+@@ -1260,6 +1465,7 @@
              if (js_for_await_of_next(ctx, sp))
                  goto exception;
              sp++;
@@ -6611,7 +6937,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
              BREAK;
          CASE(OP_for_await_of_start):
              sf->cur_pc = pc;
-@@ -1273,6 +1368,7 @@
+@@ -1273,6 +1479,7 @@
              if (js_iterator_get_value_done(ctx, sp))
                  goto exception;
              sp += 1;
@@ -6619,7 +6945,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
              BREAK;
          CASE(OP_iterator_check_object):
              if (unlikely(!JS_IsObject(sp[-1]))) {
-@@ -1291,6 +1387,7 @@
+@@ -1291,6 +1498,7 @@
                  if (JS_IteratorClose(ctx, sp[-1], FALSE))
                      goto exception;
                  JS_FreeValue(ctx, sp[-1]);
@@ -6627,7 +6953,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
              }
              sp--;
              BREAK;
-@@ -1323,6 +1420,7 @@
+@@ -1323,6 +1531,7 @@
                      goto exception;
                  JS_FreeValue(ctx, sp[-1]);
                  sp[-1] = ret;
@@ -6635,7 +6961,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
              }
              BREAK;
  
-@@ -1357,6 +1455,7 @@
+@@ -1357,6 +1566,7 @@
                  }
                  sp[0] = JS_NewBool(ctx, ret_flag);
                  sp += 1;
@@ -6643,7 +6969,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
              }
              BREAK;
  
-@@ -1421,6 +1520,7 @@
+@@ -1421,6 +1631,7 @@
                      val = JS_GetPropertyInternal(ctx, obj, atom, sp[-1], 0); \
                      if (unlikely(JS_IsException(val)))                  \
                          goto exception;                                 \
@@ -6651,7 +6977,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
                  }                                                       \
                  if (keep) {                                             \
                      *sp++ = val;                                        \
-@@ -1481,6 +1581,7 @@
+@@ -1481,6 +1692,7 @@
                      sp -= 2;
                      if (unlikely(ret < 0))
                          goto exception;
@@ -6659,7 +6985,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
                  }
                  
              }
-@@ -1692,6 +1793,7 @@
+@@ -1692,6 +1904,7 @@
                              sp--;                                       \
                          goto exception;                                 \
                      }                                                   \
@@ -6667,7 +6993,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
                  }                                                       \
                  if (keep) {                                             \
                      sp[-1] = val;                                       \
-@@ -1751,6 +1853,7 @@
+@@ -1751,6 +1964,7 @@
                      val = JS_GetPropertyValue(ctx, sp[-2], JS_DupValue(ctx, sp[-1]));
                      if (unlikely(JS_IsException(val)))
                          goto exception;
@@ -6675,7 +7001,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
                  }
                  *sp++ = val;
              }
-@@ -1791,6 +1894,7 @@
+@@ -1791,6 +2005,7 @@
                      goto exception;
                  sp[0] = val;
                  sp++;
@@ -6683,7 +7009,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
              }
              BREAK;
  
-@@ -1811,6 +1915,7 @@
+@@ -1811,6 +2026,7 @@
                  JS_FreeValue(ctx, sp[-3]);
                  sp[-3] = val;
                  sp -= 2;
@@ -6691,7 +7017,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
              }
              BREAK;
  
-@@ -1860,6 +1965,7 @@
+@@ -1860,6 +2076,7 @@
                      sp -= 3;
                      if (unlikely(ret < 0))
                          goto exception;
@@ -6699,7 +7025,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
                  }
              }
              BREAK;
-@@ -1900,6 +2006,7 @@
+@@ -1900,6 +2117,7 @@
                  sp -= 3;
                  if (unlikely(ret < 0))
                      goto exception;
@@ -6707,7 +7033,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
              }
              BREAK;
  
-@@ -1924,6 +2031,7 @@
+@@ -1924,6 +2142,7 @@
                  sp -= 4;
                  if (ret < 0)
                      goto exception;
@@ -6715,7 +7041,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
              }
              BREAK;
  
-@@ -2153,10 +2261,28 @@
+@@ -2153,10 +2372,28 @@
                  op1 = sp[-2];
                  op2 = sp[-1];
                  if (likely(JS_VALUE_IS_BOTH_INT(op1, op2))) {
@@ -6746,7 +7072,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
                      sp--;
                  } else {
                      goto binary_arith_slow;
-@@ -2170,14 +2296,27 @@
+@@ -2170,14 +2407,27 @@
                  op2 = sp[-1];
                  if (likely(JS_VALUE_IS_BOTH_INT(op1, op2))) {
                      int v1, v2, r;
@@ -6778,7 +7104,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
                      sp--;
                  } else {
                      goto binary_arith_slow;
-@@ -2735,6 +2874,12 @@
+@@ -2735,6 +2985,12 @@
  
          CASE(OP_nop):
              BREAK;
@@ -6791,7 +7117,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
          CASE(OP_is_undefined_or_null):
              if (JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_UNDEFINED ||
                  JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_NULL) {
-@@ -2786,6 +2931,15 @@
+@@ -2786,6 +3042,15 @@
              goto exception;
          }
      }
@@ -6807,7 +7133,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
   exception:
      if (is_backtrace_needed(ctx, rt->current_exception)) {
          /* add the backtrace information now (it is not done
-@@ -2794,6 +2948,13 @@
+@@ -2794,6 +3059,13 @@
          sf->cur_pc = pc;
          build_backtrace(ctx, rt->current_exception, NULL, 0, 0, 0);
      }
@@ -6821,7 +7147,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
      if (!rt->current_exception_is_uncatchable) {
          while (sp > stack_buf) {
              JSValue val = *--sp;
-@@ -2806,6 +2967,9 @@
+@@ -2806,6 +3078,9 @@
                      sp--;
                      JS_IteratorClose(ctx, sp[-1], TRUE);
                  } else {
@@ -6831,7 +7157,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
                      *sp++ = rt->current_exception;
                      rt->current_exception = JS_UNINITIALIZED;
                      pc = b->byte_code_buf + pos;
-@@ -2841,6 +3005,53 @@
+@@ -2841,6 +3116,53 @@
  #pragma GCC diagnostic pop
  #endif
  
@@ -6886,7 +7212,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/interpreter.c engine/qjsx
                  int argc, JSValueConst *argv)
  {
 diff -ruN --strip-trailing-cr build/qjsx-baseline/core/iteration.c engine/qjsx/core/iteration.c
---- build/qjsx-baseline/core/iteration.c	2026-12-10 16:30:15.440282000 +0100
+--- build/qjsx-baseline/core/iteration.c	2026-12-11 14:23:39.977929800 +0100
 +++ engine/qjsx/core/iteration.c	2026-12-07 17:46:39.616303900 +0100
 @@ -25,8 +25,8 @@
                                            JSValueConst this_val)
@@ -6979,7 +7305,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/iteration.c engine/qjsx/c
      return -1;
  }
 diff -ruN --strip-trailing-cr build/qjsx-baseline/core/modules.c engine/qjsx/core/modules.c
---- build/qjsx-baseline/core/modules.c	2026-12-10 16:30:15.445268100 +0100
+--- build/qjsx-baseline/core/modules.c	2026-12-11 14:23:39.982928600 +0100
 +++ engine/qjsx/core/modules.c	2026-12-10 13:00:37.594158800 +0100
 @@ -60,12 +60,14 @@
      JS_MarkValue(rt, m->private_value, mark_func);
@@ -7100,7 +7426,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/modules.c engine/qjsx/cor
      JSValue obj;
 diff -ruN --strip-trailing-cr build/qjsx-baseline/core/package-atoms.c engine/qjsx/core/package-atoms.c
 --- build/qjsx-baseline/core/package-atoms.c	1970-01-01 01:00:00.000000000 +0100
-+++ engine/qjsx/core/package-atoms.c	2026-11-16 10:56:51.860082200 +0100
++++ engine/qjsx/core/package-atoms.c	2026-12-11 11:21:24.474105000 +0100
 @@ -0,0 +1,233 @@
 +/*          _
 + *  __ _   (_)  ___ __ __    qjsx - JavaScript for devices
@@ -7113,8 +7439,8 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/package-atoms.c engine/qj
 + * QuickJS - core/package-atoms.c
 + *
 + * qjsx: the names (atoms) of a package, made once by "qjsx build" and used
-+ * where the package lies (flash on a device). Not part of upstream QuickJS:
-+ * see doc/engine-changes.md (S).
++ * where the package lies (flash on a device). Not part of upstream QuickJS
++ * (engine change S).
 + *
 + * The atom indexes of a runtime that runs a package are fixed:
 + *     0 .. QJSX_ROM_ATOM_COUNT - 1      the names of the engine (rom-atoms.c)
@@ -7336,7 +7662,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/package-atoms.c engine/qj
 +
 +#endif
 diff -ruN --strip-trailing-cr build/qjsx-baseline/core/properties.c engine/qjsx/core/properties.c
---- build/qjsx-baseline/core/properties.c	2026-12-10 16:30:15.438254300 +0100
+--- build/qjsx-baseline/core/properties.c	2026-12-11 14:23:39.974923700 +0100
 +++ engine/qjsx/core/properties.c	2026-12-07 17:49:27.673058800 +0100
 @@ -196,6 +196,12 @@
      p = JS_VALUE_GET_OBJ(obj);
@@ -9227,7 +9553,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/rom-atoms.h engine/qjsx/c
 +
 +#endif
 diff -ruN --strip-trailing-cr build/qjsx-baseline/core/runtime.c engine/qjsx/core/runtime.c
---- build/qjsx-baseline/core/runtime.c	2026-12-10 16:30:15.433698800 +0100
+--- build/qjsx-baseline/core/runtime.c	2026-12-11 14:23:39.972566800 +0100
 +++ engine/qjsx/core/runtime.c	2026-12-10 15:14:35.329080800 +0100
 @@ -47,6 +47,43 @@
      512,
@@ -9738,7 +10064,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/runtime.c engine/qjsx/cor
          JS_AddIntrinsicRegExp(ctx) ||
          JS_AddIntrinsicJSON(ctx) ||
 diff -ruN --strip-trailing-cr build/qjsx-baseline/core/strings.c engine/qjsx/core/strings.c
---- build/qjsx-baseline/core/strings.c	2026-12-10 16:30:15.434693100 +0100
+--- build/qjsx-baseline/core/strings.c	2026-12-11 14:23:39.973567500 +0100
 +++ engine/qjsx/core/strings.c	2026-12-07 17:44:21.723888400 +0100
 @@ -728,7 +728,10 @@
  
@@ -9752,8 +10078,88 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/core/strings.c engine/qjsx/cor
              return FALSE;
          size1 = js_malloc_usable_size(ctx, p1);
          if (p1->is_wide_char) {
+diff -ruN --strip-trailing-cr build/qjsx-baseline/dtoa.c engine/qjsx/dtoa.c
+--- build/qjsx-baseline/dtoa.c	2026-12-11 14:23:40.086043000 +0100
++++ engine/qjsx/dtoa.c	2026-12-11 14:16:03.919930400 +0100
+@@ -140,6 +140,16 @@
+     slimb_t i;
+     dlimb_t a1;
+     for(i = n - 1; i >= 0; i--) {
++        /* qjsx: with a zero remainder the division fits in one limb: a
++           32-bit division of the CPU instead of the 64-bit routine of
++           libgcc, slow on the boards (engine change AQ) */
++        if (r == 0) {
++            /* read before writing: tabr may be taba */
++            limb_t a0 = taba[i];
++            tabr[i] = a0 / b;
++            r = a0 % b;
++            continue;
++        }
+         a1 = ((dlimb_t)r << LIMB_BITS) | taba[i];
+         tabr[i] = a1 / b;
+         r = a1 % b;
+@@ -147,7 +157,37 @@
+     return r;
+ }
+ 
+-/* r = (a + high*B^n) >> shift. Return the remainder r (0 <= r < 2^shift). 
++/* qjsx: 5 * INVERSE_OF_5 = 1 modulo 2^64 (engine change AQ) */
++#define INVERSE_OF_5 UINT64_C(0xcccccccccccccccd)
++
++/* qjsx: if 'n' is a multiple of 10, store n / 10 in '*pq' and return
++   TRUE, without the 64-bit division routine of libgcc (slow on the
++   boards: one call per trailing zero). Exact division by
++   multiplication (Granlund and Montgomery): multiplying by
++   INVERSE_OF_5 modulo 2^64 maps the multiples of 5 onto
++   0..UINT64_MAX / 5, each 5 * k onto k, and every other number above
++   UINT64_MAX / 5 (engine change AQ) */
++static BOOL divide_by_10_if_exact(uint64_t n, uint64_t *pq)
++{
++    uint64_t half, quotient;
++
++    /* odd: not a multiple of 10 */
++    if (n & 1) {
++        return FALSE;
++    }
++
++    /* half / 5 when half is a multiple of 5, a big number otherwise */
++    half = n >> 1;
++    quotient = half * INVERSE_OF_5;
++    if (quotient > UINT64_MAX / 5) {
++        return FALSE;
++    }
++
++    *pq = quotient;
++    return TRUE;
++}
++
++/* r = (a + high*B^n) >> shift. Return the remainder r (0 <= r < 2^shift).
+    1 <= shift <= LIMB_BITS - 1 */
+ static limb_t mp_shr(limb_t *tab_r, const limb_t *tab, mp_size_t n, 
+                      int shift, limb_t high)
+@@ -1206,9 +1246,17 @@
+                 E++; /* at most one iteration is possible */
+             }
+             /* remove useless trailing zero digits */
+-            while ((mant % radix) == 0) {
+-                mant /= radix;
+-                P--;
++            if (radix == 10) {
++                /* qjsx: base 10 without the 64-bit division routine
++                   (engine change AQ) */
++                while (divide_by_10_if_exact(mant, &mant)) {
++                    P--;
++                }
++            } else {
++                while ((mant % radix) == 0) {
++                    mant /= radix;
++                    P--;
++                }
+             }
+             /* garanteed to work for P = P_max */
+             if (P_found == 0)
 diff -ruN --strip-trailing-cr build/qjsx-baseline/libregexp.c engine/qjsx/libregexp.c
---- build/qjsx-baseline/libregexp.c	2026-12-10 16:30:15.620202800 +0100
+--- build/qjsx-baseline/libregexp.c	2026-12-11 14:23:40.127067600 +0100
 +++ engine/qjsx/libregexp.c	2026-12-07 17:51:11.023226100 +0100
 @@ -1320,6 +1320,11 @@
              }
@@ -9806,7 +10212,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/libregexp.c engine/qjsx/libreg
          len = s->byte_code.size - (pos + 4);
          put_u32(s->byte_code.buf + pos, len);
 diff -ruN --strip-trailing-cr build/qjsx-baseline/libunicode.c engine/qjsx/libunicode.c
---- build/qjsx-baseline/libunicode.c	2026-12-10 16:30:15.715324700 +0100
+--- build/qjsx-baseline/libunicode.c	2026-12-11 14:23:40.188880100 +0100
 +++ engine/qjsx/libunicode.c	2026-12-07 17:44:21.724892100 +0100
 @@ -1390,7 +1390,9 @@
          cr_free(cr1);
@@ -9821,7 +10227,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/libunicode.c engine/qjsx/libun
  #define M(id) (1U << UNICODE_GC_ ## id)
 diff -ruN --strip-trailing-cr build/qjsx-baseline/quickjs-debug.h engine/qjsx/quickjs-debug.h
 --- build/qjsx-baseline/quickjs-debug.h	1970-01-01 01:00:00.000000000 +0100
-+++ engine/qjsx/quickjs-debug.h	2026-12-08 16:24:35.724251000 +0100
++++ engine/qjsx/quickjs-debug.h	2026-12-11 11:21:24.537183300 +0100
 @@ -0,0 +1,425 @@
 +/*          _
 + *  __ _   (_)  ___ __ __    qjsx - JavaScript for devices
@@ -9833,7 +10239,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/quickjs-debug.h engine/qjsx/qu
 +/*
 + * qjsx: debugger support in the QuickJS engine.
 + *
-+ * Not part of upstream QuickJS: see doc/engine-changes.md. Implemented in
++ * Not part of upstream QuickJS. Implemented in
 + * core/debug.c, with hooks in core/interpreter.c.
 + *
 + * Model
@@ -10249,8 +10655,8 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/quickjs-debug.h engine/qjsx/qu
 +
 +#endif /* QUICKJS_DEBUG_H */
 diff -ruN --strip-trailing-cr build/qjsx-baseline/quickjs-internal.h engine/qjsx/quickjs-internal.h
---- build/qjsx-baseline/quickjs-internal.h	2026-12-10 16:30:15.464282500 +0100
-+++ engine/qjsx/quickjs-internal.h	2026-12-10 15:13:32.972440500 +0100
+--- build/qjsx-baseline/quickjs-internal.h	2026-12-11 14:23:40.000785900 +0100
++++ engine/qjsx/quickjs-internal.h	2026-12-11 12:04:58.211027400 +0100
 @@ -30,6 +30,7 @@
  #include "cutils.h"
  #include "list.h"
@@ -10526,7 +10932,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/quickjs-internal.h engine/qjsx
 +    JSValue argv[0];
 +} JSJobEntry;
 +
-+/* qjsx: engine change V (doc/engine-changes.md). A reaction of a promise
++/* qjsx: engine change V. A reaction of a promise
 +   that resumes an async function directly: no handler, no resolving
 +   functions, embedded in the async function's state (V1). Its first two
 +   fields are those of JSPromiseReactionData (builtins/promise.c), whose
@@ -10588,7 +10994,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/quickjs-internal.h engine/qjsx
  
  /* argument of OP_special_object */
  typedef enum {
-@@ -1349,7 +1521,19 @@
+@@ -1349,7 +1521,20 @@
      BC_TAG_OBJECT_REFERENCE,
  } BCTagEnum;
  
@@ -10596,8 +11002,9 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/quickjs-internal.h engine/qjsx
 +/* qjsx: own value (QuickJS 2026-06-04 uses 5): the format differs
 +   (filename always written, function_number), so a bytecode of one is
 +   refused by the other instead of being misread. 0x47: with fixed atom
-+   indexes, the tables of variables are written as they lie in memory. */
-+#define BC_VERSION 0x47
++   indexes, the tables of variables are written as they lie in memory.
++   0x48: fused opcodes loop_lt_length and cmp_jf8 (engine change AP). */
++#define BC_VERSION 0x48
 +/* qjsx: first byte of a bytecode written with JS_WRITE_OBJ_FIXED_ATOMS */
 +#define BC_VERSION_FIXED_ATOMS (BC_VERSION | 0x80)
 +/* qjsx: bytes before the body of a bytecode with fixed atom indexes: its
@@ -10609,7 +11016,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/quickjs-internal.h engine/qjsx
  
  #define JS_NEW_CTOR_NO_GLOBAL   (1 << 0) /* don't create a global binding */
  #define JS_NEW_CTOR_PROTO_CLASS (1 << 1) /* the prototype class is 'class_id' instead of JS_CLASS_OBJECT */
-@@ -1376,7 +1560,7 @@
+@@ -1376,7 +1561,7 @@
  typedef struct JSArrayIteratorData {
      JSValue obj;
      JSIteratorKindEnum kind;
@@ -10618,7 +11025,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/quickjs-internal.h engine/qjsx
  } JSArrayIteratorData;
  
  /* Iterator Wrap */
-@@ -1607,9 +1791,27 @@
+@@ -1607,9 +1792,27 @@
      return (JSAtomStruct *)(((uintptr_t)v << 1) | 1);
  }
  
@@ -10646,7 +11053,7 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/quickjs-internal.h engine/qjsx
      if (--js_rc(str)->ref_count <= 0) {
          if (str->atom_type) {
              JS_FreeAtomStruct(rt, str);
-@@ -1750,6 +1952,18 @@
+@@ -1750,6 +1953,18 @@
      }
  }
  
@@ -10666,8 +11073,8 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/quickjs-internal.h engine/qjsx
  static force_inline BOOL can_extend_fast_array(JSObject *p)
  {
 diff -ruN --strip-trailing-cr build/qjsx-baseline/quickjs-opcode.h engine/qjsx/quickjs-opcode.h
---- build/qjsx-baseline/quickjs-opcode.h	2026-12-10 16:30:15.898322300 +0100
-+++ engine/qjsx/quickjs-opcode.h	2026-11-11 16:04:41.534423300 +0100
+--- build/qjsx-baseline/quickjs-opcode.h	2026-12-11 14:23:40.331584300 +0100
++++ engine/qjsx/quickjs-opcode.h	2026-12-11 12:04:58.174790900 +0100
 @@ -256,6 +256,8 @@
  DEF(is_undefined_or_null, 1, 1, 1, none)
  DEF(     private_in, 1, 2, 1, none)
@@ -10677,8 +11084,21 @@ diff -ruN --strip-trailing-cr build/qjsx-baseline/quickjs-opcode.h engine/qjsx/q
  /* must be the last non short and non temporary opcode */
  DEF(            nop, 1, 0, 0, none)
  
+@@ -359,6 +361,12 @@
+ DEF(        is_null, 1, 1, 1, none)
+ DEF(typeof_is_undefined, 1, 1, 1, none)
+ DEF( typeof_is_function, 1, 1, 1, none)
++
++/* qjsx: fused opcodes made by compiler/fuse.c on the final bytecode
++   (engine change AP), each the size of the sequence it replaces. Their
++   stack effect is not used (the stack size is computed before them). */
++DEF( loop_lt_length, 6, 0, 0, none) /* index loc8, source u8 (bit 7: an argument), offset i16, unused byte */
++DEF(        cmp_jf8, 3, 2, 0, none) /* comparison opcode u8, offset i8 (as if_false8) */
+ #endif
+ 
+ #undef DEF
 diff -ruN --strip-trailing-cr build/qjsx-baseline/quickjs.h engine/qjsx/quickjs.h
---- build/qjsx-baseline/quickjs.h	2026-12-10 16:30:15.830323300 +0100
+--- build/qjsx-baseline/quickjs.h	2026-12-11 14:23:40.286535400 +0100
 +++ engine/qjsx/quickjs.h	2026-12-10 15:13:33.072830200 +0100
 @@ -47,6 +47,19 @@
  

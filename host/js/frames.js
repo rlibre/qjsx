@@ -26,7 +26,7 @@ export const MAGIC = 0xe5;   // first byte of a frame's body
 export const VERSION = 1;    // version of the framing
 const HEADER_SIZE = 4;       // MAGIC, VERSION, CRC-16: before the message
 
-// Console text is given by flushText() only after this long without any byte
+// Console text is given out only after this long without any byte
 // received (ms): a frame being received gets bytes all the time, a frame
 // arrives in several pieces on a serial link, and its bytes may be 0x0a.
 const TEXT_IDLE_MS = 100;

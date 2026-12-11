@@ -10,7 +10,7 @@
  *
  * qjsx: debug info of the compiled functions, given to the collector set by
  * JS_SetDebugInfoCollector() (quickjs-debug.h). Not part of upstream
- * QuickJS: see doc/engine-changes.md.
+ * QuickJS.
  *
  * Positions are recorded by resolve_labels() while it emits the final
  * bytecode (debugger positions carried by OP_line_num, and the positions of

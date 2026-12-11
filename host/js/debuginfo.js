@@ -29,7 +29,7 @@ import { hex, encodeText } from "qjsx:util";
 
 // ### Constants ###############################################################
 
-// Kinds of the positions of the sidecar (doc/architecture.md 4.4).
+// Kind of a position of the sidecar: 0 expression, 1 statement, 2 return.
 const POSITION_EXPRESSION = 0;
 
 // Flags of the variables (JS_DEBUG_VARIABLE_* in quickjs-debug.h).

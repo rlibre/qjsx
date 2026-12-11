@@ -8,7 +8,7 @@
 /*
  * qjsx: debugger support in the QuickJS engine.
  *
- * Not part of upstream QuickJS: see doc/engine-changes.md. Implemented in
+ * Not part of upstream QuickJS. Implemented in
  * core/debug.c, with hooks in core/interpreter.c.
  *
  * Model

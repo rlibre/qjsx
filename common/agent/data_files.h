@@ -27,7 +27,7 @@
 namespace agent {
 
 // The temporary file of a write, at the root of the data folder: a name
-// reserved for the agent (user, 2026-12-08).
+// reserved for the agent.
 const char DATA_WRITE_TEMPORARY[] = ".qjsx-write.part";
 
 // One entry of a folder.

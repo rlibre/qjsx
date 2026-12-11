@@ -29,7 +29,7 @@
  * @compatibility
  * | PC | ESP32 | RP2350 | i.MX RT1062 | Twin |
  * |---|---|---|---|---|
- * | — | ✓ LEDC | — | ✓ ² | ✓ ¹ |
+ * | - | ✓ LEDC | - | ✓ ² | ✓ ¹ |
  *
  * ¹ Rounds and refuses as the ESP32.
  *

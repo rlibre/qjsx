@@ -18,7 +18,7 @@ const FAINTEST = 0.35;
 // shares of the red, green and blue LEDs.
 // The green LED is purer than a screen's green and leans toward blue: a green
 // with a little blue looks nearly cyan, while [64, 64, 64] stays white (seen
-// on the client board, user 2026-11-16; replaces a gain of 2 on the blue,
+// on the client board, 2026-11-16; replaces a gain of 2 on the blue,
 // which turned white into light blue).
 const LED_TO_SCREEN = [
     [1.914, -0.796, -0.118],                // red of the screen
@@ -39,7 +39,7 @@ function linearToSrgb(light: number) {
  * 1. each LED as the eye sees it: the cube root of its light (the eye
  *    compresses a point of light strongly), each LED on its own, so a weak
  *    one counts more: the little blue of a dim sea green makes it nearly cyan
- *    (seen on the client board, user 2026-11-16), equal values stay white;
+ *    (seen on the client board, 2026-11-16), equal values stay white;
  * 2. the same on the screen (LED_TO_SCREEN);
  * 3. a color purer than the screen can show (a channel below 0): white added
  *    until it can, which keeps its hue;

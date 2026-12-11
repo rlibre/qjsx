@@ -4,8 +4,8 @@
 # \__, | _/ | /__/ /_\_\    Copyright (c) 2026 R-LIBRE INGENIERIE
 #    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
 
-# Partition table of the 16 MB ESP32 boards, OTA reserved (chosen 2026-11-11,
-# OTA itself still to be decided): two app slots, so that OTA would need no
+# Partition table of the 16 MB ESP32 boards, room reserved for OTA (OTA
+# itself not written yet): two app slots, so that OTA would need no
 # repartitioning.
 #   otadata        which of ota_0 / ota_1 boots (idf.py flash writes ota_0)
 #   ota_0, ota_1   the firmware (engine, runtime, agent), 3 MB each

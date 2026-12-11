@@ -547,12 +547,12 @@ uint32_t spiTrace(uint32_t after, SpiTraceVisitor *visit, void *context);
 // A PWM output is not recorded edge by edge (at 20 kHz the records would be
 // full at once): its changes are recorded instead (started, another
 // frequency or duty cycle, stopped), and the page draws the signal itself
-// from them (user, 2026-11-13). While a PWM drives a pin, its level is not
+// from them. While a PWM drives a pin, its level is not
 // recorded.
 //
 // An RMT send neither: it is kept as the hal got it (pulses, or bytes and
 // the timing of their bits) with the time it started, and the page computes
-// its edges (user, 2026-11-13: the pulses of a WS2812 last 0.4 µs, less
+// its edges (the pulses of a WS2812 last 0.4 µs, less
 // than the µs of the records). Between two reads, at most SCOPE_TRAINS sends
 // are kept (every pin together), the others dropped.
 

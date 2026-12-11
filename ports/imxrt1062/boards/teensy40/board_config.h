@@ -17,7 +17,7 @@ namespace board {
 
 const char *const BOARD_NAME = "PJRC Teensy 4.0";   // in the identity of the device
 
-// Map of the flash (2 MB from 0x60000000; design agreed 2026-11-16): the
+// Map of the flash (2 MB from 0x60000000): the
 // firmware from the start (checked at boot: it must end before the packages),
 // the two package slots, room for /data (later), PJRC's last 64 KB.
 const uint32_t FLASH_SIZE = 2 * 1024 * 1024;        // bytes of the chip

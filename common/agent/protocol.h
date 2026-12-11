@@ -6,8 +6,8 @@
  */
 
 // Device agent protocol: constants shared with host/js/protocol.js
-// (keep both files identical in meaning). See that file and
-// doc/architecture.md for the message layout: CBOR [kind, id, payload].
+// (keep both files identical in meaning). See that file for the message
+// layout: CBOR [kind, id, payload].
 #pragma once
 
 namespace agent {

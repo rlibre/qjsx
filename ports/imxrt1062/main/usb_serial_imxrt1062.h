@@ -11,7 +11,7 @@
 // ring and empties the send ring; tasks do the rest.
 //
 // A host that sets the port to 134 bauds asks for the Teensy loader (PJRC's
-// convention, agreed 2026-11-16): the firmware jumps into it shortly after
+// convention): the firmware jumps into it shortly after
 // (loader_imxrt1062.h), even if the program or the agent hangs.
 #pragma once
 

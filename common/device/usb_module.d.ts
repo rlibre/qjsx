@@ -37,7 +37,7 @@
  * @compatibility
  * | PC | ESP32 | RP2350 | i.MX RT1062 | Twin |
  * |---|---|---|---|---|
- * | — | ✓ ¹ | — | — | ✓ ² |
+ * | - | ✓ ¹ | - | - | ✓ ² |
  *
  * ¹ The chips with USB OTG: ESP32-S2, S3, P4.
  *

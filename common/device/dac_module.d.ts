@@ -32,7 +32,7 @@
  * @compatibility
  * | PC | ESP32 | RP2350 | i.MX RT1062 | Twin |
  * |---|---|---|---|---|
- * | — | ✓ ¹ | — | — | ✓ ² |
+ * | - | ✓ ¹ | - | - | ✓ ² |
  *
  * ¹ Only the chips that have a DAC: the original ESP32 (GPIO25, GPIO26) and
  * the ESP32-S2 (GPIO17, GPIO18), 8 bits. Not the ESP32-S3: there, a

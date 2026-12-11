@@ -22,7 +22,7 @@ const int    LINK_TASK_CORE = 0;          // reader of the USB link
 
 /**
  * Sets up the board's PSRAM (if board_config.h has one) and the JS heap in
- * it. Called first thing in main(), on core 0, before the USB, the other
+ * it. Called first thing at boot, on core 0, before the USB, the other
  * core and the scheduler: setting up the PSRAM stops the flash for a while.
  * Without PSRAM (or if it does not answer), the JS heap stays in SRAM.
  */

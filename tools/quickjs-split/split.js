@@ -11,7 +11,7 @@
 // Steps:
 //  1. cut the file into top-level units (functions, data, types, macros, prototypes),
 //     each one remembering the #if/#elif/#else context it lives in;
-//  2. apply the agreed source patches (JSON parser state, module exports);
+//  2. apply the source patches (JSON parser state, module exports);
 //  3. assign every unit to an output file (line ranges + overrides by name);
 //  4. compute what is shared between files: shared functions/data lose 'static'
 //     and get a declaration in a header, shared types/macros/inline functions

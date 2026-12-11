@@ -14,7 +14,7 @@
 // to 255); the program sets the backlight afterwards by writing that
 // register with device/i2c.
 //
-// The backlight stays OFF while the display starts (user, 2026-11-19): it is
+// The backlight stays OFF while the display starts: it is
 // set to 0 with the power, and to full only as the last step, once the
 // controller is set up and the video runs from its black image. Before, it
 // was lit from the power on, so the panel glowed for the whole set-up (the

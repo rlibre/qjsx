@@ -11,8 +11,8 @@
 //
 // Descriptors: a CDC ACM device (communication interface 0 with its
 // notification endpoint 0x81, data interface 1 with bulk endpoints 0x02 /
-// 0x82), PJRC's VID / PID of the Teensy serial port (16C0:0483, agreed
-// 2026-11-16), the chip's unique id as serial number. High speed (512-byte
+// 0x82), PJRC's VID / PID of the Teensy serial port (16C0:0483, as a
+// Teensy has), the chip's unique id as serial number. High speed (512-byte
 // bulk packets) or full speed (64), patched at each bus reset.
 //
 // Rings (single producer, single consumer; the indexes are only moved by

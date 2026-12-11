@@ -141,8 +141,8 @@ void force(js::Range<int, 0, 63> pin, js::Range<int, -1, 1> level) {
 /**
  * JS reset(): restarts the board, as "qjsx device reset" (the restart
  * handler of the device runner: the package in RAM dropped, the installed
- * program run again). Used by board.restart() of qjsx:twin (the reset
- * button of a board).
+ * program run again): what the reset button of a board does, for the
+ * parts of a twin.
  */
 void reset() {
     rt::requestRestart();
@@ -644,7 +644,7 @@ void addRecord(void *context, uint32_t sequence, twin::UartSource source, const 
 }
 
 /**
- * JS uartTraffic(uart, after): { sequence, records } — the records of the
+ * JS uartTraffic(uart, after): { sequence, records } - the records of the
  * UART numbered after 'after', each { sequence, source: "program" | "page" |
  * "tcp" | "serial", bytes }; sequence is the number of its newest record.
  */
@@ -749,7 +749,7 @@ void addI2cRecord(void *context, const twin::I2cRecord *record) {
 }
 
 /**
- * JS i2cTrace(after): { sequence, records } — the transfers numbered after
+ * JS i2cTrace(after): { sequence, records } - the transfers numbered after
  * 'after' (every bus), each { sequence, time (ms), bus, address, status:
  * "ok" | "nack" | "timeout" | "failed", frequency (Hz; 0: a probe),
  * writeSize, readSize, written, read (the first bytes) }; sequence is the
@@ -899,7 +899,7 @@ void addSpiRecord(void *context, const twin::SpiRecord *record) {
 }
 
 /**
- * JS spiTrace(after): { sequence, records } — the transactions numbered
+ * JS spiTrace(after): { sequence, records } - the transactions numbered
  * after 'after' (every bus), each { sequence, time (ms), port, cs, dc (null:
  * none), frequency (Hz), mode, bitOrder, outcome: "answered" | "nobody" |
  * "timeout", segmentCount, segments: [{ kind, dc, size, delayUs, written,

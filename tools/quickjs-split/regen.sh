@@ -8,7 +8,7 @@
 # Regenerates engine/qjsx from engine/qjs-bellard (quickjs.c and the other engine files).
 # Usage: tools/quickjs-split/regen.sh [--force] [output directory]
 #
-# Since the engine changes of the debugger (doc/engine-changes.md),
+# Since the engine changes made for the debugger,
 # engine/qjsx is edited by hand: regenerating it would erase them.
 # Without --force, only another output directory is accepted (that is what
 # engine-diff.sh does to compare).

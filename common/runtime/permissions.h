@@ -10,11 +10,11 @@
 // Each native module checks its operations here (sys/fs, sys/net,
 // device/serial, process.env); nothing is allowed unless granted.
 //
-// Who sets them (doc/architecture.md 6.7):
+// Who sets them:
 //   - a program of the PC (an executable, "qjsx run"): the "desktop" section
 //     of its manifest and the command line (host/permissions_host.cpp);
-//   - a device program (a board, the desktop agent, a twin): no limit (user,
-//     2026-11-12), only its working folder, the board's data folder
+//   - a device program (a board, the desktop agent, a twin): no limit,
+//     only its working folder, the board's data folder
 //     (agent::Runner);
 //   - the tool's own commands: no Permissions at all, everything allowed.
 //

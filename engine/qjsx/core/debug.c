@@ -10,7 +10,7 @@
  *
  * qjsx: debugger support (not part of upstream QuickJS). Public API in
  * quickjs-debug.h; the interpreter calls the js_debug_* functions below
- * (core/interpreter.c). See doc/engine-changes.md.
+ * (core/interpreter.c).
  */
 
 #include "quickjs-internal.h"

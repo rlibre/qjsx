@@ -83,6 +83,7 @@ check "cycles collected in a heap of a fixed size (GC threshold capped by the li
     env QJSX_JS_HEAP_MB=1 "$BIN/qjsx" run -A tests/gclimit.test.js
 check "temporal dead zone (let / const checks kept where needed)" "$BIN/qjsx" run -A tests/tdz.test.js
 check "constant folding (literal expressions computed by the compiler)" "$BIN/qjsx" run -A tests/fold.test.js
+check "fused opcodes (index loop test, comparison then jump)" "$BIN/qjsx" run -A tests/fused.test.js
 check "constants of a module replaced by their value" "$BIN/qjsx" run -A tests/modconst.test.js
 check "link of a package (names of the package, linked bytecode)" "$BIN/qjsx" run -A tests/link.test.js
 check "unused declarations left out of a package, imported names checked" "$BIN/qjsx" run -A tests/prune.test.js

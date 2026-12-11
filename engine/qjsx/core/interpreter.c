@@ -1243,6 +1243,117 @@ JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             }
             BREAK;
 #if SHORT_OPCODES
+        /* qjsx: engine change AP: the test of an index loop,
+           'i < array.length' then a jump when false, in one instruction
+           (compiler/fuse.c). The two variables are read where they are,
+           without a copy on the stack. */
+        CASE(OP_loop_lt_length):
+            {
+                int res;
+                JSValue index_val, array_val, length_val;
+                int index = pc[0];
+                int source = pc[1];
+                int rel = (int16_t)get_u16(pc + 2);
+
+                pc += 5;
+                index_val = var_buf[index];
+                array_val = (source & 0x80) ? arg_buf[source & 0x7f] : var_buf[source];
+
+                /* an array: its length is its first property */
+                length_val = JS_UNDEFINED;
+                if (likely(JS_VALUE_GET_TAG(array_val) == JS_TAG_OBJECT)) {
+                    JSObject *ap = JS_VALUE_GET_OBJ(array_val);
+                    if (likely(ap->class_id == JS_CLASS_ARRAY))
+                        length_val = ap->prop[0].u.value;
+                }
+
+                if (likely(JS_VALUE_IS_BOTH_INT(index_val, length_val))) {
+                    res = JS_VALUE_GET_INT(index_val) < JS_VALUE_GET_INT(length_val);
+                } else {
+                    /* anything else: what the 5 instructions did */
+                    sf->cur_pc = pc;
+                    sp[0] = JS_DupValue(ctx, index_val);
+                    sp[1] = JS_GetPropertyInternal(ctx, array_val, JS_ATOM_length, array_val, 0);
+                    if (unlikely(JS_IsException(sp[1]))) {
+                        sp++;
+                        goto exception;
+                    }
+                    sp += 2;
+                    REFRESH_AFTER_CALLOUT();
+                    if (js_relational_slow(ctx, sp, OP_lt))
+                        goto exception;
+                    sp--;
+                    res = JS_VALUE_GET_INT(sp[-1]);
+                    sp--;
+                }
+                POLL_INTERRUPTS();
+                if (!res) {
+                    pc += rel;
+                    // a BREAK in each branch: the compiler keeps a real "if" here,
+                    // instead of computing the next pc (much slower on a PC)
+                    BREAK;
+                }
+            }
+            BREAK;
+        /* qjsx: engine change AP: a comparison then a jump when it is false
+           (as if_false8), in one instruction (compiler/fuse.c) */
+        CASE(OP_cmp_jf8):
+            {
+                int res;
+                int kind = pc[0];
+                int off = (int8_t)pc[1];
+                JSValue op1 = sp[-2];
+                JSValue op2 = sp[-1];
+
+                pc += 2;
+                if (likely(JS_VALUE_IS_BOTH_INT(op1, op2))) {
+                    // no switch on the kind (slow on a PC): a mask per kind instead,
+                    // bit 0 = less, bit 1 = equal, bit 2 = greater; e.g. '<=' is 011
+                    static const uint8_t CMP_MASKS[256] = {
+                        [OP_lt] = 1, [OP_lte] = 3, [OP_gt] = 4, [OP_gte] = 6,
+                        [OP_eq] = 2, [OP_strict_eq] = 2, [OP_neq] = 5, [OP_strict_neq] = 5,
+                    };
+                    int v1 = JS_VALUE_GET_INT(op1);
+                    int v2 = JS_VALUE_GET_INT(op2);
+                    int order = (v1 > v2) - (v1 < v2);
+                    res = (CMP_MASKS[kind] >> (order + 1)) & 1;
+                    sp -= 2;
+                } else {
+                    /* anything else: the comparison's own slow path */
+                    int failed;
+                    sf->cur_pc = pc;
+                    switch (kind) {
+                    case OP_eq:
+                        failed = js_eq_slow(ctx, sp, 0);
+                        break;
+                    case OP_neq:
+                        failed = js_eq_slow(ctx, sp, 1);
+                        break;
+                    case OP_strict_eq:
+                        failed = js_strict_eq_slow(ctx, sp, 0);
+                        break;
+                    case OP_strict_neq:
+                        failed = js_strict_eq_slow(ctx, sp, 1);
+                        break;
+                    default:
+                        failed = js_relational_slow(ctx, sp, kind);
+                        break;
+                    }
+                    if (failed)
+                        goto exception;
+                    sp--;
+                    res = JS_VALUE_GET_INT(sp[-1]);
+                    sp--;
+                }
+                POLL_INTERRUPTS();
+                if (!res) {
+                    pc += off - 1;
+                    // a BREAK in each branch: the compiler keeps a real "if" here,
+                    // instead of computing the next pc (much slower on a PC)
+                    BREAK;
+                }
+            }
+            BREAK;
         CASE(OP_if_true8):
             {
                 int res;

@@ -12,7 +12,7 @@
 //   W 2A        a write (C 2A / D 2A with the level of the DC pin, when the
 //               device has one: C command, D data)
 //   R FF FF     a read
-//   X 01 02 → FF FF   a transfer (full duplex): sent, then received
+//   X 01 02 -> FF FF  a transfer (full duplex): sent, an arrow, received
 //   wait 10 µs  a delay, the chip select held
 // and "no part" (nothing answered: 0xFF read) or "TIMEOUT". The section is
 // shown while the program has the bus open.
@@ -23,8 +23,8 @@ import { tx } from "./texts";
 import { asHex, timeText, TracePanel } from "./tracepanel";
 
 /**
- * The title line of the section of a bus: "closed", or "sclk 12 · mosi 11 ·
- * miso 13 · 2 devices" (a data pin not wired is left out).
+ * The title line of the section of a bus: "closed", or "sclk 12 - mosi 11 -
+ * miso 13 - 2 devices" (a data pin not wired is left out).
  */
 export function spiSummary(state: SpiBusState) {
     // closed: only that
@@ -44,7 +44,7 @@ export function spiSummary(state: SpiBusState) {
 
     const count = state.devices.length;
     const devices = `${count} ${count === 1 ? tx.twin.spi_device : tx.twin.spi_devices}`;
-    return [...pins, devices].join(" · ");
+    return [...pins, devices].join(" - ");
 }
 
 /**

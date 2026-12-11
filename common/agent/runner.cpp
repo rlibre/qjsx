@@ -55,8 +55,8 @@ public:
     /**
      * The board's data folder (called once, before any run): the programs'
      * process.cwd(), against which fs resolves relative paths; nullptr: no
-     * file system (fs fails with ENOSYS). A device has no permissions
-     * (user, 2026-11-12): everything is allowed, except, with 'confine'
+     * file system (fs fails with ENOSYS). A device has no permissions:
+     * everything is allowed, except, with 'confine'
      * (the desktop agent and the twin, on the PC's disk), the files outside
      * the data folder.
      */
@@ -373,7 +373,7 @@ private:
     }
 
     /**
-     * Loop message posted by stopLocked(): ends the event loop.
+     * Loop message posted to stop an idle program: ends the event loop.
      */
     static void onControl(void *opaque, const rt::Message *) {
         ((Runner *)opaque)->_loop->exit(0);

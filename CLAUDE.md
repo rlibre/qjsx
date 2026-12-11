@@ -75,6 +75,10 @@ before working on its subject.
 - **Bytecode optimizer**: constant folding, module constants, dead code (engine R, AC).
 - **Temporal dead zone checks**: compiler/tdz.c (engine N).
 - **Property cache**: experiment REJECTED and removed.
+- **Fused opcodes**: loop_lt_length and cmp_jf8 by compiler/fuse.c, same size as what they replace (engine AP).
+- **Number to text**: exactly JS's text; dtoa.c without 64-bit divisions (engine AQ); shortcut for few decimals agreed, not written.
+- **Direct paths of the built-in functions**: agreed, not implemented; frozen species / constructor / Symbol.split..., one shape check.
+- **Copy-and-patch**: trial REJECTED (board -34 % for 61 times the bytecode's size); JS translated into C rejected too.
 - **Interpreter debug support**: quickjs-debug.h, core/debug.c.
 - **Host tool qjsx**: one executable, commands in JS (qjsx:*), targets, qjsx.json.
 - **Runtime library**: globals, sys/fs, sys/net, device/serial, sys/crypto; Node's name when it behaves exactly as Node.
@@ -82,7 +86,7 @@ before working on its subject.
 - **process on a device**: exit() ends the program, not the process; argv, env, cwd.
 - **Long JS computation on a device**: yieldIfDue() every 100 ms; a JS endless loop is not seen by the watchdog.
 - **Sampling profiler**: qjsx profile, QJSX_PROFILER.
-- **Speed of the client board**: measures; optimize algorithms first, not low level; 32 KB instruction cache on ESP32 boards with PSRAM (to do), hot code fit in 16 KB without PSRAM.
+- **Speed of the client board**: measures; optimize algorithms first, not low level; 32 KB instruction cache on the ESP32-S3 boards with PSRAM (done), hot code fit in 16 KB without PSRAM.
 - **Memory and load read by the program**: board.memory(), board.load().
 - **jsbind methods made on first read**: QuickJS function lists per class.
 - **GC threshold capped by the memory limit**: engine T.

@@ -51,7 +51,7 @@ const TEXT_GAP = 3;                         // from the middle to each text
 const STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50];
 const MOST_NUMBERS = 5;
 
-// Marks per step: one at the number, one halfway to the next (user: no
+// Marks per step: one at the number, one halfway to the next (no
 // more).
 const MARKS_PER_STEP = 2;
 

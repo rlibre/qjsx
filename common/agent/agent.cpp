@@ -108,7 +108,7 @@ namespace {
 // Bytes of a LOG message around its text: [LOG, 0, {STREAM: n, TEXT: <head>}].
 const size_t LOG_OVERHEAD = 32;
 
-// Largest package UPLOAD_BEGIN accepts (user, 2026-12-09: 32 MB, more than any
+// Largest package UPLOAD_BEGIN accepts (32 MB, more than any
 // flash of a board). Checked on the 64-bit size of the request, before it is
 // converted to size_t: on a 32-bit board a larger size would lose its high
 // bits (2^32 + 100 became 100), and the desktop agent would allocate it.

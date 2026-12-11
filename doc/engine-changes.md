@@ -1639,6 +1639,108 @@ variable can be used before initialization").
   alternated; its code uses `var`, nothing to remove) total 4453.1 -> 4462.0 ms (+0.2 %,
   noise).
 
+## AP. Fused opcodes: the test of an index loop, a comparison then a jump
+
+2026-12-11, asked by the user (goal "interpreter 15 % faster", after the trials of
+fused opcodes in a throwaway copy of the engine). Two sequences of the final bytecode
+of a function become one instruction each, of the same size:
+
+- `loop_lt_length` (6 bytes) for `get_locI` + `get_locA` or `get_argA` + `get_length` +
+  `lt` + `if_false8`: the test of `for (let i = 0; i < list.length; i++)`. The two
+  variables are read where they are, without a copy on the stack (no reference count
+  changed); an array's length is read in its first property; anything else (a string,
+  an object with a `length`, a getter) goes through what the five instructions did.
+  Operands: the index variable (u8), the source (u8, bit 7 for an argument), the jump
+  (i16, counted from the end of the instruction), one unused byte.
+- `cmp_jf8` (3 bytes) for `lt` / `lte` / `gt` / `gte` / `eq` / `neq` / `strict_eq` /
+  `strict_neq` + `if_false8`: operands the comparison opcode and the offset of
+  `if_false8`, left where it was. Two integers are compared without a jump: their order
+  (-1, 0, 1) picks one bit of a mask per comparison; anything else goes through the
+  comparison's own slow path.
+- **Compiler** (`compiler/fuse.c`, `fuse_opcodes()`, called by `js_create_function()`
+  last, after `compute_stack_size()`, which only follows the jumps it knows; the
+  fused code never needs more stack): a sequence is left as it is when a jump lands
+  inside it or when a debugger stop (statement or return position) lies inside it; a
+  function with a `with` instruction is left whole. Since nothing changes size, the
+  jumps, the catch offsets and the debug positions stay right.
+- **Interpreter** (`core/interpreter.c`): two handlers. Measured on the PC in the
+  trial: written with a `switch` on the comparison and `if (!res) pc += off - 1;`
+  before one `BREAK`, `cmp_jf8` made a loop 27 % SLOWER: the `switch` is a jump through
+  a table shared by every comparison, badly predicted when `>` and `<` alternate, and
+  GCC computed the next pc without a branch (`cmove`), which the processor of a PC can
+  no longer predict. The mask and a `BREAK` in each branch remove both; the code
+  carries comments so that nobody writes it back the simple way.
+- **Bytecode**: two new opcodes at the end of the list (the numbers of the others do
+  not move), `BC_VERSION` 0x47 -> 0x48. The firmwares must be flashed again.
+- **Measured in the trial** (Open Nextion, ESP32-S3, 16 KB cache, PSRAM 40 MHz; the same
+  copy without fusion as control): a sensor loop over 1,000 samples 3,120 -> 2,570 us
+  (both opcodes), a search in an array 1,520 -> 1,070 us; `uibench` within the noise of
+  the placement of the code (about 10 %). On the PC, the engine of the repository: the
+  sensor loop 22.8 -> 18.2 us, the search 12.0 -> 7.8 us, two nested loops 163 -> 152 us.
+- **Measured with the repository's engine** (2026-12-11, firmwares of the repository
+  before and after AP, the same benches; before = the measures of the same morning):
+
+  | | Open Nextion (32 KB cache) | aqua (16 KB cache, no PSRAM) |
+  |---|---:|---:|
+  | sensor loop (`process`, us) | 3,080 -> 2,590 (-16 %) | 3,100 -> 2,605 (-16 %) |
+  | search in an array (us) | 1,530 -> 1,060 (-31 %) | 1,530 -> 1,060 (-31 %) |
+  | two nested loops (us) | 19,750 -> 19,400 (-2 %) | 20,250 -> 19,870 (-2 %) |
+  | `uibench` `text` / `scroll` (ms) | 13.3 / 50.0 -> 13.7 / 50.4 (noise) | no screen |
+
+  The Teensy 4.0 (Cortex-M7, which predicts branches): the same firmware, the benches
+  compiled without the pass and with it, alternated twice: the sensor loop 950 -> 790 us
+  (-17 %), the search 470 -> 335 us (-29 %), the two nested loops 6,500 -> 6,300 us
+  (-3 %).
+
+- Not done (trial only): the read of a property of a variable without a copy
+  (`get_loc_field`) and `this.#x` in one instruction; their gains were within the
+  noise of the placement of the code.
+- Test: `tests/fused.test.js` (arrays, strings, objects with a `length`, getters that
+  throw, NaN, -0, loose equality, an array growing inside its loop).
+
+## AQ. Number to text without the 64-bit division routine
+
+2026-12-11, asked by the user (`String(21.5)` took 28 us on the Teensy 4.0; its native
+profile: 37 % in `__udivmoddi4` and 4 % in `__aeabi_uldivmod`, the 64-bit division of
+libgcc, written in software on the 32-bit boards). `dtoa.c` only; the text produced
+does not change, nor the bytecode.
+
+- **Trailing zeros** (`js_dtoa()`, free format): Bellard writes the number with 17
+  digits, then removes the trailing zeros with `mant % radix` and `mant /= radix` on a
+  64-bit value: one call of the routine per zero, 15 for 21.5. In base 10 they are now
+  removed by `divide_by_10_if_exact()`: an even number is halved, then multiplied by the
+  inverse of 5 modulo 2^64 (exact division by multiplication, Granlund and Montgomery):
+  the multiples of 5 land on 0..UINT64_MAX / 5 (each 5 * k on k), every other number
+  above, which is the test. The other radixes keep the loop.
+- **`mp_div1()`** (the digits written 9 at a time, by divisions by 10^9): while the
+  remainder is zero (the leading limb, and every limb of a value below 2^32) the
+  division fits in 32 bits and is done by the CPU instead of the routine.
+- **Checked**: a program comparing the new `js_dtoa()` with the original one (both
+  compiled on the PC, where the limbs are also 32 bits): 446 million conversions
+  (`String`, `toPrecision`, `toFixed`, `toExponential`, `toString(2..36)`) of 300
+  million doubles: random ones, `k / 10^j` and their neighbours, near the powers of
+  10, plus edge cases: no difference. QuickJS's own tests pass.
+- **Measured** (the same benches before and after, us per conversion):
+
+  | | Teensy 4.0 | Open Nextion (ESP32-S3) |
+  |---|---:|---:|
+  | `String(21.5)` | 28 -> 5.5 (-80 %) | 26 -> 12.5 (-52 %) |
+  | `String(0.1)` | 33.5 -> 6.75 (-80 %) | 31.5 -> 18.5 (-41 %) |
+  | `String(1013.25)` | 28.5 -> 6.5 (-77 %) | 27 -> 16 (-41 %) |
+  | `String(3.14159)` | 34.5 -> 7.75 (-78 %) | 30.5 -> 19.5 (-36 %) |
+  | `String(1/3)` | 29 -> 11 (-62 %) | 25 -> 22 (-12 %) |
+  | `toPrecision(3)` | 8.5 -> 3.5 | 9.5 -> 9 |
+  | `toFixed(1)`, integers | unchanged | unchanged |
+
+  The ESP32-S3 gains less: it computes the doubles in software, and those operations
+  are most of what remains. On the PC (x86-64, `js_dtoa()` alone, the original and the
+  new one in one program): `String(21.5)` 125 -> 56 ns (-56 %), `String(0.1)` 182 ->
+  109 ns (-40 %), `String(1/3)` 166 -> 149 ns (-10 %); integers, `toPrecision` and
+  `toFixed` unchanged.
+- Not done: a shortcut for the numbers with few decimals (one trial at J decimals
+  checked by a division, see `doc/decisions.md`, "Number to text"), agreed in
+  principle, not written.
+
 ## Limits and items not done
 
 - **"Uncaught" prediction**: done statically (section M), not with the planned
@@ -1753,3 +1855,5 @@ Measurements of 2026-11-10:
 | `core/interpreter.c` (also) | the remainder of two integers with a negative operand without the slow path (AM) |
 | `core/interpreter.c`, `core/runtime.c`, `core/core.h`, `quickjs.h`, `quickjs-internal.h` (also) | the opcodes executed, counted in a measure build `QJSX_OPCODE_STATS` (AN) |
 | `compiler/tdz.c`, `compiler/resolve-labels.c` (also) | no dead zone mark for a variable nothing can see in it (AO) |
+| `compiler/fuse.c` (new), `compiler/finalize.c`, `compiler/compiler.h`, `core/interpreter.c`, `quickjs-opcode.h`, `quickjs-internal.h` (also) | fused opcodes `loop_lt_length` and `cmp_jf8`, `BC_VERSION` 0x48 (AP) |
+| `dtoa.c` (also) | number to text without the 64-bit division routine: trailing zeros, `mp_div1()` (AQ) |

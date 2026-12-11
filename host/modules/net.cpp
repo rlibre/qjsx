@@ -448,7 +448,7 @@ public:
     }
 
     /**
-     * C++ side (JS thread), called by netListen(): starts listening. Returns
+     * C++ side (JS thread), for listen() of JS: starts listening. Returns
      * false with a pending error.
      */
     bool start(const char *host, int port, js::Function onConnection) {
@@ -708,7 +708,7 @@ void connectDone(void *opaque, const rt::Message *message) {
 }
 
 /**
- * JS connect(options): a promise of a Connection, settled by connectDone().
+ * JS connect(options): a promise of a Connection, settled once it is done.
  * Throws if the connect thread cannot start.
  */
 js::Promise<js::Value> netConnect(ConnectOptions options) {
@@ -745,7 +745,7 @@ js::Promise<js::Value> netConnect(ConnectOptions options) {
         return js::fail("net: cannot start a thread");
     }
 
-    // settled later by connectDone()
+    // settled later, once connected or failed
     return promise;
 }
 

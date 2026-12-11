@@ -12,7 +12,7 @@ namespace platform {
 
 /**
  * Starts the 64-bit clock of monotonicMs() (the PIT's lifetime timer:
- * channels 0 and 1 chained, at 24 MHz). Called once by main(), after the
+ * channels 0 and 1 chained, at 24 MHz). Called once at boot, after the
  * clocks, before anything reads the time.
  */
 void startClock();

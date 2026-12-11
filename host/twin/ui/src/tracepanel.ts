@@ -26,7 +26,7 @@ export interface TraceLine {
 
 /**
  * Bytes in hexadecimal: "D0 60"; when the trace kept fewer than 'size',
- * "…" and the size after them: "D0 60 … 1024 B".
+ * an ellipsis and the size after them: "D0 60", ellipsis, "1024 B".
  */
 export function asHex(bytes: number[], size: number) {
     const text = bytes.map(byte => byte.toString(16).toUpperCase().padStart(2, "0")).join(" ");

@@ -21,7 +21,7 @@ const uint32_t PAGE_SIZE = 256;      // program unit
 
 /**
  * Prepares the ROM's driver with the board's configuration block (copied to
- * RAM). Called once by main(), before the scheduler. False if the ROM
+ * RAM). Called once at boot, before the scheduler. False if the ROM
  * refused it.
  */
 bool           start();

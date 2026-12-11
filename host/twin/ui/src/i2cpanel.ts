@@ -17,7 +17,7 @@ import { tx } from "./texts";
 import { asHex, timeText, TracePanel } from "./tracepanel";
 
 /**
- * The title line of the section of a bus: "closed", or "sda 8 · scl 9 · 100
+ * The title line of the section of a bus: "closed", or "sda 8 - scl 9 - 100
  * kHz" (the frequencies of its devices, once the program made some).
  */
 export function i2cSummary(state: I2cBusState) {
@@ -27,9 +27,9 @@ export function i2cSummary(state: I2cBusState) {
     }
 
     // its pins, then the frequencies of its devices, if any
-    const pins = `sda ${state.sda} · scl ${state.scl}`;
+    const pins = `sda ${state.sda} - scl ${state.scl}`;
     const frequencies = state.frequencies.map(frequencyText).join(", ");
-    return frequencies === "" ? pins : `${pins} · ${frequencies}`;
+    return frequencies === "" ? pins : `${pins} - ${frequencies}`;
 }
 
 /**

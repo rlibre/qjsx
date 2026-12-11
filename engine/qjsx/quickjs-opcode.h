@@ -361,6 +361,12 @@ DEF(   is_undefined, 1, 1, 1, none)
 DEF(        is_null, 1, 1, 1, none)
 DEF(typeof_is_undefined, 1, 1, 1, none)
 DEF( typeof_is_function, 1, 1, 1, none)
+
+/* qjsx: fused opcodes made by compiler/fuse.c on the final bytecode
+   (engine change AP), each the size of the sequence it replaces. Their
+   stack effect is not used (the stack size is computed before them). */
+DEF( loop_lt_length, 6, 0, 0, none) /* index loc8, source u8 (bit 7: an argument), offset i16, unused byte */
+DEF(        cmp_jf8, 3, 2, 0, none) /* comparison opcode u8, offset i8 (as if_false8) */
 #endif
 
 #undef DEF

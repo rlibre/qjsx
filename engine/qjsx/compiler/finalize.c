@@ -444,6 +444,12 @@ JSValue js_create_function(JSContext *ctx, JSFunctionDef *fd)
     if (compute_stack_size(ctx, fd, &stack_size) < 0)
         goto fail;
 
+    /* qjsx: fused opcodes, last, on the final bytecode (compiler/fuse.c,
+       engine change AP): compute_stack_size() above only follows the jumps
+       it knows */
+    if (fuse_opcodes(ctx, fd))
+        goto fail;
+
     if (fd->strip_debug) {
         function_size = offsetof(JSFunctionBytecode, debug);
     } else {

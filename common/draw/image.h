@@ -5,7 +5,7 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-// Images of the renderer (draw.h; user, 2026-11-18): a PNG file of a program
+// Images of the renderer (draw.h): a PNG file of a program
 // is converted on the PC (host/js/image.js, imported with { type: "image" })
 // into this format, which the renderer reads IN PLACE: on a device the file
 // lies in the package, in flash, and nothing of it is copied.

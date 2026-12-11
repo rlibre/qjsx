@@ -5,7 +5,7 @@
 # \__, | _/ | /__/ /_\_\    Copyright (c) 2026 R-LIBRE INGENIERIE
 #    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
 
-# Style pass of the qjsx C++ sources (rules of CLAUDE.md, "Coding rules"):
+# Style pass of the qjsx C++ sources (the mechanical part of the rules):
 #   1. a lone "{" after a function signature (or a constructor initializer
 #      list) goes up on the line before: "void f() {";
 #   2. a block of "//" comment lines right above a function (declaration or

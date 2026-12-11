@@ -52,7 +52,7 @@
  * @compatibility
  * | PC | ESP32 | RP2350 | i.MX RT1062 | Twin |
  * |---|---|---|---|---|
- * | — | ✓ ¹ | — | — | ✓ ² |
+ * | - | ✓ ¹ | - | - | ✓ ² |
  *
  * ¹ Only in a firmware built for a board with a display (`QJSX_DRAW`): the
  * WT32-SC01 and the ITEAD Open Nextion 3.5", whose ST7796 is driven over SPI, and the two ESP32-P4 boards

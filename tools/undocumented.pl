@@ -5,7 +5,7 @@
 # \__, | _/ | /__/ /_\_\    Copyright (c) 2026 R-LIBRE INGENIERIE
 #    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
 
-# Lists the functions without a "/** */" comment (CLAUDE.md, "Coding rules":
+# Lists the functions without a "/** */" comment (the rule:
 # every function and method has one). A function is a declaration or a
 # definition at namespace or class scope (never a statement of a body); its
 # comment is the block that ends right above it (a template<> line may sit

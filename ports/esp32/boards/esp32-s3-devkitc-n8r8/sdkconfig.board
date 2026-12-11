@@ -12,7 +12,7 @@
 CONFIG_IDF_TARGET="esp32s3"
 
 # flash and partitions; the flash in QIO (4 data lines; DIO, the default, uses
-# 2): the code runs from flash through a 16 KB cache
+# 2): the code runs from flash through the instruction cache
 CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/8MB.csv"
@@ -21,3 +21,12 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions/8MB.csv"
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_USE_CAPS_ALLOC=y
+# at 80 MHz instead of 40: the JS heap is read about twice as fast (the JS
+# part of an image of stdlib/ui about 10 % shorter)
+CONFIG_SPIRAM_SPEED_80M=y
+
+# instruction cache: 32 KB instead of 16 (8 ways, 32-byte lines): the JS code
+# runs about 40 % faster, the interpreter and the engine functions it calls do
+# not fit in 16 KB; it takes 16 KB of internal RAM, which a board with PSRAM
+# can spare
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y

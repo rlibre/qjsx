@@ -11,7 +11,7 @@
 #   tools/release.sh             release it
 #   tools/release.sh --dry-run   only say what would be done
 #
-# What it does, in order (user, 2026-11-19):
+# What it does, in order:
 #   1. reads the version in version.h, say 0.3.0;
 #   2. dates its entry in CHANGELOG.md ("## 0.3.0" becomes "## 0.3.0 -
 #      2026-11-19"), commits and pushes;

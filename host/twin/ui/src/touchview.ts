@@ -9,7 +9,7 @@
 // line, where the finger is. The model publishes { screen, pressed, x, y }
 // (the finger in pixels of the glass); the screen it covers is recorded
 // (touchlink.ts), so that the mouse on that screen touches it. The board
-// view does not show it (user: the touch panel is part of its screen): it is
+// view does not show it (the touch panel is part of its screen): it is
 // made for that link.
 import { BoxProps, Label, VBox } from "x4js";
 import type { PartHandle } from "./partview";
@@ -43,11 +43,11 @@ export class TouchView extends VBox {
     }
 
     /**
-     * "a finger at 120, 45 (pixels of the glass) · over screen", or "not
-     * touched · over screen".
+     * "a finger at 120, 45 (pixels of the glass) - over screen", or "not
+     * touched - over screen".
      */
     private _text(state: TouchState) {
         const where = state.pressed ? `${tx.twin.touch_at} ${state.x}, ${state.y} (${tx.twin.touch_glass})` : tx.twin.touch_none;
-        return `${where} · ${tx.twin.touch_screen} ${state.screen}`;
+        return `${where} - ${tx.twin.touch_screen} ${state.screen}`;
     }
 }

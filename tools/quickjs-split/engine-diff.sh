@@ -7,7 +7,7 @@
 
 # Writes doc/engine-changes.patch: the exact difference between the split
 # engine generated from engine/qjs-bellard (unchanged QuickJS) and engine/qjsx
-# (with the hand-made changes described in doc/engine-changes.md).
+# (with the hand-made changes, each one commented "qjsx:").
 # Usage: tools/quickjs-split/engine-diff.sh
 set -e
 

@@ -476,12 +476,12 @@ public:
 };
 
 UsbLink usbLink;                       // the agent's link
-agent::Agent *linkedAgent = nullptr;   // set by startLinks, before the reader starts
+agent::Agent *linkedAgent = nullptr;   // set before the reader starts
 // The reader task, set by itself when it starts; the USB callback notifies it.
 // A FreeRTOS notification, not a pico_sync semaphore: the port's pico_sync
 // interop defers a release from an interrupt to the timer task, through one
 // event group shared by every pico_sync object, which hung the board
-// (doc/history.md, 2026-11-17).
+// after a few uploads.
 TaskHandle_t volatile readerTask = nullptr;
 
 /**

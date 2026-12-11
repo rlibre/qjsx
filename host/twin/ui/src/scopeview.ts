@@ -14,24 +14,24 @@
 // between its two levels ("busy"). A PWM output comes as its changes
 // (frequency, duty cycle, from a time), an RMT send as it was sent (pulses,
 // or bytes and the timing of their bits): their signal is drawn from them,
-// at any zoom; too fast for the pixels, a band says what it is ("1 kHz ·
-// 25 %", "RMT · 3 bytes"). Each trace has its color (the first one free
+// at any zoom; too fast for the pixels, a band says what it is ("1 kHz -
+// 25 %", "RMT - 3 bytes"). Each trace has its color (the first one free
 // when the pin is added), on the black of a scope; the menu of its button
 // has a sub menu of the colors, one of the other pins (another pin in its
 // place, same color), and remove.
 //
-// The tool bar, at the bottom, on two lines (user): the functions, then the
+// The tool bar, at the bottom, on two lines: the functions, then the
 // pins. Run is a toggle: pressed, the view follows the time of the twin;
 // released, the view freezes (on the last recording when there is one);
 // pressed again, a new acquisition starts. Record (a toggle too) keeps
 // everything from now on, the display untouched (no 20 s limit, up to
 // MAX_CHANGES changes); released (or Run released), the recording is copied
 // apart (scopetrace.ts: compact) and Run is released too: the view freezes
-// on it (user). Both are filled while on (main.scss). A right click on the
+// on it. Both are filled while on (main.scss). A right click on the
 // traces saves the recording as a VCD file (vcd.ts: PulseView, GTKWave) or
-// clears (user).
+// clears.
 //
-// The modes (user, 2026-11-13): Roll, the view follows the twin; Normal, it
+// The modes: Roll, the view follows the twin; Normal, it
 // stays on the last trigger (an edge of a chosen pin, at a tenth of the
 // view from its left, the triggers a window apart at least: the holdoff of
 // a scope); Single, armed when chosen or when Run is pressed, it freezes on
@@ -40,10 +40,10 @@
 // The traces scroll up and down (the wheel) above the axis of the times,
 // which stays; Ctrl + wheel zooms (the time bases of the list), around the
 // pointer in a frozen view; Shift + wheel moves a frozen view in time
-// (nothing while running, user). A tooltip on the traces says so. The
+// (nothing while running). A tooltip on the traces says so. The
 // times: from the trigger shown; else from now while running (0 at the
 // right); a frozen view counts them from the start of its recording (as the
-// VCD file), else from when it froze (user); the grid and the times move
+// VCD file), else from when it froze; the grid and the times move
 // with the traces. An analog trace has a line at vref and one at 0 V,
 // ticked and labelled at its left, in the small font of the scales (as the
 // times). The pins chosen, their colors, the time base, the mode and the
@@ -296,7 +296,7 @@ export class ScopeView extends VBox {
         const edges: ListItem[] = EDGES.map((edge, index) => ({ id: edge, text: tx.twin.scope_edges[index] }));
 
         // the traces, the times under them, then the tool bar (at the
-        // bottom, as on a scope) on two lines (user): its functions, then
+        // bottom, as on a scope) on two lines: its functions, then
         // the pins
         this.setContent([
             this.refs.scroller = new VBox({ cls: "scroller", flex: true, tooltip: tx.twin.scope_traces_tooltip, content: [
@@ -325,7 +325,7 @@ export class ScopeView extends VBox {
                         value: String(this._settings.perDivUs),
                         change: () => this._setTimeBase(Number(this.refs.timeBase.getValue())),
                     }),
-                    // apart (user): the mode, and what triggers
+                    // apart: the mode, and what triggers
                     new Space(TRIGGER_GAP),
                     this.refs.mode = new Select({
                         items: modes,
@@ -360,7 +360,7 @@ export class ScopeView extends VBox {
         // zooms
         this.refs.scroller.addDOMEvent("wheel", (event: WheelEvent) => this._onWheel(event));
 
-        // a right click on the traces: save, clear (user)
+        // a right click on the traces: save, clear
         this.refs.scroller.addDOMEvent("contextmenu", (event: MouseEvent) => this._showMenu(event));
 
         // the pins kept, their buttons and the lists
@@ -1027,7 +1027,7 @@ export class ScopeView extends VBox {
 
     /**
      * Shift + wheel: the view moves in time, as many pixels as the wheel
-     * turned (down / right: later); nothing while running (user). (Shift
+     * turned (down / right: later); nothing while running. (Shift
      * turns the wheel horizontal in some browsers: deltaX then.)
      */
     private _moveInTime(event: WheelEvent) {
@@ -1187,11 +1187,11 @@ export class ScopeView extends VBox {
     // ### Drawing ############################################################
 
     /**
-     * "GPIO5", with the parts on the pin: "GPIO5 · Relay".
+     * "GPIO5", with the parts on the pin: "GPIO5 - Relay".
      */
     private _pinName(pin: number): string {
         const labels = this._parts.filter(part => part.pins.includes(pin)).map(part => part.label);
-        return labels.length > 0 ? `GPIO${pin} · ${labels.join(", ")}` : `GPIO${pin}`;
+        return labels.length > 0 ? `GPIO${pin} - ${labels.join(", ")}` : `GPIO${pin}`;
     }
 
     /**
@@ -1545,7 +1545,7 @@ export class ScopeView extends VBox {
         const periodPx = xOf(segment.from + 1000000 / segment.frequency) - xOf(segment.from);
         const isTooFast = pwmToggles(segment) && periodPx < MIN_PERIOD_PX;
         if (isTooFast) {
-            this._paintBand(ctx, row, look, from, to, `${frequencyText(segment.frequency)} · ${percentText(segment.duty)}`);
+            this._paintBand(ctx, row, look, from, to, `${frequencyText(segment.frequency)} - ${percentText(segment.duty)}`);
             return;
         }
 
@@ -1586,7 +1586,7 @@ export class ScopeView extends VBox {
      * 'yBefore' (the line before it) when it starts in the window, back to
      * 'yAfter' (the line after it) when it ends there; or, when its pulses
      * would be narrower than MIN_PULSE_PX on average, a band saying what it
-     * sent ("RMT · 3 bytes", "RMT · 40 pulses").
+     * sent ("RMT - 3 bytes", "RMT - 40 pulses").
      */
     private _paintRmt(ctx: CanvasEx, train: RmtTrain, row: TraceRow, look: ScaleLook, yBefore: number,
                       yAfter: number) {
@@ -1600,7 +1600,7 @@ export class ScopeView extends VBox {
         if (averagePx < MIN_PULSE_PX) {
             const bytes = train.bytes.length;
             const what = bytes > 0 ? `${bytes} ${tx.twin.scope_rmt_bytes}` : `${count} ${tx.twin.scope_rmt_pulses}`;
-            this._paintBand(ctx, row, look, from, to, `RMT · ${what}`);
+            this._paintBand(ctx, row, look, from, to, `RMT - ${what}`);
             return;
         }
 

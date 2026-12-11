@@ -288,7 +288,7 @@ private:
             return js::fail("rmt: the hardware refused the send");
         }
 
-        // accepted: a promise settled by onMessage(), the program kept alive
+        // accepted: a promise, settled once sent; the program kept alive
         js::Promise<js::Value> promise = js::Promise<js::Value>::create();
         _waiter = promise.resolver();
         updateKeepAlive();

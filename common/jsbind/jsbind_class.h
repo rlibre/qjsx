@@ -410,8 +410,8 @@ inline int keptAliveCount() {
 }
 
 /**
- * Frees the references released by keepAlive(false). Called by the event
- * loop between two dispatches.
+ * Frees the references released by keepAlive(false). To call between two
+ * dispatches of the event loop.
  */
 inline void collectReleased() {
     while (detail::firstReleased != nullptr) {
@@ -500,8 +500,8 @@ public:
     }
 
     /**
-     * Adds member M to the prototype under 'name' (called by the jsRegister
-     * function that JS_EXPORT declares). Does nothing once a member failed.
+     * Adds member M to the prototype under 'name' (while the class registers
+     * its members, through JS_EXPORT). Does nothing once a member failed.
      */
     template<auto M>
     void add(const char *name) {

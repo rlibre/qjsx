@@ -151,7 +151,7 @@ const size_t PROPERTIES_OVERHEAD = 64;
 // keys, array head, NEXT.
 const size_t PAGE_OVERHEAD = 48;
 // Most handles of the console group (js-debug never releases it): past it,
-// the oldest made by an earlier request is freed (user, 2026-12-08).
+// the oldest made by an earlier request is freed.
 const int MAX_CONSOLE_HANDLES = 256;
 
 // most arguments of a CALL (js-debug helpers take a few; the count comes from
@@ -299,8 +299,8 @@ Debugger::~Debugger() {
         memory::release(request);
     }
 
-    // the handle array (its values were freed by finish()) and the frames of
-    // the last step
+    // the handle array (its values were freed when the run ended) and the
+    // frames of the last step
     memory::release(_handles);
     memory::release(_stepFrames);
 }
@@ -533,8 +533,8 @@ void Debugger::prepareRun() {
 
 /**
  * The run is being stopped: sets _runAborted and wakes the pause loop, which
- * then returns. Reset by the next prepareRun() (not by start(): a stop that
- * arrives while the run is starting must be kept).
+ * then returns. Reset when the next run is prepared (not when it starts: a
+ * stop that arrives while the run is starting must be kept).
  */
 void Debugger::abortRun() {
     _signal.lock();
@@ -635,8 +635,8 @@ void Debugger::poll() {
 }
 
 /**
- * Loop message posted by post() or hostGone(): the program is idle, every
- * request can run.
+ * Loop message posted when a request is queued or the host is gone: the
+ * program is idle, every request can run.
  */
 void Debugger::onLoopMessage(void *opaque, const rt::Message *) {
     ((Debugger *)opaque)->processRequests(Context::Idle);

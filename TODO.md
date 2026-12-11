@@ -6,6 +6,21 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
 
 ## Où on en est
 
+- (11/12) : **conversion nombre -> texte sans division 64 bits** (changement moteur AQ) :
+  `String(21.5)` Teensy 28 -> 5,5 µs, Open Nextion 26 -> 12,5 µs ; la Teensy et l'Open
+  Nextion portent ce firmware. Raccourci B accepté en principe, pas écrit.
+- (11/12) : **opcodes fusionnés appliqués** (changement moteur AP) ; mesurés sur l'Open
+  Nextion et aqua, Teensy flashée et mesurée (−17 % / −29 %).
+- (10/12 soir – 11/12) : **recherche de vitesse** (rien dans le moteur du dépôt, tout en
+  copies jetables dans `temp/`) : essais copy-and-patch (écarté), comptage des lectures
+  de propriétés, profil natif des fonctions intégrées, opcodes fusionnés, placement
+  du code. **Fait dans le dépôt** : cache d'instructions de 32 Ko et PSRAM à 80 MHz
+  pour l'Open Nextion, la YD et la DevKitC (`uibench` −48 à −52 % depuis le départ de
+  l'objectif) ; nouvelles règles de commentaires (`doc/coding-rules.md` : ASCII, pas
+  de renvoi à un document, pas de « qui a décidé », pas d'appelant nommé) appliquées à
+  106 sources par un agent (build et 149 tests OK) ; décision « Direct paths of the
+  built-in functions » (accordée, pas faite). Détail : « Moteur et vitesse » ci-dessous.
+
 - (10/12, après-midi) : **`qjsx build` / `mklib` affichent version et temps** ;
   **changement moteur AJ** (entiers courts lus sans `js_atod` : −33 % sur la carte) ;
   **AK** (tables des modules libérées après le démarrage d'un paquet : −3,1 Ko) ;
@@ -197,6 +212,22 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
       3. en dernier, si les appels pèsent encore : appels JS -> JS sans récursion C (très
          gros : pile JS à part, exceptions, générateurs / async / constructeurs restent
          récursifs, débogueur à repasser).
+      BILAN du 11/12 (même programme, état du départ = commit 396c6ef reconstruit,
+      chaque firmware avec les paquets de l'outil de son époque) :
+      | | ON départ | ON maintenant | aqua départ | aqua maintenant |
+      | `uibench` `text` (ms) | 27,9 | 13,3 (−52 %) | pas d'écran | pas d'écran |
+      | `uibench` `scroll` (ms) | 96,3 | 50,0 (−48 %) | | |
+      | `process` (µs) | 3 230 | 3 080 (−5 %) | 3 240 | 3 100 (−4 %) |
+      | `search` / `bubble` | 1 520 / 20 250 | 1 530 / 19 750 | 1 510 / 20 200 | 1 530 / 20 250 |
+      | `split` (µs) | 49 | 22 | 59 | 21,5 |
+      | `toFixed(1)` (µs) | 25,5 | 8,5 | 8,0 | 17,5 |
+      | template (µs) | 10 | 9,5 | 9 | 23,5 |
+      | `slice(-4)` (µs) | 108,5 | 29,5 | 143 | 136 |
+      ON maintenant = cache 32 Ko + PSRAM 80 MHz + AL/AM/AO + `stdlib/ui` allégé.
+      Sur aqua (16 Ko gardés) : les boucles −4 %, et des écarts de 2 à 3× dans les
+      DEUX sens sur des fonctions intégrées (placement du code dans le cache de
+      16 Ko : `split` −64 %, mais `toFixed` et les gabarits ×2) ; `stdlib/ui` allégé
+      n'y est pas mesurable (pas d'écran).
       Les pistes qui ajoutent du code dans la boucle peuvent ralentir les cartes
       (`JS_CallInternal` 25 Ko, cache de 16 Ko du S3) : deux firmwares comparés à chaque
       fois. Pas su : la part du temps de `uibench` passée dans la boucle (un profil dans
@@ -206,6 +237,319 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
       `interpreter.c`, compilation guidée par profil, boucle en IRAM, opcodes rares sortis
       de la boucle.
 
+- [ ] **Pistes de vitesse vues le 10/12 au soir, non retenues pour l'instant** : mise
+      en ligne des petites fonctions au build, appel natif court (les deux pistes du
+      TODO réunies), objets créés avec leur forme finale, `forEach` / `map` en boucle
+      gardée, gabarits de chaînes (`` `a${b}` `` = `"a".concat(b)` aujourd'hui) en un
+      opcode ; et prendre le programme de la carte cliente comme banc de référence au
+      lieu de `uibench` (l'affichage n'est pas le cas le plus fréquent, utilisateur).
+      Le copy-and-patch a été essayé et ÉCARTÉ le même soir (decisions.md
+      « Copy-and-patch » : −34 % sur la carte pour 61 fois la taille du bytecode) ;
+      leçon de l'essai : sur les cartes à PSRAM, le dispatch n'est qu'un tiers du temps
+      d'une boucle, le reste est l'attente des données (objets, tableaux, formes en
+      PSRAM).
+- [ ] **EN RÉSERVE (utilisateur, 10/12 : « c'est gros donc pas maintenant ») : une
+      machine à registres au lieu de la pile.** Le bytecode à pile copie chaque
+      opérande sur la pile pour le reprendre aussitôt ; chaque copie d'un objet touche
+      son compteur de références (une écriture dans l'objet, en PSRAM). Des instructions
+      qui nomment leurs opérandes (`get_length t0, samples` ; `jump_if_ge i, t0, 55`)
+      font le tour de la boucle de l'essai copy-and-patch en ≈ 9 instructions au lieu
+      de 23, sans les 8 changements de compteurs sur `samples` et `stats`. Traduction
+      pile -> registres au build, sur le PC (pas de compilateur sur la carte). Très
+      gros : jeu d'instructions, interpréteur, débogueur ; taille de la boucle de
+      l'interpréteur à vérifier (cache de 16 Ko). Lua 5.0 et Dalvik ont fait ce choix.
+- [ ] **Idées du 10/12 au soir, en discussion (rien de codé)** :
+      1. le build applique lui-même les règles du manuel (good-practices.md « Code
+         that runs often », E / F / G : −23 à −28 % par image faites à la main dans
+         `stdlib/ui`) à tout programme, grâce au monde fermé (pas d'`eval`, de
+         `Function()` ni d'`import()` sur la carte : le build PROUVE que `Math.min` ou
+         l'itérateur des tableaux ne sont pas remplacés) : `Math.min/max` en
+         instruction (ÉCARTÉ, utilisateur, 11/12 : « oublie Math.min c'est naze »),
+         `for...of` d'un tableau sans objet itérateur, objet qui ne sort
+         pas de sa fonction remplacé par des variables locales, petites fonctions mises
+         en ligne ;
+      3. **objets intégrés hors de la RAM** (idée de l'utilisateur, 10/12 : « mon idée
+         de gel c'était pour les foutre hors RAM ») : `Math`, les prototypes, leurs
+         fonctions, leurs formes, construits à l'avance et gelés en flash, comme les
+         noms le sont déjà (changement P). Un programme vide prend 62 à 65 Ko de tas JS
+         sur aqua (région de 240 Ko). Gelés = jamais modifiés, donc ni montée ni
+         contrôle à la lecture ; le monde fermé permet au build de signaler une
+         écriture vers un objet intégré. Ce qui compose ces 62 Ko (objets intégrés,
+         vide des arènes de 4 Ko, autre) : pas mesuré (mesure proposée, « pas
+         maintenant », utilisateur, 10/12) ;
+      4. **« tu as déjà cherché x dans this et tu ne l'as pas trouvé »** (idée de
+         l'utilisateur, 10/12) : un appel de méthode cherche d'abord dans l'objet
+         (toujours un échec), puis remonte les prototypes, recherche complète à chaque
+         niveau. Retenir l'échec dans la FORME (partagée par toutes les instances d'une
+         classe ; un ajout de propriété donne en général une autre forme, mais QuickJS
+         modifie en place une forme tenue par un seul objet : `add_shape_property()`,
+         seul endroit où une forme change, effacerait sa mémoire), et avec lui où `x` a
+         été trouvé (prototype, numéro). Ce second point
+         peut devenir faux (méthode remplacée, ajoutée plus bas) : il faut le vérifier,
+         SAUF si les prototypes sont gelés (idée 3, et pour les classes du programme le
+         build peut prouver qu'on ne les modifie pas) : alors rien à vérifier, jamais.
+         Proche du cache de propriétés écarté le 12/11, mesuré SUR LE PC SEULEMENT.
+         Stockage (utilisateur, 10/12 : « une table globale plutôt que pour chaque
+         shape ») : une table globale de taille fixe (256 à 512 entrées de 16 octets :
+         numéro de forme, atome, objet qui porte la propriété, case), en RAM interne
+         même sur les cartes à PSRAM ; chaque forme reçoit un numéro unique à sa
+         création, renouvelé quand `add_shape_property()` la modifie en place : une
+         forme libérée ou modifiée ne retrouve jamais ses anciennes entrées ; l'objet
+         porteur reste vivant tant que la forme existe (la forme tient son prototype,
+         qui tient le sien). Une entrée n'est écrite que si tous les prototypes
+         traversés sont gelés (un bit dans l'objet, posé pour les objets intégrés et
+         pour les classes que le build prouve non modifiées). Autre stockage
+         (utilisateur, 10/12 : « juste 10 entrées par shape, qui tournent ») : une petite
+         table par forme, allouée à la première remontée, effacée par
+         `add_shape_property()`, libérée avec la forme (pas de numéro unique) ; piège du
+         tourniquet : une classe qui appelle en boucle plus de méthodes que d'entrées ne
+         trouve plus rien (11 noms en cycle sur 10 entrées : 0 %) ; variante sans ce
+         piège : 8 ou 16 cases indexées par le numéro de l'atome (une seule case à
+         regarder). Suite de la réflexion (10/12) : (a) branché seulement après l'échec
+         dans l'objet : rien ne change pour une propriété propre ; (b) au lieu de geler,
+         une « époque » des prototypes (comme la « validity cell » de V8) : un bit « sert
+         de prototype » dans l'objet, toute écriture, ajout, suppression ou changement
+         de prototype sur un tel objet incrémente un compteur global ; une entrée retient
+         l'époque et ne sert que si elle n'a pas changé ; les prototypes ne changent
+         qu'au démarrage : standard, rien à geler ni à prouver ; coût : un test de ce bit
+         dans les chemins d'écriture, `put_field` rapide compris ; (c) VÉRIFIÉ dans le
+         moteur : un tableau est « exotique » (`is_exotic`, `core/objects.c`), donc
+         `arr.push` / `indexOf` / `slice` passent AUJOURD'HUI par le chemin lent
+         général (`JS_GetPropertyInternal`) à chaque appel (le « XXX » de Bellard dans
+         GET_FIELD_INLINE) : la mémoire par forme vaut aussi pour eux, le nom n'étant
+         pas un index ; (d) chaînes et nombres (`s.indexOf`, `n.toFixed`) : pas de
+         forme, même chemin lent ; une petite table par classe de valeur simple (String,
+         Number), même époque. RAM sur une carte sans PSRAM (estimations, nombre de
+         formes non mesuré) : par forme, 16 cases de 8 octets (atome, pointeur vers la
+         propriété : valable tant que l'époque n'a pas bougé) + l'époque ≈ 136 o par
+         forme active (≈ 30 : une par classe utilisée, UNE seule pour tous les
+         tableaux, qui partagent `ctx->array_shape`) ≈ 4 Ko, plus un pointeur de 4 o
+         dans CHAQUE forme (quelques centaines : 1 à 2,5 Ko) ; table globale de 128 à
+         256 entrées de 12 o (forme, atome, propriété) = 1,5 à 3 Ko FIXES, rien par
+         forme (un bit « a des entrées » : une telle forme libérée vide la table, rare,
+         ce sont des formes de classes), une seule époque pour toute la table (changée :
+         table vidée). CHOISI (utilisateur, 10/12) : la table globale, gardée juste par
+         l'époque des prototypes (standard, pas de gel). Les accesseurs (`get` / `set`
+         d'un prototype) restent au chemin normal (utilisateur, 10/12). Taille de la
+         table : à décider sur mesure (hits simulés pour 64 à 512 entrées).
+         MESURÉ le 10/12 au soir sur aqua (firmware de comptage, copie jetable du
+         moteur ; programme de carte synthétique en 4 phases de 2000 tours : classes
+         = capteurs et contrôleur à méthodes, chaînes = trames découpées, tableaux =
+         tampon de mesures, mélange) : part des lectures `get_field` qui remontent aux
+         prototypes : classes 44 %, mélange 25 % ; qui prennent le chemin lent : chaînes
+         68 % (valeurs simples), tableaux 71 % (objet exotique), mélange 29 %. Mais en
+         TEMPS : remontées 6,1 % de la phase classes (0,4 % du mélange), chemin lent
+         2,7 à 3,5 % des autres phases. Table simulée : 92 à 100 % de réussite dès 64
+         entrées, 100 % à deux places dès 64. La table regagnerait donc au mieux une
+         partie de 3 à 6 % : PEU, sur ce programme. Gain sur la carte
+         inconnu : compter les niveaux de prototypes et les maillons parcourus par
+         accès (construction de mesure dans le jumeau) ;
+      5. **les propriétés dans le même bloc que l'objet** : aujourd'hui un objet = deux
+         allocations (`JSObject`, puis `p->prop` ailleurs, `JS_NewObjectFromShape`) ;
+         un seul bloc avec `p->prop` juste derrière l'en-tête, un tableau séparé
+         seulement quand l'objet grandit : une allocation, une libération, une
+         indirection et une ligne de cache de moins par objet ; pas de BC_VERSION.
+      2. les objets du démarrage (classes, prototypes, fonctions, tables, arbre d'une
+         page) calculés sur le PC et figés dans le paquet, lus en place en flash :
+         RAM, démarrage immédiat, plus d'écriture de compteur de références (objets
+         immortels, changement P). Idée de l'utilisateur : immuables par défaut,
+         « montés » en RAM à la première modification (rare). Difficulté : l'identité
+         (tout pointe vers l'adresse en flash). Pistes : table d'ombres (un contrôle à
+         chaque lecture), preuve au build (pas de contrôle, l'indécidable reste en
+         RAM), ou le MMU de l'ESP32 (copie d'une page flash en PSRAM et remappage à la
+         même adresse, comme `fork()` : lectures sans contrôle, un test d'adresse
+         seulement sur les chemins d'écriture ; impossible sans PSRAM : la RAM interne
+         n'est pas derrière le MMU). À régler aussi : le ramasse-miettes (objets figés
+         hors de ses listes ; une page montée peut pointer vers la RAM : à parcourir).
+- [x] **`String(nombre à virgule)` lent : A APPLIQUÉ le 11/12** (changement moteur AQ,
+      `engine/qjsx/dtoa.c`). Cause (profil natif de la Teensy, `String(21.5)`) : 41 %
+      dans la division 64 bits logicielle de libgcc (`__udivmoddi4`, `__aeabi_uldivmod`),
+      une par zéro de fin retiré (15 pour 21.5) plus celles de `mp_div1`. Fait : zéros de
+      fin retirés par multiplication (inverse de 5 modulo 2^64), `mp_div1` en 32 bits
+      quand le reste est nul. Texte identique (446 millions de conversions comparées à
+      l'original, tests de Bellard OK). `String(21.5)` : Teensy 28 -> 5,5 µs, Open
+      Nextion 26 -> 12,5 µs, PC 125 -> 56 ns ; `String(1/3)` : 29 -> 11 / 25 -> 22.
+- [ ] **`String(nombre)` : raccourci B, principe ACCEPTÉ le 11/12, pas écrit** (voir
+      `doc/decisions.md`, « Number to text ») : un seul essai à J décimales (le plus
+      grand J avec |d|×10^J < 2^40), vérifié par une division ; sinon le code de Bellard.
+      Gain attendu surtout sur l'ESP32-S3 (doubles en logiciel : 12,5 -> ~2-3 µs).
+      Question ouverte : un nombre qui échoue paierait ~2-3 µs de plus sur l'ESP32-S3.
+- [x] **Opcodes fusionnés `loop_lt_length` et `cmp_jf8` : APPLIQUÉS le 11/12** dans le
+      moteur du dépôt (changement moteur AP, passe `compiler/fuse.c` à la compilation,
+      BC_VERSION 0x48, test `tests/fused.test.js`, 150 tests Release et Debug, tests de
+      Bellard OK). Mesures (avant = bilan du matin) : Open Nextion `process` 3 080 ->
+      2 590 µs (−16 %), `search` 1 530 -> 1 060 (−31 %), `bubble` −2 %, `uibench`
+      inchangé ; aqua pareil (−16 %, −31 %, −2 %). PC : `process` 22,8 -> 18,2 µs,
+      `search` 12,0 -> 7,8. Teensy (même firmware, bancs compilés sans la passe puis avec, alternés deux
+      fois) : `process` 950 -> 790 µs (−17 %), `search` 470 -> 335 (−29 %), `bubble`
+      6 500 -> 6 300 (−3 %). `String(21.5)` 28 µs sur la Teensy, plus lent que sur
+      l'ESP32 (24) alors que le reste va 3× plus vite : à regarder. Restent en réserve
+      `get_loc_field` et `this.#x` (gains dans le bruit du placement).
+- [ ] **Nouveaux opcodes fusionnés : ESSAI FAIT le 11/12** (copie jetable `temp/ops`,
+      rien dans le code de qjsx) : deux opcodes réécrits AU CHARGEMENT, de la même
+      taille que la suite qu'ils remplacent (aucun décalage de sauts ni d'infos de
+      débogage) : `loop_lt_length` (`get_locI get_locA|get_argA get_length lt
+      if_false8` : le test d'une boucle à index) et `cmp_jf8` (comparaison puis
+      `if_false8`, la sorte de comparaison dans un octet). Contrôles de justesse OK
+      (chaînes, getters qui lèvent, NaN, -0, ==, tableau qui grandit). PC : boucle
+      −13 %, mais `cmp_jf8` +23 % (le `switch` sur la sorte brouille la prédiction
+      des sauts du PC). OPEN NEXTION (PSRAM 40 MHz ; témoin = même copie sans
+      fusion, bytecode copié en RAM dans les deux) :
+      | | sans | boucle | compar. | les deux |
+      | `process` (µs) | 3 120 | 2 680 (−14 %) | 2 970 (−5 %) | 2 570 (−18 %) |
+      | `search` (µs) | 1 520 | 1 080 (−29 %) | 1 470 (−3 %) | 1 070 (−30 %) |
+      | `bubble` (µs) | 20 200 | 20 300 | 19 500 | 19 500 (−3,5 %) |
+      | `uibench` `text` (ms) | 23,1 | 22,6 | 23,1 | 23,2 |
+      | `uibench` `scroll` (ms) | 74,2 | 71,5 | ≈ 72,3 | ≈ 73,9 |
+      Ajoutés ensuite (même essai) : `get_loc_field` / `get_arg_field` /
+      `get_loc8_field` (lecture d'une propriété d'une variable sans copie) et
+      `get_private3..6` (`this.#x` : `this`, le nom privé et `get_private_field` en
+      une instruction, sans copie ni appel à `JS_GetPrivateField`) ; contrôles OK
+      (getter qui réaffecte la variable, champ privé absent -> TypeError) :
+      | | sans | lecture | `this.#x` | 3 (boucle+compar.+lecture) | les 4 |
+      | `process` (µs) | 3 120 | 2 850 (−9 %) | 3 200 | 2 300 (−26 %) | 2 420 (−22 %) |
+      | `search` (µs) | 1 520 | 1 530 | 1 570 | 1 070 (−30 %) | 1 090 (−28 %) |
+      | `bubble` (µs) | 20 200 | 20 200 | 21 000 | 19 500 | 20 400 |
+      | `uibench` `text` (ms) | 23,1 | 23,6 | 22,1 (−4,3 %) | ≈ 23,0 | ≈ 22,9 |
+      | `uibench` `scroll` (ms) | 74,2 | 74,7 | ≈ 69 (−7 %) | 71,5 | ≈ 69,7 (−6 %) |
+      Fusions faites dans `stdlib/ui` + `uibench` (cas `scroll`) : 26 boucles, 475
+      comparaisons, 1 979 lectures, 702 `this.#x`. Les gains NE S'ADDITIONNENT PAS :
+      `this.#x` seul fait mieux sur `text` que les quatre ensemble, et les boucles
+      sans `#x` ralentissent un peu avec `this.#x` seul ; `JS_CallInternal` ne grossit
+      presque pas (29 330 -> 29 358 octets) : c'est le PLACEMENT des opcodes chauds
+      dans la fonction qui change (cache de 16 Ko), pas sa taille. Bruit ±2 %.
+      Gros gain sur les boucles à index (−18 à −30 %), rien de net sur `uibench`
+      (±2 % de bruit) : son temps n'est pas dans ces boucles.
+      PLACEMENT DU CODE (creusé le 11/12, à la demande de l'utilisateur ; même copie,
+      sans fusion) : profil natif de `uibench` `scroll` : `JS_CallInternal` 60 % du
+      temps de la tâche JS ; 80 % du temps de l'interpréteur dans 29 opcodes = 6 Ko
+      de code, mais éparpillés sur les 18 premiers Ko de la fonction (29 Ko) ; 90 %
+      du temps de la tâche dans 512 lignes de 32 octets = 16 Ko, la taille exacte du
+      cache (16 Ko, 8 voies, 64 ensembles), mais mal réparties : 26 ensembles sur 64
+      en reçoivent plus de 8 (jusqu'à 13), 56 lignes chaudes se chassent alors que la
+      place totale suffirait. Le marquage des opcodes rares « froids » (attribut
+      `cold` sur les étiquettes, `-freorder-blocks-and-partition`) ne range RIEN avec
+      GCC Xtensa : pas de partie froide séparée, opcodes toujours dans l'ordre du
+      source. BRUIT DE PLACEMENT mesuré, même logique, trois placements :
+      | | d'origine | + profileur inactif | + marquage |
+      | `process` (µs) | 3 120 | 3 205 | 3 415 |
+      | `search` (µs) | 1 520 | 1 575 | 1 750 |
+      | `bubble` (µs) | 20 200 | 21 000 | 23 070 |
+      | `uibench` `text` (ms) | 23,1 | 22,5 | 20,5 |
+      | `uibench` `scroll` (ms) | 74,2 | 69,5 | 65,3 |
+      Le seul placement fait varier de ±10 %, en sens opposés pour les boucles et
+      pour `uibench` : les écarts de moins de 10 % des essais de fusion ne sont pas
+      fiables (le gain de `this.#x` seul était surtout du placement ; ceux des boucles,
+      −18 à −30 %, restent au-dessus du bruit). Un bon placement existe : −12 % sur
+      `uibench` `scroll` sans rien changer d'autre. `bubble` : la boucle
+      intérieure (`j < list.length - 1 - i`) n'est pas reconnue. Suite discutée :
+      `get_loc_field` / `get_arg_field` (lecture d'une propriété d'une variable sans
+      copie ni addref / release : la variable tient l'objet ; chemin lent avec copie,
+      un getter pouvant réaffecter une variable capturée), en écriture si la valeur
+      est une variable ou une constante ; pour un appel de méthode, seul le dispatch
+      est gagné.
+      À REGARDER (utilisateur, 11/12 : « ce n'est pas normal que ça ralentisse ») :
+      pourquoi les opcodes fusionnés RALENTISSENT le PC (`cmp_jf8` +23 % ; les trois
+      fusions : `process` 21,6 -> 35,5 µs) alors qu'ils accélèrent la carte. Pistes :
+      le `switch` sur la sorte de comparaison (prédiction des sauts), les variables
+      partagées entre cas (`holder`, `atom` et l'étiquette commune `get_var_field`)
+      qui peuvent changer l'allocation des registres de tout `JS_CallInternal`
+      (`sp`, `pc` renvoyés en mémoire) ; à lire dans le code assembleur généré.
+      LU le 11/12 (copie `temp/ops`) : le code de l'interpréteur est IDENTIQUE octet
+      pour octet dans toutes les variantes (le réglage ne change que la réécriture du
+      bytecode) ; seul `cmp_jf8` ralentit (lecture, boucle, `this.#x` : dans le bruit
+      du PC, ±10 %). Deux causes dans son code : (1) le `switch` sur la sorte devient
+      un saut indirect par table, commun à toutes les comparaisons, mal prédit quand
+      un `>` et un `<` alternent ; (2) GCC remplace « sauter si faux » par une
+      sélection sans branche (`cmove`) : l'adresse de l'opcode suivant dépend du
+      résultat de la comparaison, le PC ne peut plus prédire et continuer. Sans
+      `switch` (masque de 3 bits par sorte) : encore +30 % ; avec en plus une vraie
+      branche (un `BREAK` par issue) : plus de `cmove`, `cmp_jf8` aussi rapide ou
+      plus rapide que la paire d'origine (`process` 21,2 à 24,1 µs contre 22,4 à
+      23,9 ; `search` 11,0 à 11,2 contre 11,8 à 12,7). Le Xtensa de la carte ne
+      prédit presque rien : ces deux défauts ne lui coûtaient pas. Même forme à
+      vérifier dans `loop_lt_length` (« if (!res) pc += rel »). Si ces opcodes
+      entrent un jour dans le moteur, garder les deux commentaires écrits dans la
+      copie (le masque à la place du `switch`, le `BREAK` dans chaque branche) :
+      sans eux, un relecteur « simplifierait » le code et le ralentissement
+      reviendrait.
+- [ ] **Compteurs de références suspendus, nettoyés à un moment précis** (idée de
+      l'utilisateur, 11/12, en discussion) : c'est le « comptage de références
+      différé » (Deutsch et Bobrow, 1976) et l'« autorelease pool » d'Apple, vidé à
+      la fin de chaque tour de la boucle d'événements. Les références de la pile et
+      des variables locales ne sont plus comptées, seules celles du tas ; un objet
+      dont le compte tombe à zéro va dans une liste de suspects au lieu d'être libéré ;
+      la liste est vidée à la fin de chaque message de la boucle d'événements, quand
+      aucun cadre JS n'est sur la pile (rien à parcourir ; une fonction async
+      suspendue compte ses valeurs en se suspendant). Gain : les `JS_DupValue` /
+      `JS_FreeValue` de la pile (11 à 19 % du profil du PC sur `uibench`, et ce sont
+      des écritures dans les objets, en PSRAM sur la carte). Difficultés : TOUT le C
+      de QuickJS suit la règle « qui possède la référence » (une fonction qui consomme
+      sa valeur la libère) : chaque passage d'une valeur de la pile au tas doit la
+      compter, chaque libération d'une valeur de la pile doit disparaître ;
+      interpréteur, chemins lents, exceptions, fermetures, générateurs / async,
+      débogueur, jsbind ; une seule erreur = objet libéré encore utilisé (plantage).
+      Et la RAM : les objets morts attendent la fin du message (une longue boucle qui
+      crée des objets temporaires les garde tous) : il faudrait aussi vider à
+      d'autres moments, en parcourant les cadres de la pile (possible : ils sont
+      chaînés). Très gros, risqué. Les opcodes qui lisent une variable sans la
+      copier en prennent une partie, localement et sans risque.
+- [ ] **Fonctions intégrées anormalement lentes sur la carte** (trouvé le 10/12 au
+      soir, aqua, sans PSRAM) : temps d'une opération, carte / PC : la plupart 120 à
+      160 fois plus lentes sur la carte (comme la boucle de l'interpréteur, 140×),
+      mais `split(';')` d'une trame de 20 caractères 70 µs (427×), `slice(-4)` d'un
+      tableau de 32 117,5 µs (421× : 28 000 cycles pour 4 valeurs), `push` + `shift`
+      sur 32 20,5 µs (289×), `toFixed(1)` 14,5 µs (242×), `indexOf` sur 32 26,5 µs
+      (215×), `includes` 30 µs, `String(21.5)` 24,5 µs, objet `{}` + une propriété
+      7,5 µs. Mêmes ordres sur l'Open Nextion (PSRAM) : `slice(-4)` 136 µs, `split`
+      58 µs. PROFIL NATIF d'aqua (10/12 au soir, copie jetable, 5 000 échantillons
+      par opération ; la boucle du banc compte dans `JS_CallInternal`) :
+      - `slice` : chemin général du standard. `JS_ArraySpeciesCreate`
+        (`builtins/array.c`) cherche `constructor`, lit `Symbol.species` (un
+        accesseur : appel C), appelle `new Array(n)` par le constructeur, puis chaque
+        élément passe par `JS_CreateDataPropertyUint32` -> `JS_DefineProperty` (2,6 Ko)
+        avec un `realloc` par ajout, puis `JS_SetProperty(length)` ; 80 % des
+        échantillons répartis sur ≈ 40 Ko de code (cache de 16 Ko). Le moteur a
+        pourtant `js_allocate_fast_array()`. Même `JS_ArraySpeciesCreate` pour `map`,
+        `filter`, `splice`, `concat`, `flat`... ;
+      - `split` : `js_string_split` + `JS_DefineProperty` par morceau + recherche de
+        `Symbol.split` sur le séparateur (valeur simple : `JS_GetPrototypePrimitive`) ;
+      - `indexOf` / `includes` : chaque élément passe par `js_strict_eq2` (la
+        comparaison générale, 615 o, avec copie et libération des deux valeurs) :
+        ≈ 200 cycles par élément ; `__divdi3` (division 64 bits en logiciel) 6,7 %,
+        origine non trouvée (peut-être `Date.now()` de la boucle du banc) ;
+      - `toFixed` : `js_dtoa` exact (`output_digits`, `mul_pow`, `mpb_shr_round`) ;
+        recherche de la méthode sur une valeur simple 9 % ;
+      - `push` + `shift` : surtout hors fonctions connues (fonctions de la ROM :
+        `memmove`), `JS_GetPropertyInternal` 3,6 %.
+      PISTE LOGIQUE (à discuter) : des chemins directs quand rien n'a été remplacé,
+      gardés par l'époque des prototypes (idée 4, comme les « protectors » de V8) :
+      `slice` / `map` / `filter`... d'un tableau ordinaire (forme `ctx->array_shape`,
+      `Array.prototype` et `Array[Symbol.species]` intacts) -> tableau rapide alloué
+      d'un coup et rempli directement ; `split` par une chaîne -> pas de recherche de
+      `Symbol.split`, tableau fait d'un coup ; `indexOf` / `includes` d'une valeur
+      entière, booléenne, nulle -> comparaison directe des valeurs. Gain estimé par
+      opération 5 à 10× (à mesurer) ; sur un programme : selon l'usage.
+      ACCORDÉ (utilisateur, 11/12, decisions.md « Direct paths of the built-in
+      functions ») : pas d'époque pour ces chemins, mais le GEL de
+      `Array.prototype.constructor`, `Array[Symbol.species]` et des `Symbol.split` /
+      `replace` / `match` / `search` de `String.prototype` (TypeError si on les
+      remplace) ; la vérification devient une comparaison de forme (tableau
+      ordinaire = forme `ctx->array_shape`). Les sous-classes de `Array` restent
+      permises (leur forme les envoie au chemin général). `indexOf` / `includes` /
+      `lastIndexOf` d'un entier, booléen, `null`, `undefined` : comparaison directe,
+      sans condition (un objet aussi : même référence). Reste à faire : le plan
+      précis (liste des fonctions, tests).
+      Usage dans NOTRE stdlib (compté le 11/12, 18 fichiers, ≈ 8 000 lignes) :
+      `slice` / `map` / `filter` / `concat` / `flat` de TABLEAUX : aucun (les 14
+      `slice` de `path.js` sont des `slice` de chaînes, sans `Symbol.species`) ;
+      `split` 4, `indexOf` / `includes` / `lastIndexOf` 11, `sort` 2 : tous au
+      démarrage ou rares (polices, rotation, ordre des LED, classes CSS, chemins,
+      règles du thème). Fréquents : `push` (33 ; mise en page : 3 par enfant et par
+      mise en page), `shift` (boîte aux lettres de `stdlib/tasks` à chaque message,
+      échantillons de `stdlib/scroll`), `splice` (zones à redessiner, `ui/screen.js`).
+      Les chemins directs servent donc surtout au code des UTILISATEURS (style JS
+      courant : `map`, `filter`, `slice`, `split` partout), pas à notre stdlib.
 - [ ] **Veille des corrections de QuickJS et de ses forks** (utilisateur, 07/12) : de
       temps en temps (tous les quelques mois, avant une release), selon
       `doc/upstream-watch.md` ; le journal des revues est à la fin de ce fichier.
@@ -235,9 +579,11 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
       PSRAM) après un profil natif sur l'ESP32. Touche la décision du 16/11 (pas
       d'IRAM ni de réglage du cache pour l'instant).
       DÉCIDÉ (utilisateur, 10/12, decisions.md « Speed of the client board ») :
-      - [ ] cache d'instructions de 32 Ko sur les cartes ESP32 AVEC PSRAM
-        (`CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB` dans leur `sdkconfig.board` : Open
-        Nextion, YD, DevKitC ; vérifier ce qu'offrent l'ESP32 de la WT32-SC01 et les P4) ;
+      - [x] cache d'instructions de 32 Ko sur les cartes ESP32 AVEC PSRAM : FAIT le
+        11/12 (`CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB` dans les `sdkconfig.board` de
+        l'Open Nextion, de la YD et de la DevKitC) ; reste à voir ce qu'offrent
+        l'ESP32 de la WT32-SC01 et les P4 ; les dossiers de build existants gardent
+        leur `sdkconfig` : le supprimer pour reprendre le réglage ;
       - [ ] sans PSRAM (aqua, carte cliente) : 16 Ko gardés, le code chaud regroupé
         pour y tenir (piste E, profil natif de l'ESP32 en cours).
       PROFIL NATIF DE L'ESP32 fait le 10/12 (`native_profiler_esp32.cpp`, firmware
@@ -271,13 +617,10 @@ Ici : seulement ce qui reste à faire, à essayer ou à décider.
         réglage des délais fait, test de la PSRAM OK en 407 ms au lieu de 731) :
         `uibench` `text` 21,4 -> 19,8 ms / image, `scroll` 66,9 -> 63,1 (partie JS
         −10 %), aucune RAM prise. Témoin : le même firmware à 40 MHz, mesuré juste
-        avant ; stabilité vue sur quelques minutes seulement. ACCORDÉ (utilisateur,
-        10/12) : le mettre dans le `sdkconfig.board` de l'Open Nextion, de la YD et de
-        la DevKitC APRÈS un essai d'une nuit. Pour cet essai, proposé et en attente
-        (l'utilisateur dira quand) : un programme d'endurance `tools/bench/psram-soak`
-        (motifs écrits puis relus en PSRAM, page `stdlib/ui` en même temps, compteur de
-        démarrages, passes et erreurs dans `/data`, lus par `qjsx device read`), plus
-        un journal `qjsx monitor` de la nuit si le PC reste allumé. L'entrée / sortie d'un appel JS (11,5 % + 3,2 % de la boucle) est
+        avant ; stabilité vue sur quelques minutes seulement. VALIDÉ (utilisateur,
+        11/12, sans l'essai d'une nuit) et FAIT le 11/12 : `CONFIG_SPIRAM_SPEED_80M`
+        dans le `sdkconfig.board` de l'Open Nextion, de la YD et de la DevKitC
+        (le programme d'endurance `tools/bench/psram-soak` n'est plus utile). L'entrée / sortie d'un appel JS (11,5 % + 3,2 % de la boucle) est
         surtout de l'attente du cache de données (fonction appelée en PSRAM, bytecode
         en flash), pas du calcul : rien d'intéressant à réécrire dans le moteur ;
       - piste moteur : un chemin rapide pour `get_private_field` (champs `#`) :

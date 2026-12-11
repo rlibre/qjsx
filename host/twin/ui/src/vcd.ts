@@ -9,7 +9,7 @@
 // the format of logic analyzers, read by PulseView and GTKWave. One variable
 // per pin: a wire of 1 bit for a logic pin ('x' while it was busy: it
 // changed faster than the twin reported), a real for an analog one (volts).
-// Times in ns from the start of the recording (user, 2026-11-13: the edges
+// Times in ns from the start of the recording (the edges
 // of a fast PWM fall between two µs).
 //
 // A PWM segment is written as its edges, computed from its frequency and

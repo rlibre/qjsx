@@ -13,7 +13,7 @@
 //   server.start();
 //   // device output: server.output(stream, text)
 //
-// What js-debug does (read in its sources, see doc/architecture.md 3.9):
+// What js-debug does (read in its sources):
 // GET /json/version and /json/list, then a WebSocket; an error answer to a
 // command is almost never fatal (the commands we do not serve get "not
 // found"); scripts are file:/// URLs without hash; breakpoints come as
@@ -1508,7 +1508,7 @@ export function remoteObject(value) {
 
 /**
  * The text shown for a string: a long one cut by the device as its start, an
- * ellipsis and its length, e.g. "abc… (5000 characters)".
+ * ellipsis and its length, e.g. "abc", ellipsis, " (5000 characters)".
  */
 function stringText(value) {
     // whole: as it is

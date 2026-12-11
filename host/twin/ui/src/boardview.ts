@@ -68,7 +68,7 @@ function partTitle(part: PartInfo) {
     // the last name of the model's path ("./sensors/thermo" -> "thermo")
     const names = part.model.split("/").filter(name => name !== "" && name !== ".");
     const model = names.pop() ?? part.model;
-    return `${part.label} · ${model}`;
+    return `${part.label} - ${model}`;
 }
 
 /**
@@ -300,7 +300,7 @@ export class BoardView extends VBox {
             sections.push(section);
         }
 
-        // the other parts: a section each, but the touch panels (user: part
+        // the other parts: a section each, but the touch panels (part
         // of their screen, touched on it; their views, not shown, link them
         // to it)
         const others = parts.filter(item => item.model !== BUTTON_MODEL && !TOUCH_MODELS.includes(item.model));

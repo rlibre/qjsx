@@ -7,7 +7,7 @@
 
 /* Our own "OS abstraction" (OSA) for NXP's USB device stack. NXP's OSA is in
  * its mcux-component repository, whose license is NXP proprietary: not used
- * (CLAUDE.md). The stack runs in bare-metal mode (USB_DEVICE_CONFIG_USE_TASK
+ * in qjsx. The stack runs in bare-metal mode (USB_DEVICE_CONFIG_USE_TASK
  * 0, everything in the USB interrupt), where it only needs:
  *   - critical sections (OSA_SR_ALLOC, OSA_ENTER_CRITICAL, OSA_EXIT_CRITICAL):
  *     all interrupts masked, the previous mask restored, usable from a task

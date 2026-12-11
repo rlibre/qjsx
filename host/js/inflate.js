@@ -7,7 +7,7 @@
 // Inflate: decompresses zlib data (RFC 1950: a header, deflate blocks of RFC
 // 1951, an Adler-32 check). Written for the PNG images (qjsx:image), whose
 // pixels are a zlib stream; deflate (compressing) is not here. Ours, no
-// dependency (user).
+// dependency.
 //
 //   const bytes = inflate(zlibData, expectedSize);
 

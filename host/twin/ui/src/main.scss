@@ -6,9 +6,9 @@
  */
 
 // Styles of the twin's page; colors from the variables of the x4 theme. One
-// font size everywhere, the theme's (user): bold marks a title, not a size.
+// font size everywhere, the theme's: bold marks a title, not a size.
 
-// the size of the text of the whole page (user: 12px; x4's default is 14px)
+// the size of the text of the whole page (12px; x4's default is 14px)
 :root {
 	--font-size: 12px;
 }
@@ -107,7 +107,7 @@ html:not(.x4theme-dark) {
 		gap: 8px;
 
 		// a strip (several LEDs): small flat squares, close together, in the
-		// plain color of the LED (no bezel, highlight nor glow: user)
+		// plain color of the LED (no bezel, highlight nor glow)
 		&.strip {
 			grid-template-columns: repeat(auto-fill, 14px);
 			gap: 4px;
@@ -361,7 +361,7 @@ html:not(.x4theme-dark) {
 	}
 
 	// the settings button of a section (a UART, an I2C bus): its icon alone,
-	// no border nor background (user); for a UART, the icon in the accent
+	// no border nor background; for a UART, the icon in the accent
 	// color when a link is on, red when one failed
 	.menu-button {
 		--ol-button-border: transparent;
@@ -590,7 +590,7 @@ html:not(.x4theme-dark) {
 	--scope-text: #a0a0a0;
 	--scope-grid: #2a2a2a;
 
-	// two lines (user): its functions, then the pins
+	// two lines: its functions, then the pins
 	.bar {
 		flex-shrink: 0;
 		gap: 4px;
@@ -608,7 +608,7 @@ html:not(.x4theme-dark) {
 			}
 		}
 
-		// every control of the bar the same height (user): buttons, the
+		// every control of the bar the same height: buttons, the
 		// Record toggle, the lists, the buttons of the pins
 		--scope-control-height: 24px;
 

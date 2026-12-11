@@ -58,8 +58,8 @@ const twin_en = {
         scope_record_full: "the recording is full (1,000,000 changes): stopped",
         scope_save:     "Save the recording (VCD)",   // context menu of the traces: the pins shown, for PulseView, GTKWave
         scope_save_cut: "1,000,000 changes at most: the file stops at",   // then a time: "... at 12 ms"
-        scope_rmt_bytes: "bytes",               // a band of an RMT send: "RMT · 3 bytes"
-        scope_rmt_pulses: "pulses",             // "RMT · 40 pulses"
+        scope_rmt_bytes: "bytes",               // a band of an RMT send: "RMT - 3 bytes"
+        scope_rmt_pulses: "pulses",             // "RMT - 40 pulses"
         scope_empty:    "Add a pin to see its level over time",
         scope_traces_tooltip: "Wheel: scroll the pins<br>Shift + wheel: move in time (frozen view)<br>Ctrl + wheel: zoom<br>Right click: save, clear",
         scope_modes:    ["Roll", "Normal", "Single"],   // the list of the modes (ScopeView: roll, normal, single)

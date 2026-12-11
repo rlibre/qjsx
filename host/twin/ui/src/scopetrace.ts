@@ -10,7 +10,7 @@
 // reported, and the times a PWM output drove it. Times in µs since the twin
 // started.
 //
-// The states are kept compact (user: a recording may hold a million of
+// The states are kept compact (a recording may hold a million of
 // them): one typed array per field (11 bytes a state: time, level,
 // millivolts) instead of an object each (about 50 bytes).
 //

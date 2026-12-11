@@ -542,6 +542,8 @@ JSModuleConst *js_get_module_const(JSFunctionDef *fd, JSAtom name);
 int js_emit_module_const(JSContext *ctx, JSFunctionDef *fd, DynBuf *bc, JSModuleConst *mc);
 void js_free_module_consts(JSContext *ctx, JSFunctionDef *fd);
 int remove_unused_constants(JSContext *ctx, JSFunctionDef *fd);
+/* qjsx: compiler/fuse.c (engine change AP) */
+int fuse_opcodes(JSContext *ctx, JSFunctionDef *fd);
 void emit_op(JSParseState *s, uint8_t val);
 void emit_atom(JSParseState *s, JSAtom name);
 int update_label(JSFunctionDef *s, int label, int delta);

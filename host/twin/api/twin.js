@@ -5,8 +5,8 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-// qjsx:twin, the public API of the models of the parts of a digital twin
-// (doc/architecture.md 6.6). A model plays a component wired on the board
+// qjsx:twin, the public API of the models of the parts of a digital twin.
+// A model plays a component wired on the board
 // (a button, an LED, a BME280...): it runs in the twin's JS runtime, never in
 // the program's, and sees the board through 'board':
 //
@@ -142,7 +142,7 @@ class Pin {
      */
     constructor(number) {
         this.number = number;           // its number on the board
-        this._listeners = [];           // functions of onChange(), called by Board._dispatch
+        this._listeners = [];           // functions of onChange(), called at each level change
     }
 
     /**
@@ -397,7 +397,7 @@ class BuiltinScreen {
     constructor(width, height) {
         this.width = width;             // pixels, as the panel scans it
         this.height = height;
-        this._listeners = [];           // functions of onFlush(), called by Board._dispatch
+        this._listeners = [];           // functions of onFlush(), called at each area shown
     }
 
     /**

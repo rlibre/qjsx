@@ -364,7 +364,7 @@ export class ScreenView extends VBox {
     }
 
     /**
-     * The line under the screen: "320 × 480 · backlight 100 % · USB
+     * The line under the screen: "320 x 480 - backlight 100 % - USB
      * connector at the right".
      */
     private _captionText() {
@@ -390,6 +390,6 @@ export class ScreenView extends VBox {
             parts.push(tx.twin.screen_touch);
         }
 
-        return parts.join(" · ");
+        return parts.join(" - ");
     }
 }

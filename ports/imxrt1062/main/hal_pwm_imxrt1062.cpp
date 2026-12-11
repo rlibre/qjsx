@@ -5,7 +5,7 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-// PWM outputs on the i.MX RT1062 (hal_pwm.h), design agreed 2026-11-16. A pin
+// PWM outputs on the i.MX RT1062 (hal_pwm.h). A pin
 // is driven by a FlexPWM submodule (output A, B or X) or by a QuadTimer
 // channel (boards/<board>/board_pwm.h); the registers are written directly,
 // as PJRC's core does (teensy4/pwm.c).

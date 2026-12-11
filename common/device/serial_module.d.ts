@@ -40,7 +40,7 @@
  * @compatibility
  * | PC | ESP32 | RP2350 | i.MX RT1062 | Twin |
  * |---|---|---|---|---|
- * | ✓ ports of the system | ✓ UARTs, not the agent's link | — | — | ✓ UARTs of the board |
+ * | ✓ ports of the system | ✓ UARTs, not the agent's link | - | - | ✓ UARTs of the board |
  *
  * @module device/serial
  */

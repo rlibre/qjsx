@@ -43,7 +43,11 @@ firmware is built and flashed, the toolchains installed for it.
   `CMakeLists.txt` picks the board (`-D QJSX_BOARD=<folder of boards/>`, default
   `yd-esp32-s3-n16r8`), stacks `sdkconfig.defaults` (common: console UART0 921600 "custom"
   mode, no secondary console, 240 MHz) + `boards/<board>/sdkconfig.board` (chip, flash size,
-  table from `partitions/`, PSRAM mode), sdkconfig per build folder `build-<board>/`.
+  table from `partitions/`, PSRAM mode; the ESP32-S3 boards with PSRAM also a 32 KB
+  instruction cache instead of 16 and their PSRAM at 80 MHz instead of 40, since
+  2026-12-11), sdkconfig per build folder
+  `build-<board>/` (an existing one keeps its values: delete it to take a new setting of
+  `sdkconfig.board`).
   `partitions/4MB.csv` (no OTA), `8MB.csv` and `16MB.csv` (OTA slots reserved; OTA itself
   debatable). `boards/<board>/board_config.h`: data only (BOARD_NAME). `main/` shared by every
   ESP32 board: `main.cpp` (JS task 48 KB on core 1 → agent::runDevice), `board_esp32.cpp` (JS

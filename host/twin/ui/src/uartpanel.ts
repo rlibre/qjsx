@@ -54,22 +54,22 @@ function pinsOf(state: UartState) {
 }
 
 /**
- * The title line of the section of a UART: "closed", or "9600 8E1 · tx 17
- * rx 18", then its TCP link when it listens: "· tcp 8094, client connected",
- * the PC port it is wired to when connected: "· COM5", and what failed:
- * "· COM5: no such port".
+ * The title line of the section of a UART: "closed", or "9600 8E1 - tx 17
+ * rx 18", then its TCP link when it listens: "- tcp 8094, client connected",
+ * the PC port it is wired to when connected: "- COM5", and what failed:
+ * "- COM5: no such port".
  */
 export function uartSummary(state: UartState) {
     // the format and the pins when open
     const flowControl = state.flowControl ? " rts/cts" : "";
-    const opened = `${formatOf(state)}${flowControl} · ${pinsOf(state)}`;
+    const opened = `${formatOf(state)}${flowControl} - ${pinsOf(state)}`;
 
     // the TCP link, the PC port, each with what failed
     const client = state.tcp.client ? tx.twin.tcp_client : tx.twin.tcp_waiting;
-    const tcp = state.tcp.listening ? ` · tcp ${state.tcp.port}, ${client}` : "";
-    const tcpError = state.tcp.error !== "" ? ` · tcp: ${state.tcp.error}` : "";
-    const serial = state.serial.connected ? ` · ${state.serial.port}` : "";
-    const serialError = state.serial.error !== "" ? ` · ${state.serial.port}: ${state.serial.error}` : "";
+    const tcp = state.tcp.listening ? ` - tcp ${state.tcp.port}, ${client}` : "";
+    const tcpError = state.tcp.error !== "" ? ` - tcp: ${state.tcp.error}` : "";
+    const serial = state.serial.connected ? ` - ${state.serial.port}` : "";
+    const serialError = state.serial.error !== "" ? ` - ${state.serial.port}: ${state.serial.error}` : "";
 
     // open or closed, then the links
     const head = state.open ? opened : tx.twin.uart_closed;
@@ -219,7 +219,7 @@ export class UartPanel extends VBox {
     /**
      * The menu of the section, built at each opening (the controls of the
      * links kept up to date while open): a sub menu per link, its title
-     * saying what is on ("TCP · 8094", "PC port · COM5"), then the log in
+     * saying what is on ("TCP - 8094", "PC port - COM5"), then the log in
      * hexadecimal (checked when it is) and clearing it.
      */
     private _linksMenu(): MenuElement[] {
@@ -230,8 +230,8 @@ export class UartPanel extends VBox {
         this._showLinks();
 
         // what is on, for the titles
-        const tcpOn = this._state?.tcp.listening ? ` · ${this._state.tcp.port}` : "";
-        const serialOn = this._state?.serial.connected ? ` · ${this._state.serial.port}` : "";
+        const tcpOn = this._state?.tcp.listening ? ` - ${this._state.tcp.port}` : "";
+        const serialOn = this._state?.serial.connected ? ` - ${this._state.serial.port}` : "";
 
         // a sub menu each, then the log
         return [
@@ -288,8 +288,8 @@ export class UartPanel extends VBox {
     }
 
     /**
-     * The line of a record: "→ text" for what the program wrote, "← page
-     * text", "← tcp text" or "← serial text" for what it received.
+     * The line of a record: right arrow + text for what the program wrote,
+     * left arrow + origin (page, tcp, serial) + text for what it received.
      */
     private _line(record: UartRecord) {
         const fromProgram = record.source === "program";

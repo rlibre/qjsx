@@ -484,7 +484,7 @@ FlashStorage storage;   // the package storage of the board
 
 const char DATA_FOLDER[] = "/data";        // where the partition is mounted: process.cwd()
 const char DATA_PARTITION[] = "data";      // its label in partitions/*.csv
-bool dataMounted = false;                  // set once by mountData() (app_main, before the JS task)
+bool dataMounted = false;                  // set once at start, before the JS task
 
 // ### Link to the host ########################################################
 // The console of the board (sdkconfig): UART0, or the USB Serial/JTAG of the
@@ -673,7 +673,7 @@ const char *platformName() {
 
 /**
  * The programs reach only /data: the VFS of ESP-IDF also holds the UART of
- * the agent's link (/dev/uart/0) and the console (user, 2026-11-13).
+ * the agent's link (/dev/uart/0) and the console.
  */
 bool confineFiles() {
     return true;

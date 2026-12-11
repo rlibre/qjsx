@@ -11,7 +11,7 @@
 // on its chip select (twin::spiListener, twin::spiTransaction: the model of
 // a part answers it). With no component there, nothing drives MISO: every
 // byte read is 0xFF, as with its pull-up. A transaction lasts its time on
-// the wire (user, 2026-11-17): its bytes at the clock of its device, plus its
+// the wire: its bytes at the clock of its device, plus its
 // delay segments; the thread that runs it waits, once it is done, for what
 // is left of that time (the time spent making the bytes and answering
 // counts, as the ESP32 makes a band while the previous one goes out): a

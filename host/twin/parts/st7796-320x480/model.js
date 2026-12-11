@@ -46,7 +46,7 @@
 //
 // Speed: the pixels of a memory write are taken a row of the window at a
 // time (a straight line on the glass: one loop, no call per pixel), written
-// without comparing them (user, 2026-11-18: only the areas written are sent,
+// without comparing them (only the areas written are sent,
 // as the display of the Tab5); each line written is added to the areas to
 // send (DirtyRects of qjsx:twin: close areas merged, distant ones kept
 // apart). The memory holds the pixels in the byte order of the wire (high

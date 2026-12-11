@@ -10,7 +10,7 @@
 // its ROM. An external file of the tool (flashers/, next to the executable),
 // with no import: it only uses the port it is given.
 //
-// WHY OUR OWN FLASHER (user, 2026-11-19): so that whoever gets a release of
+// WHY OUR OWN FLASHER: so that whoever gets a release of
 // qjsx has NO TOOL TO INSTALL to put its firmware on a board: no Python, no
 // esptool, no ESP-IDF. The archive holds the executable, the firmwares and
 // this file; "qjsx flash --board <name> --port <port>" does the rest. And an
@@ -76,10 +76,10 @@
 //     ESP32-P4 board (2026-12-10; on the C6, esptool's "BASE MAC": it also
 //     prints an 8-byte form with ff:fe in the middle, for IEEE 802.15.4).
 //
-// WHAT THE DOCUMENTATION DOES NOT SAY, settled by trials on boards (see
-// doc/architecture.md, "Flashing from the tool"; tried 2026-11-19 on an
-// ESP32-P4 through its USB Serial/JTAG and on an original ESP32 behind a
-// CP210x bridge; not yet on an ESP32-S3):
+// WHAT THE DOCUMENTATION DOES NOT SAY, settled by trials on boards
+// (tried 2026-11-19 on an ESP32-P4 through its USB Serial/JTAG and on an
+// original ESP32 behind a CP210x bridge; not yet on an ESP32-S3; the
+// values written here are the ones that worked there):
 //   - the reset sequence of the USB Serial/JTAG of a chip (USB_JTAG_RESET);
 //   - the size of a block the loader of the ROM takes (BLOCK_SIZE);
 //   - the values of SPI_SET_PARAMS besides the size of the flash;

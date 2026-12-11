@@ -9,7 +9,7 @@
  * QuickJS - compiler/tdz.c
  *
  * qjsx: removes the temporal dead zone checks the compiler can prove
- * useless. Not part of upstream QuickJS: see doc/engine-changes.md (N).
+ * useless. Not part of upstream QuickJS (engine change N).
  *
  * resolve_variables() turns every read of a local let / const / class into
  * OP_get_loc_check and every write into OP_put_loc_check: they throw a
@@ -53,8 +53,8 @@
  *      interpreter starts every local at undefined; in a loop's block the
  *      value of the previous turn stays until the first write of the turn.
  *      Only the debugger sees the difference: such a variable shows
- *      undefined, or its previous value, before its declaration (accepted
- *      by the user, 2026-12-10).
+ *      undefined, or its previous value, before its declaration (the
+ *      program never reads it there: that is what was proven).
  *
  * Left as they are: closure variables (another function may read them
  * before the initialization: OP_get_var_ref_check), 'this' of a derived
@@ -277,8 +277,8 @@ static int tdz_remove_useless_marks(JSContext *ctx, JSFunctionDef *fd)
     return 0;
 }
 
-/* qjsx: called by js_create_function() between resolve_variables() and
-   resolve_labels(). Returns -1 only when out of memory. */
+/* qjsx: runs after resolve_variables() and before resolve_labels(), on
+   the bytecode between the two. Returns -1 only when out of memory. */
 int remove_useless_tdz_checks(JSContext *ctx, JSFunctionDef *fd)
 {
     TdzState t;

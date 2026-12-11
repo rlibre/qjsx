@@ -33,7 +33,7 @@
 //   and computes a coverage only in its corners; a text is skipped by the
 //   bands its line does not reach.
 //
-// - Fixed point, no float per pixel (user, 2026-11-17): coverages are 0 to
+// - Fixed point, no float per pixel: coverages are 0 to
 //   COVERED (256), distances 24.8 (256 = a pixel), directions 2.14. Reasons:
 //   some chips have no floating point unit (ESP32-C3 / C6: every float
 //   operation is a call), and on the ESP32 itself square roots, divisions

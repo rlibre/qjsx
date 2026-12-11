@@ -10,8 +10,8 @@
  *
  * qjsx: computes at compile time the expressions made of literal numbers,
  * strings and booleans only ("constant folding"). Not part of upstream
- * QuickJS, which only folds the minus sign of a number: see
- * doc/engine-changes.md (R, and AC for booleans, '!' and comparisons).
+ * QuickJS, which only folds the minus sign of a number (engine change
+ * R, and AC for booleans, '!' and comparisons).
  *
  *     5 * 1000           push_i32 5; push_i32 1000; mul    ->  push_i32 5000
  *     "ab" + "cd"        push_atom_value x 2; add           ->  push_atom_value "abcd"
@@ -638,7 +638,7 @@ int fold_constants(JSContext *ctx, JSFunctionDef *fd)
  * the initialization of a removed constant.
  *
  * Reading such a constant before its declaration ran gives its value, where
- * QuickJS throws a ReferenceError: agreed (doc/engine-changes.md, R).
+ * QuickJS throws a ReferenceError (a change of behavior of engine change R).
  */
 
 /* A candidate of js_find_module_constants(). */

@@ -5,7 +5,7 @@
 #    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
 
 # Partition table of the 4 MB ESP32 boards, without OTA: two 1.75 MB app slots
-# would leave too little room for the packages (option B of 2026-11-11).
+# would leave too little room for the packages.
 #   factory   the firmware (it takes about 0.7 MB)
 #   packages  the installed .qjspkg: two slots of 512 KB (board_esp32.cpp)
 #   data      the program's files (fs), later

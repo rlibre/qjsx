@@ -18,7 +18,7 @@
  * @compatibility
  * | PC | ESP32 | RP2350 | i.MX RT1062 | Twin |
  * |---|---|---|---|---|
- * | ✓ ¹ | — | — | — | — |
+ * | ✓ ¹ | - | - | - | - |
  *
  * ¹ The qjsx tool (its commands and `qjsx run`). Devices have no compiler at
  * all (no `eval` either).

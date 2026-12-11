@@ -28,7 +28,7 @@
  * @compatibility
  * | PC | ESP32 | RP2350 | i.MX RT1062 | Twin |
  * |---|---|---|---|---|
- * | — | ✓ | — | — | ✓ |
+ * | - | ✓ | - | - | ✓ |
  *
  * Where `device/rmt` is: importing it fails elsewhere.
  *

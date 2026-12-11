@@ -6,7 +6,7 @@
 #    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
 
 # Lists the data members of structs and classes without a short comment
-# (doc/coding-rules.md: every member has a "//" comment at the end of its
+# (the rule: every member has a "//" comment at the end of its
 # line, or a comment block right above it). Methods are not listed (see
 # undocumented.pl), nor enum values.
 # Usage: perl tools/undocumented-members.pl file...   -> "file:line: member"

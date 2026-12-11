@@ -9,8 +9,8 @@
  * QuickJS - core/package-atoms.c
  *
  * qjsx: the names (atoms) of a package, made once by "qjsx build" and used
- * where the package lies (flash on a device). Not part of upstream QuickJS:
- * see doc/engine-changes.md (S).
+ * where the package lies (flash on a device). Not part of upstream QuickJS
+ * (engine change S).
  *
  * The atom indexes of a runtime that runs a package are fixed:
  *     0 .. QJSX_ROM_ATOM_COUNT - 1      the names of the engine (rom-atoms.c)

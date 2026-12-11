@@ -391,10 +391,14 @@ void Agent::onMessage(void *opaque, const uint8_t *message, size_t size) {
   }
   ```
 
-- **A comment speaks of the code it is above, not of its callers (a rule of the user).**
-  It says the condition or the case itself ("every target done"), not who sets it or who
-  calls ("#finish() called ui.pop()", "filled by showSchedule()"): such a comment turns
-  false as soon as the other function changes.
+- **A comment does not name the caller (a rule of the user).** It says the condition
+  or the case itself ("every target done"), not WHO sets it or WHO calls
+  ("#finish() called ui.pop()", "filled by showSchedule()"): such a comment turns
+  false as soon as the other function changes. What the call requires stays
+  written: on which thread, in which state, what the caller must hold or free;
+  naming the thread ("by the transport thread") or a function of the same class
+  or API that sets a member ("set by attach()", "made by bus.device()") is
+  allowed.
 
 ### Members of structs and classes
 
@@ -424,6 +428,44 @@ fix the length). A `/** */` block is not used: it is reserved for functions.
 
 // ##############################################################################
 ```
+
+### Characters in comments
+
+Comments are written in plain ASCII (a rule of the user, 2026-12-11): the typographic
+characters below are replaced by their usual ASCII spelling. The same goes for a
+separator in the text of a page (a title, a status line).
+
+| Character | Where | Written |
+|---|---|---|
+| `«` `»` | comments | `"..."` (straight quotes) |
+| `…` | comments | `...` |
+| `→` | comments | `->` |
+| `≤` | comments | `<=` |
+| `↔` | comments | `<->` |
+| `·` | the title or status line of a page | `-` |
+| `×` | comments | `x` |
+| `—` | comments | `-` |
+
+Kept as they are:
+
+- `°` in units (`°C`): it is how they are commonly written;
+- the block characters (`▀` `▄`) of a banner shown at start: a string displayed
+  as it was drawn.
+
+### No references to other documents
+
+A comment does not send the reader to a section of another document by its file
+name ("see architecture.md 5.4", "known-bugs.md, Speed", "§AL of
+engine-changes.md"): such references cannot be maintained (the document moves, its
+sections are renumbered, the comment is never updated). The comment says itself
+what the reader needs to understand the code there (a rule of the user,
+2026-12-11). Allowed: the name of a change of the engine ("qjsx: engine change
+AL: ...", the tag of the change, with its explanation), and the identifier of a fix
+taken from another project (a commit, an issue number).
+
+For the same reason, a comment does not record who decided ("agreed", "accepted",
+"the user's choice"): it says what the code does and why, nothing about the
+discussion that led to it.
 
 ## 4. Parameters and types
 
@@ -540,7 +582,7 @@ characters and comments in source order.
 | Braces | on the line of the signature; always present; never code on one line; every `case` between braces, indented under its `switch` |
 | Blank lines | one group per step; after a closed block; before a loop; around a statement on several lines; never two in a row |
 | Headers | names of the members and methods aligned in one column |
-| Comments | short `/** */` (the what) on every function, on its own lines; the flow as pseudo-code in the body; every early exit says why; never about the callers |
+| Comments | short `/** */` (the what) on every function, on its own lines; the flow as pseudo-code in the body; every early exit says why; never names the caller; plain ASCII (`"..."`, `...`, `->`, `<=`), `°` kept; no reference to another document |
 | Parameters | no references; input by value or `const T *`; output through `T *out` |
 | Casts | `(T)x`; `((T *)p)->m` when a member follows |
 | Naming | private members `_name`; booleans as a question; explicit names |

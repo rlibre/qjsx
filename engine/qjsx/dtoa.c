@@ -140,6 +140,16 @@ static limb_t mp_div1(limb_t *tabr, const limb_t *taba, limb_t n,
     slimb_t i;
     dlimb_t a1;
     for(i = n - 1; i >= 0; i--) {
+        /* qjsx: with a zero remainder the division fits in one limb: a
+           32-bit division of the CPU instead of the 64-bit routine of
+           libgcc, slow on the boards (engine change AQ) */
+        if (r == 0) {
+            /* read before writing: tabr may be taba */
+            limb_t a0 = taba[i];
+            tabr[i] = a0 / b;
+            r = a0 % b;
+            continue;
+        }
         a1 = ((dlimb_t)r << LIMB_BITS) | taba[i];
         tabr[i] = a1 / b;
         r = a1 % b;
@@ -147,7 +157,37 @@ static limb_t mp_div1(limb_t *tabr, const limb_t *taba, limb_t n,
     return r;
 }
 
-/* r = (a + high*B^n) >> shift. Return the remainder r (0 <= r < 2^shift). 
+/* qjsx: 5 * INVERSE_OF_5 = 1 modulo 2^64 (engine change AQ) */
+#define INVERSE_OF_5 UINT64_C(0xcccccccccccccccd)
+
+/* qjsx: if 'n' is a multiple of 10, store n / 10 in '*pq' and return
+   TRUE, without the 64-bit division routine of libgcc (slow on the
+   boards: one call per trailing zero). Exact division by
+   multiplication (Granlund and Montgomery): multiplying by
+   INVERSE_OF_5 modulo 2^64 maps the multiples of 5 onto
+   0..UINT64_MAX / 5, each 5 * k onto k, and every other number above
+   UINT64_MAX / 5 (engine change AQ) */
+static BOOL divide_by_10_if_exact(uint64_t n, uint64_t *pq)
+{
+    uint64_t half, quotient;
+
+    /* odd: not a multiple of 10 */
+    if (n & 1) {
+        return FALSE;
+    }
+
+    /* half / 5 when half is a multiple of 5, a big number otherwise */
+    half = n >> 1;
+    quotient = half * INVERSE_OF_5;
+    if (quotient > UINT64_MAX / 5) {
+        return FALSE;
+    }
+
+    *pq = quotient;
+    return TRUE;
+}
+
+/* r = (a + high*B^n) >> shift. Return the remainder r (0 <= r < 2^shift).
    1 <= shift <= LIMB_BITS - 1 */
 static limb_t mp_shr(limb_t *tab_r, const limb_t *tab, mp_size_t n, 
                      int shift, limb_t high)
@@ -1206,9 +1246,17 @@ int js_dtoa(char *buf, double d, int radix, int n_digits, int flags,
                 E++; /* at most one iteration is possible */
             }
             /* remove useless trailing zero digits */
-            while ((mant % radix) == 0) {
-                mant /= radix;
-                P--;
+            if (radix == 10) {
+                /* qjsx: base 10 without the 64-bit division routine
+                   (engine change AQ) */
+                while (divide_by_10_if_exact(mant, &mant)) {
+                    P--;
+                }
+            } else {
+                while ((mant % radix) == 0) {
+                    mant /= radix;
+                    P--;
+                }
             }
             /* garanteed to work for P = P_max */
             if (P_found == 0)

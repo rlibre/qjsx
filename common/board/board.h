@@ -63,8 +63,8 @@ const char *dataDirectory();
 /**
  * True if the programs must reach no file outside dataDirectory(): the
  * desktop agent and the twin, which run on the PC's own disk, and the
- * boards, whose VFS also holds devices (the UART of the agent's link: user,
- * 2026-11-13). A device has no other permissions.
+ * boards, whose VFS also holds devices (the UART of the agent's link).
+ * A device has no other permissions.
  */
 bool confineFiles();
 

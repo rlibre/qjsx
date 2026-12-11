@@ -27,7 +27,7 @@
  * @compatibility
  * | PC | ESP32 | RP2350 | i.MX RT1062 | Twin |
  * |---|---|---|---|---|
- * | — | ✓ | — | — | ✓ ¹ |
+ * | - | ✓ | - | - | ✓ ¹ |
  *
  * ¹ The parts wired on the bus answer, any other address NACKs.
  *

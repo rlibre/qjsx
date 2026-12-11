@@ -99,7 +99,7 @@ uint16_t *drawImage();
  *     about 16 ms); then the areas are copied into the other image, which
  *     becomes the image to draw into (both stay the same outside the next
  *     areas). One wait for all the areas.
- * Called by one task at a time (the render task of sys/draw).
+ * Called by one task at a time.
  */
 void present(const Area *areas, int count);
 

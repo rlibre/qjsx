@@ -72,7 +72,7 @@
  * @compatibility
  * | PC | ESP32 | RP2350 | i.MX RT1062 | Twin |
  * |---|---|---|---|---|
- * | — | ✓ ¹ | — | — | ✓ ² |
+ * | - | ✓ ¹ | - | - | ✓ ² |
  *
  * ¹ Boards with a display, whose firmware has `sys/draw`: the WT32-SC01
  * and the ITEAD Open Nextion 3.5" (ST7796 over SPI, `type: "st7796"`) and the two ESP32-P4 boards, M5Stack

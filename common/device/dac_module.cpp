@@ -18,7 +18,7 @@
 //
 // Everything is synchronous. Code c gives c / (2^bits - 1) of the full
 // scale. Closed, or at the end of the program (the finalizer), the output
-// stops and the pin is given back (user, 2026-11-17: like Pwm).
+// stops and the pin is given back (like Pwm).
 //
 // Errors as the "Errors of the JS API" ask: a wrong type is a TypeError, a
 // number out of range or not an integer a RangeError (no code); EINVAL (no

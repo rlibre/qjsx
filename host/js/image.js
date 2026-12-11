@@ -5,7 +5,7 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-// Images of the displays (user, 2026-11-18): a PNG file of the project,
+// Images of the displays: a PNG file of the project,
 //
 //   import logo from "./logo.png" with { type: "image" };
 //
@@ -15,13 +15,13 @@
 // pixels of 16 bits (5 of red, 6 of green, 5 of blue, high byte first, as
 // the display controllers take them), an alpha of 8 bits on the edges only.
 //
-// The PNG decoder is ours (no dependency, user): zlib / deflate (RFC 1950,
+// The PNG decoder is ours (no dependency): zlib / deflate (RFC 1950,
 // 1951, qjsx:inflate), the chunks and their CRC, the five row filters, every color type
 // (grey, RGB, palette, grey + alpha, RGB + alpha) in every bit depth, the
 // transparency of the 'tRNS' chunk. Interlaced images are refused. Ancillary
 // chunks (gamma, color profile, text...) are ignored.
 //
-// The colors are dithered on their way to 16 bits (Floyd-Steinberg, user:
+// The colors are dithered on their way to 16 bits (Floyd-Steinberg,
 // always): a gradient shows no bands, at no cost on the device.
 //
 // Nothing here reads or writes a file: bytes in, bytes out.

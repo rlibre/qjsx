@@ -16,8 +16,8 @@
 //   "none"    keep everything (source text, positions, variable names)
 //   "source"  remove the source text only (default)
 //   "all"     remove all debug info (source text, positions, variable
-//             names). The module name stays (engine change, see
-//             doc/engine-changes.md), so import.meta and import() work.
+//             names). The module name stays (engine change
+//             A), so import.meta and import() work.
 // 'debug': true to get the debug info of the functions (the "sidecar",
 // see quickjs-debug.h), else 'debug' is null. The bytecode is the same
 // either way. One record per function, index = function number:
@@ -479,7 +479,7 @@ js::Value compile(js::Str source, js::Str name, js::Optional<CompileOptions> opt
     JS_SetStripInfo(rt, stripFlags(options.strip));
 
     // compile without evaluating; a module is compiled alone: its imports are
-    // not loaded (engine flag JS_EVAL_FLAG_NO_RESOLVE, doc/engine-changes.md).
+    // not loaded (engine flag JS_EVAL_FLAG_NO_RESOLVE, engine change G).
     // JS strings converted by the binding are zero-terminated, as JS_Eval
     // requires. Whatever the result, restore the strip flags and remove the
     // collector and the warning handler; on a syntax error, drop the records

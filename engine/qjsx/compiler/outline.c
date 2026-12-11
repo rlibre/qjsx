@@ -12,7 +12,7 @@
  * JS_SetModuleOutlineCollector() (quickjs-debug.h): its top-level statements
  * (range, names declared, names used, whether it can be left out), its
  * imports and its exports. 'qjsx build' reads it to leave out of a package
- * the declarations that nothing uses (engine change W, doc/engine-changes.md).
+ * the declarations that nothing uses (engine change W).
  * Not part of upstream QuickJS.
  *
  * Flow, while the parser reads a module (js_parse_program):

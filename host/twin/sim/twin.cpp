@@ -886,7 +886,7 @@ void setSpi(int pin, bool used) {
  * A PWM output drives a pin: a program's output whose level is the square
  * signal (pwmLevel). Started, or at another frequency, the signal starts
  * now; at the same frequency, the new duty cycle starts with the next
- * period, the phase kept, as LEDC does (user, 2026-11-13).
+ * period, the phase kept, as LEDC does.
  */
 void pwmDrive(int pin, bool invert, double frequency, double duty) {
     // a pin of the board
@@ -1044,7 +1044,7 @@ void toggle(int pin) {
  * thread that made it (no debounce: the twin's lines do not bounce).
  */
 bool watch(int pin, int, ChangeHandler *handler) {
-    // its handler, called by update() at each change from now on
+    // its handler, called at each change of the pin from now on
     twin::stateLock.lock();
     twin::pinTable[pin].watched = true;
     twin::pinTable[pin].handler = handler;

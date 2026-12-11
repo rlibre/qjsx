@@ -10,7 +10,7 @@
 // package memory (a file read in memory on the host, a flash partition
 // mapped in memory on the ESP).
 //
-// Package layout (see doc/architecture.md):
+// Package layout:
 //   manifest.json          { "main": "src/main.js", "scripts": [...], ... }
 //   bytecode/<path>.qbc    bytecode of each script / module
 //   debug/<path>.json      debug sidecar (not used on the target)

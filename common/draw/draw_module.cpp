@@ -5,7 +5,7 @@
  *    |_| |__/               SPDX-License-Identifier: MIT (see LICENSE)
  */
 
-// Module "sys/draw" (user, 2026-11-17; only in a firmware built with
+// Module "sys/draw" (only in a firmware built with
 // QJSX_DRAW): shows a list of drawing commands on a display wired on SPI,
 // rendered in native code (draw.h) a few rows at a time while they are sent.
 // For stdlib/display, which programs import; not meant for them directly.
@@ -844,7 +844,7 @@ public:
         screenLock.unlock();
         screenLock.notify();
 
-        // a promise settled by onMessage(), the program kept alive
+        // a promise settled once the frame is sent, the program kept alive
         js::Promise<js::Value> promise = js::Promise<js::Value>::create();
         _waiter = promise.resolver();
         updateKeepAlive();

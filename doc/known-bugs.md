@@ -339,6 +339,14 @@ need a decision of the user.
   - `resolve("C:foo")` (relative to a drive) is resolved wrongly.
 - **`process.cwd()`** returns `/` on Windows: intended difference (decision of 2026-11-11,
   paths with `/`), noted here for the record.
+- **test262, one error more than Bellard's engine** (seen 2026-11-16, again
+  2026-12-11: 65 errors out of 83,558 against 64 for the original, the other 64 the
+  same): `test/language/module-code/instn-local-bndng-export-const.js`. In a module,
+  `typeof test262` read before `export const test262 = 23;` must throw a
+  `ReferenceError` (the binding exists but is not initialized yet); our engine throws
+  nothing. Not from the fused opcodes nor from number to text (already there on
+  2026-11-16); probably from the dead zone checks (`compiler/tdz.c`, engine change N)
+  or from the debugger's changes of the compiler. Not looked into.
 
 ## Known issues (not defects)
 
@@ -363,3 +371,16 @@ nobody loses time on them.
   of a PRIVATE header of ESP-IDF (`esp_private/esp_gpio_reserve.h`), and the public way
   (`ledc_channel_config` with `.deconfigure`) lets the pin float for a few microseconds
   and does not silence the next opening.
+
+### `__nativeProfileStart` of the Teensy restarts the board when its buffer does not fit (2026-12-11)
+
+`__nativeProfileStart(intervalUs, capacity)` (measure firmware, `QJSX_NATIVE_PROFILER`,
+`ports/imxrt1062/main/native_profiler_imxrt1062.cpp`) allocates `capacity * 4` bytes
+with `memory::allocate`: when they are not free (60,000 samples = 240 KB, 186 KB free),
+out of memory is fatal and the chip restarts. The package, installed in the flash,
+starts again at boot and restarts the chip again, before the USB is up: the board is
+only recovered by its button (loader), with a firmware where the program cannot do
+that (the firmware without the profiler, where the global does not exist; the flash of
+the loader also erased the package). Found while profiling `String(21.5)`. Not fixed:
+the function could refuse a capacity it cannot allocate (a RangeError), as a measure
+tool.
